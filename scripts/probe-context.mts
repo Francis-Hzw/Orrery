@@ -39,7 +39,9 @@ process.env.ORRERY_WORKSPACE = workspace
 process.env.ORRERY_DATA_DIR = dataDir
 process.env.ORRERY_OFFLOAD_THRESHOLD = "150"
 process.env.ORRERY_OFFLOAD_LIVE_WINDOW = "0"
-process.env.ORRERY_OFFLOAD_PROTECT = "0"
+// Deliberately not set: the protection dial stays at its production default, so
+// what this probe shows is what a real run does. Set ORRERY_OFFLOAD_PROTECT=0 in
+// the caller's environment to force the loss-marker path instead.
 
 const threadId = `probe-${Date.now()}`
 
@@ -93,8 +95,9 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
   console.log(`\n=== answer ===\n${answer.trim()}`)
 
   const store = ContextStore.fromFilePath(path.join(dataDir, "context.sqlite"))
+  const stats = store.stats(threadId)
   console.log("\n=== context store ===")
-  console.log(JSON.stringify(store.stats(threadId), null, 2))
+  console.log(JSON.stringify(stats, null, 2))
   store.close()
 
   const db = new DatabaseSync(path.join(dataDir, "context.sqlite"))
@@ -108,22 +111,33 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
 
   console.log("\n=== on-disk history (checkpoints) ===")
   const bytes = readCheckpointBytes()
+  const markers = ["[offloaded", "[已去重"].filter((marker) => bytes.includes(Buffer.from(marker, "utf8")))
   console.log(`  codeword present in checkpoint: ${bytes.includes(Buffer.from(CODEWORD, "utf8"))}`)
-  console.log(`  "[offloaded" present in checkpoint: ${bytes.includes(Buffer.from("[offloaded", "utf8"))}`)
+  console.log(`  marker text leaked into checkpoint: ${markers.length > 0 ? markers.join(", ") : "none"}`)
   console.log(`  tool calls made, in order: ${calls.join(", ") || "none"}`)
 
   const dereferenced = calls.includes("read_conclusion")
-  const kept = bytes.includes(Buffer.from(CODEWORD, "utf8")) && !bytes.includes(Buffer.from("[offloaded", "utf8"))
+  const kept = bytes.includes(Buffer.from(CODEWORD, "utf8")) && markers.length === 0
   const recalled = answer.includes(CODEWORD)
 
   console.log("\n=== verdict ===")
-  console.log(`  model opened a handle it was given: ${dereferenced}`)
-  console.log(`  full body still recorded, no handles in state: ${kept}`)
+  /*
+   * Whether a dereference is wanted depends on the protection dial, so it is
+   * reported rather than gated: with protection on the identical copy is still
+   * verbatim in the view and refetching would be the bug; with it off the content
+   * really is gone and a dereference is the recovery path working.
+   */
+  console.log(`  model took a round trip to refetch (want false with protection on): ${dereferenced}`)
+  console.log(`  full body still recorded, no markers in state: ${kept}`)
   console.log(`  answered with the codeword: ${recalled}`)
-  // Offload that costs the agent the answer is not offload, it is amnesia; and
-  // handles leaking into the recorded history would break replay. Both are
-  // required, the dereference is interesting but not sufficient on its own.
-  if (!kept || !recalled) process.exitCode = 1
+  console.log(`  blind writes counted (must stay 0): ${stats.blindWrites}`)
+  /*
+   * Offload that costs the agent the answer is not offload, it is amnesia;
+   * markers leaking into the recorded history would break replay; and with
+   * protection on a blind write is an invariant violation, not an efficiency
+   * question. The dereference is reported but not gated - see above.
+   */
+  if (!kept || !recalled || stats.blindWrites !== 0) process.exitCode = 1
   console.log(`\n  data left in ${tmpRoot} (databases stay open for the process lifetime)`)
 }
 

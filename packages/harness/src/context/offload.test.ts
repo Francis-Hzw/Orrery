@@ -73,8 +73,46 @@ describe("renderForModel", () => {
     // bytes. The two numbers differ on purpose.
     expect(report.replaced).toBe(2)
     expect(report.offloaded).toBe(1)
-    expect(contentAt(report.messages, 1)).toContain("[offloaded #")
+    expect(contentAt(report.messages, 1)).toContain("[已去重 #")
     expect(contentAt(report.messages, 5)).toBe(BIG)
+  })
+
+  it("does not offer a fetch for a repeat whose copy is still in view", () => {
+    // The whole point of detecting the repeat: the second read adds nothing,
+    // because protection kept an identical body verbatim. A marker worded as a
+    // loss invites the model to spend a round trip reading what it can already
+    // see, which is the waste this was supposed to remove.
+    const messages = [
+      ...turn("read_file", { path: "src/held-twice.ts" }, BIG),
+      ...turn("read_file", { path: "src/held-twice.ts" }, BIG),
+    ]
+    const handle = contentAt(render(messages).messages, 1)
+
+    expect(handle).toContain("read_file")
+    expect(handle).toContain("src/held-twice.ts")
+    expect(handle).not.toContain("read_conclusion(")
+    expect(handle).not.toContain("不持有")
+  })
+
+  it("says the content is gone only when no identical copy survives", () => {
+    // Same two reads, but with protection off and no live window both bodies
+    // leave the view, so nothing identical is left to hold and the loss marker
+    // is the true statement.
+    const before = store.count("thread-test")
+    const messages = [
+      ...turn("read_file", { path: "src/gone.ts" }, BIG),
+      ...turn("read_file", { path: "src/gone.ts" }, BIG),
+    ]
+    const report = render(messages, { protectNewestPerSubject: false, liveWindow: 0 })
+    const first = contentAt(report.messages, 1)
+    const second = contentAt(report.messages, 3)
+
+    expect(first).toContain("[offloaded #")
+    expect(first).toContain("你当前不持有它")
+    expect(second).toContain("read_conclusion(")
+    // Two markers, one stored body: they have to name the same id.
+    expect(first.match(/#([0-9a-f-]+)/)?.[1]).toBe(second.match(/#([0-9a-f-]+)/)?.[1])
+    expect(store.count("thread-test")).toBe(before + 1)
   })
 
   it("offloads an earlier window of a file but names the exact window in the handle", () => {
@@ -104,7 +142,7 @@ describe("renderForModel", () => {
     const report = render(messages, { liveWindow: 1, protectNewestPerSubject: false })
 
     expect(report.replaced).toBe(1)
-    expect(contentAt(report.messages, 1).startsWith("[offloaded #")).toBe(true)
+    expect(contentAt(report.messages, 1).startsWith("[已去重 #")).toBe(true)
     expect(contentAt(report.messages, 3)).toBe(BIG)
   })
 
@@ -118,19 +156,32 @@ describe("renderForModel", () => {
     expect(report.replaced).toBe(0)
   })
 
-  it("names the tool and its arguments in the handle", () => {
-    const messages = [
-      ...turn("read_file", { path: "src/named.ts" }, BIG),
-      ...turn("read_file", { path: "src/named.ts" }, BIG),
-    ]
-    const handle = contentAt(render(messages).messages, 1)
-
+  it("names the tool and its arguments in both markers", () => {
     // "have I already read this file" is answered by the argument, not by a
-    // summary - which is the whole duplicate-work fix.
-    expect(handle).toContain("read_file")
-    expect(handle).toContain("src/named.ts")
-    expect(handle).toContain("read_conclusion(")
-    expect(handle).toContain("你当前不持有它")
+    // summary - which is the whole duplicate-work fix. It has to hold for the
+    // duplicate marker too, since that is the one a repeat read leaves behind.
+    const duplicate = contentAt(
+      render([
+        ...turn("read_file", { path: "src/named.ts" }, BIG),
+        ...turn("read_file", { path: "src/named.ts" }, BIG),
+      ]).messages,
+      1,
+    )
+    const lost = contentAt(
+      render([...turn("read_file", { path: "src/lost.ts" }, BIG)], {
+        protectNewestPerSubject: false,
+        liveWindow: 0,
+      }).messages,
+      1,
+    )
+
+    for (const marker of [duplicate, lost]) {
+      expect(marker).toContain("read_file")
+      expect(marker).toContain("path=")
+      expect(marker).toMatch(/src\/(named|lost)\.ts/)
+    }
+    expect(duplicate).toContain("[已去重 #")
+    expect(lost).toContain("[offloaded #")
   })
 
   it("keeps the tool_call_id pairing intact", () => {

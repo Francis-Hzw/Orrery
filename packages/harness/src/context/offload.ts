@@ -31,12 +31,11 @@ export interface OffloadOptions {
    * Keep one live observation per subject (one file, one tool) forever, so the
    * agent can never lose its only view of something it might edit.
    *
-   * This is a dial, not a truth, and it has to be explicit: on by default it
-   * means a file read exactly once is never offloaded, so a session that
-   * touches many files saves almost nothing. Off, savings are real but a blind
-   * write becomes possible - which is precisely why `blind-write` is counted
-   * rather than assumed impossible, and why phase 2 should decide the default
-   * from measured context size rather than from taste.
+   * The cost is real and was accepted on 2026-11-13: with this on, a file read
+   * exactly once is never offloaded, so a session that touches many files once
+   * saves almost nothing. That is the intended trade - savings then come from
+   * repeat reads, which is where the duplicate-work fix lives anyway - and it is
+   * what makes `blindWrites` an invariant to assert rather than a rate to watch.
    */
   protectNewestPerSubject?: boolean
 }
@@ -120,7 +119,7 @@ export function renderForModel(
   // observation ordinal. Against a message index it would silently widen by
   // every AIMessage in between - and never reach zero.
   const liveFloor = observations.length - liveWindow
-  const replaced = new Map<number, string>()
+  const dropped = new Map<number, { id: string; observation: Observation }>()
   const report: OffloadReport = {
     messages,
     replaced: 0,
@@ -170,7 +169,7 @@ export function renderForModel(
     //    refresh, not a duplicate, and an empty result wasted nothing worth
     //    counting.
     if (observation.tokens > 0 && !isRecovery) {
-      const key = `${observation.resourceKey}\u0000${observation.hash}`
+      const key = dedupeKey(observation)
       const first = seen.get(key)
 
       if (first !== undefined) {
@@ -211,7 +210,7 @@ export function renderForModel(
       tokensBody: observation.tokens,
     })
 
-    replaced.set(observation.index, handleText(id, observation))
+    dropped.set(observation.index, { id, observation })
     report.replaced += 1
     report.tokensSaved += observation.tokens
 
@@ -225,6 +224,27 @@ export function renderForModel(
         dedupeKey: id,
       })
     }
+  }
+
+  /*
+   * What a dropped result gets replaced *by* cannot be decided while dropping
+   * it, because the honest answer depends on whether an identical copy survives
+   * elsewhere in this same view. Saying "you no longer hold this" about the
+   * second of two identical reads - when protection kept the other one verbatim
+   * - tells the model to go fetch content it can already read, which is exactly
+   * the waste the duplicate detection exists to remove.
+   */
+  const surviving = new Set(
+    observations.filter((observation) => !dropped.has(observation.index)).map(dedupeKey),
+  )
+  const replaced = new Map<number, string>()
+  for (const [index, entry] of dropped) {
+    replaced.set(
+      index,
+      surviving.has(dedupeKey(entry.observation))
+        ? duplicateText(entry.id, entry.observation)
+        : handleText(entry.id, entry.observation),
+    )
   }
 
   // 2. blind writes: the agent asked to write a file while holding no live
@@ -410,17 +430,16 @@ function countBlindWrites(
 }
 
 /**
- * Phase 1 summaries are mechanical, not distilled: they state size and opening
- * text. They are enough for the index to answer "have I looked at this", which
- * is the duplicate-work question; deciding "is this worth reopening" from
- * judgement is the distiller's job in phase 2, and pretending otherwise would
- * make the dereference metric meaningless.
- */
-/**
- * A tool result is normally a JSON envelope around the text that matters, and
- * the envelope escapes every newline - counting lines in it told the model an
- * 81 line file was "1 行". The index is the one thing the agent reads instead of
- * the content, so a confident wrong number in it is worse than no number.
+ * Mechanical, not distilled: size plus opening text, pulled out of the result
+ * wrapper. A tool result is normally a JSON envelope around the text that
+ * matters, and the envelope escapes every newline - counting lines in it told
+ * the model an 81 line file was "1 行". The index is the one thing the agent
+ * reads instead of the content, so a confident wrong number in it is worse than
+ * no number.
+ *
+ * Answering "have I looked at this" is all this needs to do. Deciding "is this
+ * worth reopening" takes judgement, which is the distiller's job; claiming it
+ * here would make the dereference rate meaningless.
  */
 function mechanicalSummary(observation: Observation): string {
   const payload = bulkText(observation.body)
@@ -451,12 +470,35 @@ function bulkText(body: string): string {
   return body
 }
 
-/** The handle has to name the tool and its arguments: "did I already read this file" is answered by the argument, not by a summary. */
+/** resourceKey plus the exact bytes: what makes two observations the same look. */
+function dedupeKey(observation: Observation): string {
+  return `${observation.resourceKey}\u0000${observation.hash}`
+}
+
+/**
+ * The marker for a result nobody else in this view is holding. It has to name the
+ * tool and its arguments: "did I already read this file" is answered by the
+ * argument, not by a summary.
+ */
 function handleText(id: string, observation: Observation): string {
   return [
     `[offloaded #${id}] ${observation.tool} ${summariseArgs(observation.args)}`,
     `  ${mechanicalSummary(observation)}`,
     `  原文已不在上下文中，你当前不持有它。需要时调用 read_conclusion("${id}")。`,
+  ].join("\n")
+}
+
+/**
+ * The marker for a repeat of a result that is still in the view verbatim. It must
+ * not offer a fetch: the content is readable right there, and a handle that reads
+ * like a loss is an invitation to spend a round trip on it anyway.
+ */
+function duplicateText(id: string, observation: Observation): string {
+  return [
+    `[已去重 #${id}] ${observation.tool} ${summariseArgs(observation.args)}`,
+    `  ${mechanicalSummary(observation)}`,
+    `  这次读取与另一份仍然原文在手的结果完全一致（同一范围、同一内容哈希），所以没有重复发送内容。`,
+    `  要看内容不必调用工具；这份存储的编号是 ${id}。`,
   ].join("\n")
 }
 

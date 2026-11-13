@@ -56,7 +56,10 @@ Your own older tool results are sometimes replaced, just for the next call, by:
   the text has been moved out of your window to keep the conversation small. The
   line names the tool and the exact arguments, so you can tell what was looked at
   without fetching it. If you need the content, call read_conclusion("id") - do
-  not re-run the original tool to get it back.`
+  not re-run the original tool to get it back.
+- [已去重 #id]: the same call returned bytes you had already been shown, and an
+  identical copy is still in this conversation verbatim. Nothing was lost and the
+  content was simply not sent twice. Do not fetch it; read the other copy.`
 
 export interface LeadContext {
   store: ContextStore

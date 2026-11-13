@@ -1,0 +1,132 @@
+import type { z } from "zod"
+import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
+import { assess, type PermissionPolicy, type RiskDecision, type ToolRiskSpec } from "../permissions/risk"
+
+export interface ToolContext {
+  policy: PermissionPolicy
+  /**
+   * Where relative paths and commands resolve. Always one of the workspace
+   * roots, never something a caller chose - an outside `cwd` is a path argument
+   * and has to earn its own approval.
+   */
+  cwd: string
+  /**
+   * Aborting must actually stop the process tree, not just stop reading its
+   * output: the run is being cancelled by a user who pressed stop.
+   */
+  signal?: AbortSignal
+}
+
+export type ToolOutcome =
+  | { status: "ok"; tool: string; data: unknown }
+  | { status: "needs-approval"; tool: string; request: ApprovalRequest }
+  | { status: "refused"; tool: string; reason: string; level: RiskDecision["level"] }
+  | { status: "error"; tool: string; message: string }
+
+export interface ToolDefinition {
+  name: string
+  description: string
+  parameters: z.ZodType
+  risk: ToolRiskSpec
+  /**
+   * Runs only after `invokeTool` has produced a decision that permits it. The
+   * decision is passed in so a tool can use `execArgv` rather than re-deriving
+   * what it is allowed to do.
+   */
+  execute(args: Record<string, unknown>, ctx: ToolContext, decision: RiskDecision): Promise<unknown>
+}
+
+export class ToolRegistry {
+  private readonly tools = new Map<string, ToolDefinition>()
+
+  constructor(definitions: ToolDefinition[] = []) {
+    for (const definition of definitions) this.add(definition)
+  }
+
+  add(definition: ToolDefinition): this {
+    if (this.tools.has(definition.name)) throw new Error(`tool ${definition.name} is already registered`)
+    this.tools.set(definition.name, definition)
+    return this
+  }
+
+  get(name: string): ToolDefinition | undefined {
+    return this.tools.get(name)
+  }
+
+  list(): ToolDefinition[] {
+    return [...this.tools.values()]
+  }
+}
+
+export interface ToolCall {
+  callId: string
+  name: string
+  args: Record<string, unknown>
+}
+
+/**
+ * The only path from a tool call to a side effect. Assessment happens here and
+ * nowhere else, so a tool cannot be reached without a decision, and a `block`
+ * cannot be talked out of by an approval: only the gate decides that.
+ */
+export async function invokeTool(
+  registry: ToolRegistry,
+  call: ToolCall,
+  ctx: ToolContext,
+  approved?: ApprovalDecision,
+): Promise<ToolOutcome> {
+  const definition = registry.get(call.name)
+  // Relative arguments are judged from the run's workspace, so the assessment
+  // and the execution below agree on what `src/a.ts` means.
+  const decision = assess(definition?.risk, call.args, { ...ctx.policy, cwd: ctx.cwd })
+
+  if (!definition) {
+    return { status: "refused", tool: call.name, reason: decision.reason, level: decision.level }
+  }
+
+  const parsed = definition.parameters.safeParse(call.args)
+  if (!parsed.success) {
+    return {
+      status: "error",
+      tool: call.name,
+      message: `invalid arguments: ${parsed.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`,
+    }
+  }
+
+  if (decision.gate === "block") {
+    return { status: "refused", tool: call.name, reason: decision.reason, level: decision.level }
+  }
+
+  if (decision.gate === "ask") {
+    if (!approved) {
+      return {
+        status: "needs-approval",
+        tool: call.name,
+        request: {
+          callId: call.callId,
+          toolName: call.name,
+          level: decision.level,
+          gate: decision.gate,
+          reason: decision.reason,
+          summary: decision.summary,
+          args: call.args,
+        },
+      }
+    }
+    if (approved.outcome === "deny") {
+      return {
+        status: "refused",
+        tool: call.name,
+        reason: approved.note ? `user denied: ${approved.note}` : "user denied this call",
+        level: decision.level,
+      }
+    }
+  }
+
+  try {
+    const data = await definition.execute(parsed.data as Record<string, unknown>, ctx, decision)
+    return { status: "ok", tool: call.name, data }
+  } catch (error) {
+    return { status: "error", tool: call.name, message: error instanceof Error ? error.message : String(error) }
+  }
+}

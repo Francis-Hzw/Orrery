@@ -19,6 +19,11 @@ export interface PermissionPolicy {
   /** Directories the current project owns. Writes inside them are auto. */
   workspaceRoots: string[]
   /**
+   * What a relative path argument resolves against. Set by `invokeTool` from the
+   * run context so it is always a workspace root, never the process directory.
+   */
+  cwd?: string
+  /**
    * Paths that are refused outright regardless of level. This exists because
    * `read` is auto: content that is read becomes part of the next model request,
    * so a hard blocklist is the only thing that keeps known secret files out of
@@ -100,7 +105,7 @@ export function assess(
     const value = args[key]
     if (typeof value !== "string" || value.length === 0) continue
 
-    const containment = checkContainment(value, policy.workspaceRoots)
+    const containment = checkContainment(value, policy.workspaceRoots, policy.cwd)
 
     const denied =
       (policy.denyPathPrefixes ?? []).some(

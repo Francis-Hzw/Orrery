@@ -62,12 +62,17 @@ export interface Containment {
  * Decides whether `candidate` sits under any of `roots`. Both sides are
  * symlink-resolved, so a link planted inside the workspace that points out of it
  * does not buy a free `workspace-write`.
+ *
+ * `base` is what a relative candidate resolves against. It must be the run's
+ * workspace, not the process directory: a coding agent passes `src/a.ts`
+ * constantly, and resolving that against the sidecar's own directory would make
+ * every ordinary path look external.
  */
-export function checkContainment(candidate: string, roots: string[]): Containment {
-  const resolved = realpathNearest(native.resolve(candidate))
+export function checkContainment(candidate: string, roots: string[], base = process.cwd()): Containment {
+  const resolved = realpathNearest(native.resolve(base, candidate))
 
   for (const root of roots) {
-    if (contains(realpathNearest(native.resolve(root)), resolved)) {
+    if (contains(realpathNearest(native.resolve(base, root)), resolved)) {
       return { inside: true, resolved, root }
     }
   }

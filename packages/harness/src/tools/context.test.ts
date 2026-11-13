@@ -136,7 +136,7 @@ describe("search_conclusions", () => {
   it("is registered by defaultToolRegistry only when a store exists", async () => {
     const { defaultToolRegistry } = await import("./index")
     const without = defaultToolRegistry().list().map((tool) => tool.name)
-    const withStore = defaultToolRegistry(store).list().map((tool) => tool.name)
+    const withStore = defaultToolRegistry({ store }).list().map((tool) => tool.name)
 
     expect(without).not.toContain("read_conclusion")
     expect(without).not.toContain("search_conclusions")

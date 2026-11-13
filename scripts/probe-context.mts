@@ -23,6 +23,7 @@ import { textContent } from "../packages/harness/src/context/offload"
 import { loadDotEnv, readConfig } from "../packages/harness/src/config"
 import { NodeSqliteSaver } from "../packages/harness/src/persistence/checkpointer"
 import { tryCreateLeadRuntime } from "../packages/harness/src/graph/bootstrap"
+import { answerApproval } from "./probe-approval.mts"
 
 const CODEWORD = "ORBITE-7741"
 
@@ -80,11 +81,11 @@ async function drive(fn: NonNullable<typeof runtime>, prompt: string, calls: str
   /*
    * A paused approval ends the stream, so the probe answers and re-enters. The
    * approval round trip is A5's subject, not this one's; here it only has to not
-   * stop the run, and the answer is always allow because the probe's own fixture
-   * directory is the only thing the agent can touch.
+   * stop the run. Answers are per level, not a blanket allow - see
+   * probe-approval.mts.
    */
   for (let turn = 0; turn < 8; turn++) {
-    const pending: string[] = []
+    const pending: Array<{ id: string; metadata?: unknown }> = []
 
     for await (const event of fn(request)) {
       if (event.kind === "tool-call") {
@@ -94,13 +95,15 @@ async function drive(fn: NonNullable<typeof runtime>, prompt: string, calls: str
       } else if (event.kind === "text") {
         answer += event.delta
       } else {
-        pending.push(event.interrupt.id)
-        console.log(`  [approval] ${event.interrupt.message}`)
+        pending.push({ id: event.interrupt.id, metadata: event.interrupt.metadata })
       }
     }
 
     if (pending.length === 0) break
-    request = { threadId, prompt: "", resume: { outcome: "allow" } }
+    // Not a blanket allow: see probe-approval.mts for why that was wrong.
+    const decision = answerApproval(pending[0] ?? {})
+    console.log(`  [approval ${decision.outcome}] ${decision.outcome === "deny" ? decision.note : pending[0]?.id}`)
+    request = { threadId, prompt: "", resume: decision }
   }
 
   return answer

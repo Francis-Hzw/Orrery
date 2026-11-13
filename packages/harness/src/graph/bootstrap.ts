@@ -8,7 +8,8 @@ import { log } from "../logger"
 import { resolveDataDir, readOffloadConfig, type HarnessConfig } from "../config"
 import { NodeSqliteSaver } from "../persistence/checkpointer"
 import { defaultPolicy } from "../permissions/defaults"
-import { createChatModel, MissingProviderKey, readModelConfig } from "../models/registry"
+import { createChatModel, MissingProviderKey, readModelConfig, readMoaLineup } from "../models/registry"
+import { createMoaPanel } from "../moa/panel"
 import { adaptTools, defaultToolRegistry } from "../tools"
 import { createLeadRuntime, type LeadRuntime } from "./lead"
 
@@ -85,7 +86,12 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
     // not to look at. Sharing a file means one migration can break the other.
     const store = ContextStore.fromFilePath(join(dataDir, "context.sqlite"))
     const offload = readOffloadConfig()
-    const registry = defaultToolRegistry(store)
+
+    // Absent when the operator turned MoA off, and then also absent from the
+    // tool list: the lead should not have a half-working second opinion to reach for.
+    const lineup = readMoaLineup()
+    const panel = lineup ? createMoaPanel(lineup) : undefined
+    const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}) })
     const tools = adaptTools(registry, (signal, callId, threadId) => ({
       cwd,
       policy: defaultPolicy(config.workspaceRoots),
@@ -119,6 +125,7 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
       tools: registry.list().map((tool) => tool.name),
       workspaceRoots: config.workspaceRoots,
       contextStore: { database: join(dataDir, "context.sqlite"), cwd, distiller: Boolean(distiller), ...offload },
+      moa: lineup ? { references: lineup.references.map((role) => role.profileId), aggregator: lineup.aggregator.profileId } : false,
     })
 
     return createLeadRuntime({

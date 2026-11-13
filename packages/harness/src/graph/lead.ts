@@ -1,9 +1,14 @@
-import { AIMessageChunk, ToolMessage } from "@langchain/core/messages"
+import { AIMessageChunk, SystemMessage, ToolMessage } from "@langchain/core/messages"
+import type { BaseMessage } from "@langchain/core/messages"
 import { Command, MemorySaver, type BaseCheckpointSaver, type Interrupt } from "@langchain/langgraph"
 import { createReactAgent } from "@langchain/langgraph/prebuilt"
+import type { RunnableConfig } from "@langchain/core/runnables"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
+import { renderForModel } from "../context/offload"
+import type { ContextStore } from "../context/store"
+import { log } from "../logger"
 import type { ModelEvent } from "../agui/translate"
 
 export interface LeadRequest {
@@ -40,26 +45,81 @@ State what you are about to do before you do it, and report what actually
 happened afterwards rather than what you intended.`
 
 /**
- * Accumulating `tool_call_chunks` is where streamed tool calls usually break:
- * the id and name arrive on the first chunk and the arguments stream in after,
- * spread across indices. Without this map there is no way to know which
- * argument fragment belongs to which call.
+ * Only said when the store exists, because only then is `read_conclusion` a tool
+ * the agent can actually call. A handle it cannot open is a way of making the
+ * model forget, not a way of making it remember less loudly.
  */
+const OFFLOAD_NOTE = `
+
+Your own older tool results are sometimes replaced, just for the next call, by:
+- [offloaded #id]: the action really happened and the result really came back, but
+  the text has been moved out of your window to keep the conversation small. The
+  line names the tool and the exact arguments, so you can tell what was looked at
+  without fetching it. If you need the content, call read_conclusion("id") - do
+  not re-run the original tool to get it back.`
+
+export interface LeadContext {
+  store: ContextStore
+  /** The run's workspace; the view canonicalises relative paths against it. */
+  cwd: string
+  thresholdTokens?: number
+  liveWindow?: number
+  protectNewestPerSubject?: boolean
+}
+
 export function createLeadRuntime(deps: {
   model: BaseChatModel
   tools: StructuredToolInterface[]
   recursionLimit?: number
   checkpointer?: BaseCheckpointSaver
+  context?: LeadContext
 }): LeadRuntime {
+  /**
+   * `prompt` as a function is the injection point LangGraph gives us: it shapes
+   * the message list for one model call and writes nothing back to state. That
+   * is what keeps offload reversible - the checkpoint still holds the real
+   * history, so replay and time travel still see what actually happened.
+   *
+   * thread_id and runId come from the config rather than being plumbed in, so
+   * the view can attribute its events to the run that caused them.
+   */
+  const context = deps.context
+  const prompt = context
+    ? (state: { messages: BaseMessage[] }, config: RunnableConfig) => {
+        const configurable = (config.configurable ?? {}) as Record<string, unknown>
+        const report = renderForModel(state.messages, context.store, {
+          threadId: String(configurable.thread_id ?? ""),
+          runId: config.runId ?? "no-run-id",
+          cwd: context.cwd,
+          thresholdTokens: context.thresholdTokens,
+          liveWindow: context.liveWindow,
+          protectNewestPerSubject: context.protectNewestPerSubject,
+        })
+
+        // Only when something actually moved: this runs before every model
+        // call, and a line per call for a conversation that needs no offload
+        // would bury the runs that do.
+        if (report.replaced > 0 || report.duplicates > 0 || report.dereferences > 0 || report.blindWrites > 0) {
+          log.info("context view", {
+            replaced: report.replaced,
+            newConclusions: report.offloaded,
+            tokensSaved: report.tokensSaved,
+            duplicates: report.duplicates,
+            dereferences: report.dereferences,
+            blindWrites: report.blindWrites,
+          })
+        }
+
+        return [new SystemMessage(SYSTEM_PROMPT + OFFLOAD_NOTE), ...report.messages]
+      }
+    : SYSTEM_PROMPT
+
   const agent = createReactAgent({
     llm: deps.model,
     tools: deps.tools,
-    // createReactAgent accepts a string prompt as the system message.
-    prompt: SYSTEM_PROMPT,
+    prompt,
     // interrupt() cannot pause anything without a checkpointer - the paused
-    // task has to live somewhere for the resume to find it. MemorySaver holds
-    // it for the life of the process; A4 swaps in SqliteSaver so a restart
-    // does not orphan a run a human was asked about.
+    // task has to live somewhere for the resume to find it.
     checkpointer: deps.checkpointer ?? new MemorySaver(),
   })
 
@@ -78,6 +138,10 @@ export function createLeadRuntime(deps: {
 
     const stream = await agent.stream(input, config)
 
+    // Accumulating `tool_call_chunks` is where streamed tool calls usually
+    // break: the id and name arrive on the first chunk and the arguments stream
+    // in after, spread across indices. Without these maps there is no way to
+    // know which argument fragment belongs to which call.
     const idByIndex = new Map<number, string>()
     const argsByCallId = new Map<string, string>()
     const nameByCallId = new Map<string, string>()

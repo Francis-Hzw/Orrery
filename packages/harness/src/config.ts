@@ -84,3 +84,44 @@ function defaultOrigins(): string[] {
 export function resolveDataDir(config: HarnessConfig): string {
   return resolve(config.dataDir)
 }
+
+/**
+ * Tuning for the context view, kept out of `HarnessConfig` because the agent
+ * runs fine with none of it set.
+ *
+ * These are env-tunable rather than constants because the honest value of each
+ * one is a measurement, not an opinion: the store counts what offloading saves
+ * and how often the agent has to reopen a handle, and the dial only means
+ * anything if it can be moved against that number.
+ */
+export interface OffloadConfig {
+  thresholdTokens?: number
+  liveWindow?: number
+  protectNewestPerSubject?: boolean
+}
+
+export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): OffloadConfig {
+  const config: OffloadConfig = {}
+
+  const threshold = positiveInt(env.ORRERY_OFFLOAD_THRESHOLD)
+  if (threshold !== undefined) config.thresholdTokens = threshold
+
+  const window = positiveInt(env.ORRERY_OFFLOAD_LIVE_WINDOW)
+  if (window !== undefined) config.liveWindow = window
+
+  const protect = env.ORRERY_OFFLOAD_PROTECT?.trim().toLowerCase()
+  if (protect === "0" || protect === "false") config.protectNewestPerSubject = false
+  else if (protect === "1" || protect === "true") config.protectNewestPerSubject = true
+
+  return config
+}
+
+function positiveInt(raw: string | undefined): number | undefined {
+  const text = raw?.trim()
+  // Number("") is 0, and a stray `ORRERY_OFFLOAD_THRESHOLD=` in a .env would
+  // otherwise mean "offload everything".
+  if (!text) return undefined
+
+  const value = Number(text)
+  return Number.isInteger(value) && value >= 0 ? value : undefined
+}

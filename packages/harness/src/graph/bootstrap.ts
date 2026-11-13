@@ -2,8 +2,9 @@ import process from "node:process"
 import { join } from "node:path"
 import { MemorySaver, interrupt, type BaseCheckpointSaver } from "@langchain/langgraph"
 import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
+import { ContextStore } from "../context/store"
 import { log } from "../logger"
-import { resolveDataDir, type HarnessConfig } from "../config"
+import { resolveDataDir, readOffloadConfig, type HarnessConfig } from "../config"
 import { NodeSqliteSaver } from "../persistence/checkpointer"
 import { defaultPolicy } from "../permissions/defaults"
 import { createChatModel, MissingProviderKey, readModelConfig } from "../models/registry"
@@ -75,9 +76,17 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
 
   try {
     const model = createChatModel(modelConfig)
-    const registry = defaultToolRegistry()
+    const dataDir = resolveDataDir(config)
+    const cwd = config.workspaceRoots[0] ?? process.cwd()
+
+    // A separate file from the checkpoints, on purpose: one holds execution
+    // state that must replay exactly, the other holds content the model chose
+    // not to look at. Sharing a file means one migration can break the other.
+    const store = ContextStore.fromFilePath(join(dataDir, "context.sqlite"))
+    const offload = readOffloadConfig()
+    const registry = defaultToolRegistry(store)
     const tools = adaptTools(registry, (signal) => ({
-      cwd: config.workspaceRoots[0] ?? process.cwd(),
+      cwd,
       policy: defaultPolicy(config.workspaceRoots),
       requestApproval: askHuman,
       ...(signal ? { signal } : {}),
@@ -87,7 +96,7 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
     // refuse to start: interrupts need a checkpointer to exist at all, so
     // losing durability is survivable while losing the agent is not.
     let checkpointer: BaseCheckpointSaver
-    const database = join(resolveDataDir(config), "checkpoints.sqlite")
+    const database = join(dataDir, "checkpoints.sqlite")
     try {
       checkpointer = NodeSqliteSaver.fromFilePath(database)
       log.info("checkpoints durable", { database })
@@ -103,9 +112,10 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
       model: modelConfig.model,
       tools: registry.list().map((tool) => tool.name),
       workspaceRoots: config.workspaceRoots,
+      contextStore: { database: join(dataDir, "context.sqlite"), cwd, ...offload },
     })
 
-    return createLeadRuntime({ model, tools, checkpointer })
+    return createLeadRuntime({ model, tools, checkpointer, context: { store, cwd, ...offload } })
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
     return null

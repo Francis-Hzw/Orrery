@@ -1,0 +1,352 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
+import type { BaseMessage } from "@langchain/core/messages"
+import { renderForModel } from "./offload"
+import { ContextStore } from "./store"
+
+let tmpRoot: string
+let cwd: string
+let store: ContextStore
+
+const BIG = "line of code that is long enough to matter\n".repeat(60)
+const SMALL = "short\n"
+
+let counter = 0
+
+function turn(tool: string, args: Record<string, unknown>, body: string): BaseMessage[] {
+  counter += 1
+  const callId = `call-${counter}`
+  return [
+    new AIMessage({ content: "", tool_calls: [{ name: tool, args, id: callId, type: "tool_call" }] }),
+    new ToolMessage({ content: body, tool_call_id: callId, name: tool }),
+  ]
+}
+
+function render(messages: BaseMessage[], overrides: Partial<Parameters<typeof renderForModel>[2]> = {}) {
+  return renderForModel(messages, store, {
+    threadId: "thread-test",
+    runId: "run-test",
+    cwd,
+    thresholdTokens: 40,
+    liveWindow: 0,
+    ...overrides,
+  })
+}
+
+function contentAt(messages: BaseMessage[], index: number): string {
+  return String((messages[index] as ToolMessage).content)
+}
+
+beforeAll(() => {
+  tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orrery-offload-")))
+  cwd = path.join(tmpRoot, "proj")
+  fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
+  store = ContextStore.fromFilePath(path.join(tmpRoot, "context.sqlite"))
+})
+
+afterAll(() => {
+  store.close()
+  fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+})
+
+describe("renderForModel", () => {
+  it("leaves small results alone", () => {
+    const messages = [new HumanMessage("go"), ...turn("read_file", { path: "src/a.ts" }, SMALL)]
+    const report = render(messages)
+
+    expect(report.replaced).toBe(0)
+    expect(report.messages).toBe(messages)
+  })
+
+  it("offloads superseded reads and keeps the newest view verbatim", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/same.ts" }, BIG),
+      ...turn("read_file", { path: "src/same.ts" }, BIG),
+      ...turn("read_file", { path: "src/same.ts" }, BIG),
+    ]
+    const report = render(messages)
+
+    // Two messages replaced, but only one conclusion stored: they are the same
+    // bytes. The two numbers differ on purpose.
+    expect(report.replaced).toBe(2)
+    expect(report.offloaded).toBe(1)
+    expect(contentAt(report.messages, 1)).toContain("[offloaded #")
+    expect(contentAt(report.messages, 5)).toBe(BIG)
+  })
+
+  it("offloads an earlier window of a file but names the exact window in the handle", () => {
+    // The first half does get offloaded: the newest view of the file stays, and
+    // protection is per subject, not per window. What makes this safe rather
+    // than lossy is that the handle states which range was dropped, so the
+    // re-fetch is precise instead of a guess.
+    const messages = [
+      ...turn("read_file", { path: "src/two.ts", offset: 0, limit: 100 }, BIG),
+      ...turn("read_file", { path: "src/two.ts", offset: 100, limit: 100 }, BIG),
+    ]
+    const report = render(messages)
+
+    expect(report.replaced).toBe(1)
+    expect(contentAt(report.messages, 1)).toContain("offset=0")
+    expect(contentAt(report.messages, 3)).toBe(BIG)
+  })
+
+  it("counts the live window in tool results, not in message slots", () => {
+    // One of these two is live, and the newest result sits at message index 3 -
+    // not at index 1. Comparing the window against a message index would read
+    // "1" as "everything from index 1 on" and offload nothing at all.
+    const messages = [
+      ...turn("read_file", { path: "src/unit.ts" }, BIG),
+      ...turn("read_file", { path: "src/unit.ts" }, BIG),
+    ]
+    const report = render(messages, { liveWindow: 1, protectNewestPerSubject: false })
+
+    expect(report.replaced).toBe(1)
+    expect(contentAt(report.messages, 1).startsWith("[offloaded #")).toBe(true)
+    expect(contentAt(report.messages, 3)).toBe(BIG)
+  })
+
+  it("never offloads inside the live window", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/warm.ts" }, BIG),
+      ...turn("read_file", { path: "src/warm.ts" }, BIG),
+    ]
+    const report = render(messages, { liveWindow: 2 })
+
+    expect(report.replaced).toBe(0)
+  })
+
+  it("names the tool and its arguments in the handle", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/named.ts" }, BIG),
+      ...turn("read_file", { path: "src/named.ts" }, BIG),
+    ]
+    const handle = contentAt(render(messages).messages, 1)
+
+    // "have I already read this file" is answered by the argument, not by a
+    // summary - which is the whole duplicate-work fix.
+    expect(handle).toContain("read_file")
+    expect(handle).toContain("src/named.ts")
+    expect(handle).toContain("read_conclusion(")
+    expect(handle).toContain("你当前不持有它")
+  })
+
+  it("keeps the tool_call_id pairing intact", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/pair.ts" }, BIG),
+      ...turn("read_file", { path: "src/pair.ts" }, BIG),
+    ]
+    const original = messages[1] as ToolMessage
+    const replaced = render(messages).messages[1] as ToolMessage
+
+    expect(replaced.tool_call_id).toBe(original.tool_call_id)
+    expect(replaced.name).toBe(original.name)
+    expect(replaced).toBeInstanceOf(ToolMessage)
+  })
+
+  it("does not mutate the messages it was given", () => {
+    // The hard rule. Offload shapes the model request only; rewriting state
+    // would make checkpoint replay differ from the run that was recorded.
+    const messages = [
+      ...turn("read_file", { path: "src/pure.ts" }, BIG),
+      ...turn("read_file", { path: "src/pure.ts" }, BIG),
+    ]
+    const before = contentAt(messages, 1)
+
+    render(messages)
+
+    expect(contentAt(messages, 1)).toBe(before)
+  })
+
+  it("is idempotent: same handle on re-render, no second conclusion", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/idem.ts" }, BIG),
+      ...turn("read_file", { path: "src/idem.ts" }, BIG),
+    ]
+
+    const stored = store.count("thread-test")
+    const first = render(messages)
+    const second = render(messages)
+
+    expect(first.replaced).toBe(1)
+    expect(second.replaced).toBe(1)
+    expect(first.offloaded).toBe(1)
+    expect(second.offloaded).toBe(0)
+    expect(contentAt(second.messages, 1)).toBe(contentAt(first.messages, 1))
+    expect(store.count("thread-test")).toBe(stored + 1)
+  })
+
+  it("counts a re-read of unchanged bytes as a duplicate observation", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/dup.ts" }, BIG),
+      ...turn("read_file", { path: "src/dup.ts" }, BIG),
+      ...turn("read_file", { path: "src/dup.ts" }, BIG),
+    ]
+    expect(render(messages).duplicates).toBeGreaterThan(0)
+  })
+
+  it("does not call a changed file a duplicate", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/changed.ts" }, BIG),
+      ...turn("read_file", { path: "src/changed.ts" }, `${BIG}\n// edited`),
+      ...turn("read_file", { path: "src/changed.ts" }, `${BIG}\n// edited again`),
+    ]
+    expect(render(messages).duplicates).toBe(0)
+  })
+
+  it("treats a path and its non-canonical twin as one resource", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/../src/twin.ts" }, BIG),
+      ...turn("read_file", { path: "src/twin.ts" }, BIG),
+    ]
+    const report = render(messages)
+
+    expect(report.replaced).toBe(1)
+    expect(report.duplicates).toBe(1)
+  })
+
+  it("flags writing a file whose only view was offloaded, when protection is off", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/blind.ts" }, BIG),
+      ...turn("read_file", { path: "src/other.ts" }, BIG),
+      ...turn("write_file", { path: "src/blind.ts", content: "new" }, SMALL),
+    ]
+    const report = render(messages, { protectNewestPerSubject: false })
+
+    // Both oversized reads leave the view: that is what "protection off, live
+    // window zero" means. What this test is about is the consequence - the
+    // agent is asked to write a file it can no longer see.
+    expect(report.replaced).toBe(2)
+    expect(contentAt(report.messages, 1)).toContain("[offloaded #")
+    expect(report.blindWrites).toBe(1)
+  })
+
+  it("does not flag a write while a live read of that file is in view", () => {
+    const messages = [
+      ...turn("read_file", { path: "src/held.ts" }, BIG),
+      ...turn("read_file", { path: "src/held.ts" }, BIG),
+      ...turn("write_file", { path: "src/held.ts", content: "new" }, SMALL),
+    ]
+    // No live window: the only thing that keeps the second read verbatim is that
+    // it is the newest *view* of the file. A write must not count as one, or
+    // protection would be decided by the very call being checked.
+    const report = render(messages, { liveWindow: 0 })
+
+    expect(contentAt(report.messages, 3)).toBe(BIG)
+    expect(report.blindWrites).toBe(0)
+  })
+
+  it("does not flag writing a brand new file", () => {
+    const messages = [...turn("write_file", { path: "src/fresh.ts", content: "hello" }, SMALL)]
+    expect(render(messages, { protectNewestPerSubject: false }).blindWrites).toBe(0)
+  })
+
+  it("never offloads a dereference result", () => {
+    // With protection off and no live window, this is the only thing standing
+    // between the agent and a loop: it pays a round trip to open a handle and
+    // the answer is immediately turned back into a handle.
+    const stored = store.upsert({
+      threadId: "thread-test",
+      kind: "tool-result",
+      title: "read_file src/pinned.ts",
+      summary: "s",
+      body: BIG,
+      tool: "read_file",
+      resourceKey: "file:/pinned.ts:0-all",
+      subject: "file:/pinned.ts",
+      contentHash: "hash-pinned",
+      tokensBody: 10,
+    })
+
+    const report = render([...turn("read_conclusion", { id: stored.id }, BIG)], {
+      protectNewestPerSubject: false,
+      liveWindow: 0,
+    })
+
+    expect(report.replaced).toBe(0)
+    expect(contentAt(report.messages, 1)).toBe(BIG)
+  })
+
+  it("keeps every dereferenced file live, not just the most recent one", () => {
+    /*
+     * Two handles opened for two different files. If a dereference invented its
+     * own identity they would share one subject ("tool:read_conclusion") and the
+     * older one would be offloaded straight back out again - the agent pays to
+     * re-read, then loses it. Borrowing the stored subject means each file keeps
+     * its own live view, and no second copy of the body is written.
+     */
+    const a = store.upsert({
+      threadId: "thread-test",
+      kind: "tool-result",
+      title: "read_file src/a.ts",
+      summary: "s",
+      body: BIG,
+      tool: "read_file",
+      resourceKey: "file:/a.ts:0-all",
+      subject: "file:/a.ts",
+      contentHash: "hash-a",
+      tokensBody: 10,
+    })
+    const b = store.upsert({
+      threadId: "thread-test",
+      kind: "tool-result",
+      title: "read_file src/b.ts",
+      summary: "s",
+      body: BIG,
+      tool: "read_file",
+      resourceKey: "file:/b.ts:0-all",
+      subject: "file:/b.ts",
+      contentHash: "hash-b",
+      tokensBody: 10,
+    })
+    const before = store.count("thread-test")
+
+    const report = render(
+      [...turn("read_conclusion", { id: a.id }, BIG), ...turn("read_conclusion", { id: b.id }, BIG)],
+      { liveWindow: 0 },
+    )
+
+    expect(report.replaced).toBe(0)
+    expect(contentAt(report.messages, 1)).toBe(BIG)
+    expect(store.count("thread-test")).toBe(before)
+  })
+
+  it("summarises the file, not the JSON envelope around it", () => {
+    // read_file returns {path, content, ...} and the envelope escapes every
+    // newline. Counting lines in it reported "1 行" for an 81 line file, and the
+    // handle is the only thing the agent has to decide whether to reopen.
+    const content = Array.from({ length: 81 }, (_, i) => `line ${i} of the file`).join("\n")
+    const envelope = JSON.stringify({ path: "src/envelope.ts", content, totalLines: 81, truncated: false })
+    const messages = [
+      ...turn("read_file", { path: "src/envelope.ts" }, envelope),
+      ...turn("read_file", { path: "src/envelope.ts" }, envelope),
+    ]
+
+    const handle = contentAt(render(messages).messages, 1)
+
+    expect(handle).toContain("正文约 81 行")
+    expect(handle).toContain("line 0 of the file")
+  })
+
+  it("counts dereferences when read_conclusion results appear", () => {
+    const stored = store.upsert({
+      threadId: "thread-test",
+      kind: "tool-result",
+      title: "read_file src/x.ts",
+      summary: "s",
+      body: BIG,
+      tool: "read_file",
+      resourceKey: "file:/x.ts:0-all",
+      subject: "file:/x.ts",
+      contentHash: "abc",
+      tokensBody: 10,
+    })
+
+    const report = render([...turn("read_conclusion", { id: stored.id }, BIG)])
+
+    expect(report.dereferences).toBe(1)
+    expect(store.stats("thread-test").dereferences).toBeGreaterThanOrEqual(1)
+  })
+})

@@ -1,0 +1,469 @@
+import { AIMessage, ToolMessage } from "@langchain/core/messages"
+import type { BaseMessage } from "@langchain/core/messages"
+import { checkContainment } from "../permissions/paths"
+import type { ContextStore } from "./store"
+import { contentHash, estimateTokens } from "./tokens"
+
+/**
+ * The model's view of its own history.
+ *
+ * This is the only place offload happens, and it is a pure function over the
+ * message list: it never writes back to graph state. Rewriting history in
+ * state would make checkpoint replay produce different results than the run
+ * that was recorded, and would show the user handles instead of what the agent
+ * actually said.
+ *
+ * It is also the measurement point, because it sees the whole conversation on
+ * every turn: duplicate observations and blind writes are both visible here
+ * without instrumenting the tool layer.
+ */
+
+export interface OffloadOptions {
+  threadId: string
+  runId: string
+  /** The run's workspace; relative paths must canonicalise against this. */
+  cwd: string
+  /** Bodies at or below this estimated size stay verbatim - offloading them costs more than it saves. */
+  thresholdTokens?: number
+  /** How many most-recent tool results are never offloaded. */
+  liveWindow?: number
+  /**
+   * Keep one live observation per subject (one file, one tool) forever, so the
+   * agent can never lose its only view of something it might edit.
+   *
+   * This is a dial, not a truth, and it has to be explicit: on by default it
+   * means a file read exactly once is never offloaded, so a session that
+   * touches many files saves almost nothing. Off, savings are real but a blind
+   * write becomes possible - which is precisely why `blind-write` is counted
+   * rather than assumed impossible, and why phase 2 should decide the default
+   * from measured context size rather than from taste.
+   */
+  protectNewestPerSubject?: boolean
+}
+
+export interface OffloadReport {
+  messages: BaseMessage[]
+  /**
+   * Messages swapped for a handle on this render. Three identical reads of one
+   * file replace two messages but store one conclusion, so this is not the
+   * same number as `offloaded` and conflating them would make every later
+   * statistic ambiguous.
+   */
+  replaced: number
+  /** New conclusions written to the store on this render. */
+  offloaded: number
+  tokensSaved: number
+  duplicates: number
+  blindWrites: number
+  dereferences: number
+}
+
+const DEFAULT_THRESHOLD = 1_500
+const DEFAULT_LIVE_WINDOW = 3
+
+export function textContent(content: unknown): string {
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) =>
+        typeof part === "string" ? part : ((part as { text?: string }).text ?? JSON.stringify(part)),
+      )
+      .join("")
+  }
+  return JSON.stringify(content ?? "")
+}
+
+interface Observation {
+  index: number
+  tool: string
+  args: Record<string, unknown>
+  body: string
+  resourceKey: string
+  subject: string
+  hash: string
+  tokens: number
+  /**
+   * Whether this observation is a view the agent holds, as opposed to the
+   * receipt a write leaves behind. Only views can stand in as "the agent still
+   * has this file live" - a write's own result message is what the blind-write
+   * check is asking about, so counting it as protection would be circular.
+   */
+  isView: boolean
+}
+
+export function renderForModel(
+  messages: BaseMessage[],
+  store: ContextStore,
+  options: OffloadOptions,
+): OffloadReport {
+  const threshold = options.thresholdTokens ?? DEFAULT_THRESHOLD
+  const liveWindow = options.liveWindow ?? DEFAULT_LIVE_WINDOW
+
+  const callsById = toolCalls(messages)
+  const observations = collect(messages, callsById, options.cwd, store)
+
+  // Two granularities, two different jobs.
+  //   subject (the file alone) decides protection: whether the agent still holds
+  //     any live view of something it might edit.
+  //   resourceKey (window-exact) decides duplicate detection further down: a
+  //     re-read of the same bytes of the same range is wasted work, while a
+  //     different range is complementary content, not a repeat.
+  const newestBySubject = new Map<string, number>()
+  for (const observation of observations) {
+    if (!observation.isView) continue
+    newestBySubject.set(observation.subject, observation.index)
+  }
+
+  const protectNewest = options.protectNewestPerSubject ?? true
+  // Counted in observations, not messages: `liveWindow: 3` means "the three
+  // most recent tool results", so the comparison below is against an
+  // observation ordinal. Against a message index it would silently widen by
+  // every AIMessage in between - and never reach zero.
+  const liveFloor = observations.length - liveWindow
+  const replaced = new Map<number, string>()
+  const report: OffloadReport = {
+    messages,
+    replaced: 0,
+    offloaded: 0,
+    tokensSaved: 0,
+    duplicates: 0,
+    blindWrites: 0,
+    dereferences: 0,
+  }
+
+  // Dereferences are counted here rather than inside the tool: the view already
+  // sees every read_conclusion result, so the tool needs no thread identity
+  // plumbed into it just to keep score.
+  for (const observation of observations) {
+    if (observation.tool !== "read_conclusion") continue
+    report.dereferences += 1
+    store.record({
+      threadId: options.threadId,
+      runId: options.runId,
+      kind: "dereference",
+      detail: { id: String(observation.args.id ?? ""), index: observation.index },
+      dedupeKey: `${String(observation.args.id ?? "")}:${observation.index}`,
+    })
+  }
+
+  // resourceKey + contentHash -> the first message index that showed it.
+  const seen = new Map<string, number>()
+
+  for (const [ordinal, observation] of observations.entries()) {
+    const isLive = ordinal >= liveFloor
+    // newestBySubject only ever holds view indices, so a write result can never
+    // match here and needs no guard of its own.
+    const isProtected = protectNewest && newestBySubject.get(observation.subject) === observation.index
+    /*
+     * A dereference is the recovery path, so dropping it again would leave the
+     * agent holding a handle to reopen the thing it just paid a round trip to
+     * open: fetch, offload, fetch, until the recursion limit. It is also already
+     * counted as `dereferences`, so charging it as a duplicate too would leave a
+     * number nobody can act on.
+     */
+    const isRecovery = observation.tool === "read_conclusion"
+
+    // 1. duplicate: the same resource with the same bytes has already been seen
+    //    earlier in this conversation. Detection is deliberately in-render rather
+    //    than against the store - a stored row would match the offloaded message
+    //    it came from and score a repeat that never happened. A changed hash is a
+    //    refresh, not a duplicate, and an empty result wasted nothing worth
+    //    counting.
+    if (observation.tokens > 0 && !isRecovery) {
+      const key = `${observation.resourceKey}\u0000${observation.hash}`
+      const first = seen.get(key)
+
+      if (first !== undefined) {
+        report.duplicates += 1
+        // The event insert is deduped so `stats()` stays honest across the many
+        // renders one conversation goes through; the report is not, because it
+        // answers "what is in this view", not "what is new since last time".
+        store.record({
+          threadId: options.threadId,
+          runId: options.runId,
+          kind: "duplicate-observation",
+          detail: {
+            tool: observation.tool,
+            resourceKey: observation.resourceKey,
+            index: observation.index,
+            firstSeenAt: first,
+          },
+          dedupeKey: `${observation.resourceKey}:${observation.hash}:${observation.index}`,
+        })
+      } else {
+        seen.set(key, observation.index)
+      }
+    }
+
+    if (isRecovery || observation.tokens < threshold || isProtected || isLive) continue
+
+    const { id, created } = store.upsert({
+      threadId: options.threadId,
+      kind: "tool-result",
+      title: `${observation.tool} ${summariseArgs(observation.args)}`,
+      summary: mechanicalSummary(observation),
+      body: observation.body,
+      tool: observation.tool,
+      argsJson: JSON.stringify(observation.args),
+      resourceKey: observation.resourceKey,
+      subject: observation.subject,
+      contentHash: observation.hash,
+      tokensBody: observation.tokens,
+    })
+
+    replaced.set(observation.index, handleText(id, observation))
+    report.replaced += 1
+    report.tokensSaved += observation.tokens
+
+    if (created) {
+      report.offloaded += 1
+      store.record({
+        threadId: options.threadId,
+        runId: options.runId,
+        kind: "offload",
+        detail: { id, tokens: observation.tokens, tool: observation.tool },
+        dedupeKey: id,
+      })
+    }
+  }
+
+  // 2. blind writes: the agent asked to write a file while holding no live
+  //    observation of it, because the only one it had was just offloaded away.
+  report.blindWrites = countBlindWrites(messages, callsById, observations, replaced, options, store)
+
+  if (replaced.size === 0) return report
+
+  const next = messages.map((message, index) => {
+    const handle = replaced.get(index)
+    if (handle === undefined) return message
+    const original = message as ToolMessage
+    return new ToolMessage({
+      content: handle,
+      tool_call_id: original.tool_call_id,
+      name: original.name,
+      ...(original.id === undefined ? {} : { id: original.id }),
+      status: original.status,
+    })
+  })
+
+  return { ...report, messages: next }
+}
+
+function toolCalls(messages: BaseMessage[]): Map<string, { name: string; args: Record<string, unknown> }> {
+  const calls = new Map<string, { name: string; args: Record<string, unknown> }>()
+  for (const message of messages) {
+    if (!(message instanceof AIMessage)) continue
+    for (const call of message.tool_calls ?? []) {
+      if (call.id) calls.set(call.id, { name: call.name ?? "tool", args: call.args ?? {} })
+    }
+  }
+  return calls
+}
+
+function collect(
+  messages: BaseMessage[],
+  callsById: Map<string, { name: string; args: Record<string, unknown> }>,
+  cwd: string,
+  store: ContextStore,
+): Observation[] {
+  const found: Observation[] = []
+
+  messages.forEach((message, index) => {
+    if (!(message instanceof ToolMessage)) return
+    const call = message.tool_call_id ? callsById.get(message.tool_call_id) : undefined
+    const tool = call?.name ?? message.name ?? "tool"
+    const args = call?.args ?? {}
+    const body = textContent(message.content)
+    const identity = identityOf(tool, args, body, cwd, store)
+
+    found.push({
+      index,
+      tool,
+      args,
+      body,
+      ...identity,
+      tokens: estimateTokens(body),
+    })
+  })
+
+  return found
+}
+
+/**
+ * A `read_conclusion` result is the agent looking at a stored resource again, so
+ * it takes that resource's identity rather than inventing its own. Without this
+ * the dereference is an anonymous new resource: the same bytes land in the store
+ * twice, it is not recognised as the newest live view of the file it names, and a
+ * write that legitimately follows it is scored as a blind one. Borrowing the
+ * content hash is what lets `upsert` return the existing row instead of a copy.
+ */
+function identityOf(
+  tool: string,
+  args: Record<string, unknown>,
+  body: string,
+  cwd: string,
+  store: ContextStore,
+): { resourceKey: string; subject: string; hash: string; isView: boolean } {
+  const base = identify(tool, args, cwd)
+  const record = tool === "read_conclusion" ? store.get(String(args.id ?? "")) : undefined
+
+  if (record?.resourceKey && record.subject && record.contentHash) {
+    return {
+      resourceKey: record.resourceKey,
+      subject: record.subject,
+      hash: record.contentHash,
+      isView: base.isView,
+    }
+  }
+
+  return { ...base, hash: contentHash(body) }
+}
+
+/**
+ * Two granularities on purpose. `resourceKey` is the exact observation and
+ * decides supersession; `subject` is what it was about and decides whether the
+ * agent still holds anything live about that file. `isView` separates a view of
+ * content from the receipt a write leaves behind.
+ */
+function identify(
+  tool: string,
+  args: Record<string, unknown>,
+  cwd: string,
+): { resourceKey: string; subject: string; isView: boolean } {
+  if (tool === "read_file" || tool === "write_file") {
+    const target = String(args.path ?? "")
+    // Canonicalised the same way the permission model does, so `src/../src/a.ts`
+    // and a symlink do not look like two different files.
+    const resolved = checkContainment(target, [cwd], cwd).resolved
+    const file = `file:${resolved}`
+
+    if (tool === "read_file") {
+      const window = `${args.offset ?? 0}-${args.limit ?? "all"}`
+      return { resourceKey: `${file}:${window}`, subject: file, isView: true }
+    }
+    // A write is its own observation, keyed by what was written, but it shares
+    // the file as its subject: after writing a file the agent does hold it.
+    return {
+      resourceKey: `write:${resolved}:${contentHash(String(args.content ?? ""))}`,
+      subject: file,
+      isView: false,
+    }
+  }
+
+  if (tool === "shell") {
+    return { resourceKey: `shell:${String(args.command ?? "")}`, subject: "tool:shell", isView: true }
+  }
+
+  // Anything else is treated as a view of whatever it was about. A future
+  // mutating tool has to opt out here the way write_file does, otherwise its
+  // receipt would count as protection for the file it just changed.
+  return { resourceKey: `${tool}:${contentHash(JSON.stringify(args))}`, subject: `tool:${tool}`, isView: true }
+}
+
+function countBlindWrites(
+  messages: BaseMessage[],
+  callsById: Map<string, { name: string; args: Record<string, unknown> }>,
+  observations: Observation[],
+  replaced: Map<number, string>,
+  options: OffloadOptions,
+  store: ContextStore,
+): number {
+  let counted = 0
+
+  messages.forEach((message, index) => {
+    if (!(message instanceof AIMessage)) return
+
+    for (const call of message.tool_calls ?? []) {
+      if (call.name !== "write_file") continue
+      const target = identify("write_file", call.args ?? {}, options.cwd).subject
+
+      // Anything live for this subject - a read that stayed, or the agent's own
+      // earlier write - means it is not reaching blind.
+      const live = observations.some(
+        (observation) =>
+          observation.subject === target &&
+          observation.index < index &&
+          !replaced.has(observation.index),
+      )
+      if (live) continue
+
+      const offloaded = observations.some(
+        (observation) => observation.subject === target && replaced.has(observation.index),
+      )
+      if (!offloaded) continue
+
+      if (
+        store.record({
+          threadId: options.threadId,
+          runId: options.runId,
+          kind: "blind-write",
+          detail: { target, callId: call.id ?? "", index },
+          dedupeKey: `${target}:${call.id ?? index}`,
+        })
+      ) {
+        counted += 1
+      }
+    }
+  })
+
+  return counted
+}
+
+/**
+ * Phase 1 summaries are mechanical, not distilled: they state size and opening
+ * text. They are enough for the index to answer "have I looked at this", which
+ * is the duplicate-work question; deciding "is this worth reopening" from
+ * judgement is the distiller's job in phase 2, and pretending otherwise would
+ * make the dereference metric meaningless.
+ */
+/**
+ * A tool result is normally a JSON envelope around the text that matters, and
+ * the envelope escapes every newline - counting lines in it told the model an
+ * 81 line file was "1 行". The index is the one thing the agent reads instead of
+ * the content, so a confident wrong number in it is worse than no number.
+ */
+function mechanicalSummary(observation: Observation): string {
+  const payload = bulkText(observation.body)
+  const lines = payload.split("\n")
+  const first = lines.find((line) => line.trim().length > 0)?.trim() ?? ""
+
+  return `正文约 ${lines.length} 行 / ${payload.length} 字符；开头：${first.slice(0, 120)}`
+}
+
+/** The body the user would recognise, pulled out of the result wrapper. */
+function bulkText(body: string): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return body
+  }
+
+  if (typeof parsed === "string") return parsed
+  if (typeof parsed !== "object" || parsed === null) return body
+
+  // read_file carries `content`, shell carries `stdout`; the rest is metadata.
+  for (const field of ["content", "stdout"]) {
+    const value = (parsed as Record<string, unknown>)[field]
+    if (typeof value === "string") return value
+  }
+
+  return body
+}
+
+/** The handle has to name the tool and its arguments: "did I already read this file" is answered by the argument, not by a summary. */
+function handleText(id: string, observation: Observation): string {
+  return [
+    `[offloaded #${id}] ${observation.tool} ${summariseArgs(observation.args)}`,
+    `  ${mechanicalSummary(observation)}`,
+    `  原文已不在上下文中，你当前不持有它。需要时调用 read_conclusion("${id}")。`,
+  ].join("\n")
+}
+
+function summariseArgs(args: Record<string, unknown>): string {
+  return Object.entries(args)
+    .map(([key, value]) => `${key}=${typeof value === "string" ? JSON.stringify(value.slice(0, 80)) : String(value)}`)
+    .join(" ")
+}
+
+export { DEFAULT_LIVE_WINDOW, DEFAULT_THRESHOLD }

@@ -1,5 +1,7 @@
 import { DEFAULT_GATES, type Gate, type RiskLevel } from "@orrery/shared"
-import { checkContainment, summarizeArgs } from "./paths"
+import { tokenizeCommand } from "./argv"
+import { checkContainment, matchesDeniedBasename, summarizeArgs } from "./paths"
+import { DEFAULT_AUTO_ALLOW, type AutoAllowRule } from "./rules"
 
 export const RISK_ORDER: Record<RiskLevel, number> = {
   read: 0,
@@ -23,7 +25,18 @@ export interface PermissionPolicy {
    * the conversation.
    */
   denyPathPrefixes?: string[]
+  /**
+   * Basename globs for secrets that live inside the workspace, where prefixes
+   * cannot help. Read is auto, so this is what keeps `.env` out of the model
+   * request that follows.
+   */
+  denyPathBasenames?: string[]
   gates?: Partial<Record<RiskLevel, Gate>>
+  /**
+   * Narrow rules that may turn an `ask` at exactly `execute` into `auto`.
+   * Anything that cannot be reduced to argv by a rule stays a prompt.
+   */
+  autoAllow?: AutoAllowRule[]
 }
 
 export interface Elevation {
@@ -50,6 +63,13 @@ export interface RiskDecision {
   gate: Gate
   reason: string
   summary: string
+  /**
+   * Present only when an auto-allow rule matched. It is the argv to spawn -
+   * which is not necessarily the argv that was asked for, since rules inject
+   * their own safety flags. Running the original string through a shell here
+   * would undo the whole rule.
+   */
+  execArgv?: string[]
 }
 
 /**
@@ -74,27 +94,31 @@ export function assess(
   const reasons: string[] = []
   let level: RiskLevel = spec.floor
   let blocked = false
+  let escapedRoots = false
 
   for (const key of spec.pathArgs ?? []) {
     const value = args[key]
     if (typeof value !== "string" || value.length === 0) continue
 
-    const denied = (policy.denyPathPrefixes ?? []).some(
-      (prefix) => checkContainment(value, [prefix]).inside,
-    )
+    const containment = checkContainment(value, policy.workspaceRoots)
+
+    const denied =
+      (policy.denyPathPrefixes ?? []).some(
+        (prefix) => checkContainment(containment.resolved, [prefix]).inside,
+      ) || matchesDeniedBasename(containment.resolved, policy.denyPathBasenames ?? [])
     if (denied) {
       blocked = true
-      reasons.push(`${key} matches a denied path prefix`)
+      reasons.push(`${key} matches a denied path rule`)
       continue
     }
 
-    const containment = checkContainment(value, policy.workspaceRoots)
     if (containment.inside) {
       reasons.push(`${key} resolves inside the workspace (${containment.root})`)
     } else if (spec.floor === "read") {
       reasons.push(`${key} reads outside the workspace; content becomes model context`)
     } else {
       level = maxRisk(level, "outside-write")
+      escapedRoots = true
       reasons.push(`${key} resolves outside the workspace roots`)
     }
   }
@@ -119,7 +143,38 @@ export function assess(
     reasons.push(elevation.reason)
   }
 
-  const gate: Gate = blocked ? "block" : (policy.gates?.[level] ?? DEFAULT_GATES[level])
+  let gate: Gate = blocked ? "block" : (policy.gates?.[level] ?? DEFAULT_GATES[level])
+  let execArgv: string[] | undefined
 
-  return { level, gate, reason: reasons.join("; ") || `${spec.floor} by declaration`, summary: summarizeArgs(args) }
+  // Auto-allow is deliberately narrow. It only applies to a call that is at
+  // `execute` and nothing more: a path that escaped the roots would make this
+  // the back door that `-C <dir>` already is, and a tool whose declared floor is
+  // not `execute` has no business matching a command rule.
+  if (!blocked && !escapedRoots && gate === "ask" && level === "execute" && spec.floor === "execute") {
+    const commandKey = (spec.commandArgs ?? []).find(
+      (key) => typeof args[key] === "string" && (args[key] as string).length > 0,
+    )
+    const command = commandKey === undefined ? undefined : (args[commandKey] as string)
+    const argv = command === undefined ? null : tokenizeCommand(command)
+
+    if (argv) {
+      for (const rule of policy.autoAllow ?? DEFAULT_AUTO_ALLOW) {
+        const sanitized = rule.sanitize(argv)
+        if (sanitized) {
+          gate = "auto"
+          execArgv = sanitized
+          reasons.push(`auto-allowed by rule "${rule.id}"`)
+          break
+        }
+      }
+    }
+  }
+
+  return {
+    level,
+    gate,
+    reason: reasons.join("; ") || `${spec.floor} by declaration`,
+    summary: summarizeArgs(args),
+    ...(execArgv ? { execArgv } : {}),
+  }
 }

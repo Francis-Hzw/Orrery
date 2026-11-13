@@ -75,6 +75,23 @@ export function checkContainment(candidate: string, roots: string[]): Containmen
   return { inside: false, resolved }
 }
 
+/**
+ * Basename globs for secret files that sit *inside* the workspace, where a
+ * prefix blocklist cannot reach them: `.env`, `*.pem`, `id_rsa`. `*` and `?`
+ * only - a path segment glob is enough and a full matcher would be more code
+ * than the rule is worth.
+ */
+export function matchesDeniedBasename(target: string, patterns: string[]): boolean {
+  if (patterns.length === 0) return false
+  const base = native.basename(target)
+  return patterns.some((pattern) => globToRegex(pattern).test(base))
+}
+
+function globToRegex(pattern: string): RegExp {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
+  return new RegExp(`^${escaped}$`, IS_WINDOWS ? "i" : "")
+}
+
 /** Compact one-line rendering of arguments for the approval summary. */
 export function summarizeArgs(args: Record<string, unknown>): string {
   const parts: string[] = []

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions for the main Orrery window. Agent traffic goes over HTTP to the sidecar, not IPC, so this stays minimal.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

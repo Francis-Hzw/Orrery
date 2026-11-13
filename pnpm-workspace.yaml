@@ -1,0 +1,24 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# One physical copy of these three. AbstractAgent and Observable are compared
+# by identity across the runtime boundary, so a second version makes TS reject
+# an agent that is correct at runtime. Keep in step with @copilotkit/runtime's
+# exact pins.
+overrides:
+  "@ag-ui/core": "1.0.2"
+  "@ag-ui/client": "1.0.2"
+  "@ag-ui/encoder": "1.0.2"
+  rxjs: "7.8.1"
+
+# Explicitly denied. `pnpm approve-builds --all` once flipped these to true;
+# they stay false on purpose.
+#   esbuild       - gets its platform binary from an optional dependency, so the
+#                   postinstall is not needed (verified: esbuild --version works).
+#   @scarf/scarf  - install-time telemetry only. A local-first desktop app should
+#                   not report anything, and third-party install scripts should
+#                   not run without a reason.
+allowBuilds:
+  "@scarf/scarf": false
+  esbuild: false

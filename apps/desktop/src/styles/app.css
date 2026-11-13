@@ -1,0 +1,46 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+.boot-status {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  opacity: 0.7;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.app-title {
+  font-weight: 600;
+}
+
+.app-note {
+  font-size: 0.8rem;
+  opacity: 0.6;
+}
+
+.app-chat {
+  flex: 1;
+  min-height: 0;
+}

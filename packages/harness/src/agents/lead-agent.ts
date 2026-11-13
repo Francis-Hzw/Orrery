@@ -1,0 +1,101 @@
+import { AbstractAgent } from "@ag-ui/client"
+import { EventType } from "@ag-ui/core"
+import type { BaseEvent, RunAgentInput } from "@ag-ui/core"
+import { Observable } from "rxjs"
+import { toAguiEvents, type ModelEvent } from "../agui/translate"
+import type { LeadRuntime } from "../graph/lead"
+
+/**
+ * The lead agent speaks AG-UI and knows nothing about LangGraph: it hands a
+ * normalized request to an injected runtime and translates whatever comes back.
+ * That seam is what lets the whole event path be tested without a model or a
+ * network, and it is the seam MoA will be hung off later.
+ */
+export class LeadAgent extends AbstractAgent {
+  private controller: AbortController | null = null
+
+  constructor(private runtime: LeadRuntime) {
+    super({ description: "Orrery lead coding agent: DeepSeek with file and shell tools." })
+  }
+
+  /**
+   * The CopilotKit runtime clones the agent for every request, and
+   * `AbstractAgent.clone()` does not carry constructor parameter properties
+   * over - so without this the clone runs with `runtime === undefined`. Unit
+   * tests that call the original object never see it; only the HTTP path does.
+   */
+  override clone(): LeadAgent {
+    const copy = super.clone() as LeadAgent
+    copy.runtime = this.runtime
+    return copy
+  }
+
+  override run(input: RunAgentInput): Observable<BaseEvent> {
+    const ids = { threadId: input.threadId, runId: input.runId }
+    const prompt = lastUserText(input)
+    const controller = new AbortController()
+    this.controller = controller
+
+    return new Observable<BaseEvent>((subscriber) => {
+      void (async () => {
+        let emitted = false
+        try {
+          for await (const event of toAguiEvents(this.source(prompt, ids.threadId, controller), ids)) {
+            if (controller.signal.aborted) return
+            emitted = true
+            subscriber.next(event)
+          }
+        } catch (error) {
+          // A failure before the first event would leave the client holding a
+          // run that never started, so open the lifecycle before closing it.
+          if (!emitted) subscriber.next({ type: EventType.RUN_STARTED, ...ids })
+          subscriber.next({
+            type: EventType.RUN_ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          })
+        } finally {
+          // Returning early on an abort must still settle the subscriber, or
+          // the caller waits forever for a run that already stopped.
+          subscriber.complete()
+        }
+      })()
+
+      return () => {
+        controller.abort()
+        if (this.controller === controller) this.controller = null
+      }
+    })
+  }
+
+  /** The UI's stop button lands here; the graph needs to hear it, not just the subscriber. */
+  override abortRun(): void {
+    super.abortRun()
+    this.controller?.abort()
+  }
+
+  private async *source(
+    prompt: string,
+    threadId: string,
+    controller: AbortController,
+  ): AsyncGenerator<ModelEvent> {
+    if (prompt.length === 0) {
+      yield { kind: "text", delta: "(no user message in this run)" }
+      return
+    }
+    yield* this.runtime({ prompt, threadId, signal: controller.signal })
+  }
+}
+
+/**
+ * Only the newest user turn is forwarded. History belongs to the checkpointer
+ * (A4), not to this call: replaying the transcript would mean rebuilding
+ * assistant `tool_calls` and their matching tool results, and a mismatched pair
+ * is an API error rather than a bug anyone would notice.
+ */
+function lastUserText(input: RunAgentInput): string {
+  for (let i = input.messages.length - 1; i >= 0; i -= 1) {
+    const message = input.messages[i]
+    if (message?.role === "user" && typeof message.content === "string") return message.content
+  }
+  return ""
+}

@@ -14,6 +14,7 @@ function config(overrides: Partial<HarnessConfig> = {}): HarnessConfig {
     tokenEphemeral: false,
     allowedOrigins: ["http://localhost:1420", "tauri://localhost"],
     dataDir: ".orrery",
+    workspaceRoots: [process.cwd()],
     supervised: false,
     ...overrides,
   }

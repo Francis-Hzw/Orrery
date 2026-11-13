@@ -5,15 +5,25 @@ import { Hono } from "hono"
 import type { Next } from "hono"
 import type { Context } from "hono"
 import { EchoAgent } from "../agents/echo"
+import { LeadAgent } from "../agents/lead-agent"
+import { tryCreateLeadRuntime } from "../graph/bootstrap"
 import { COPILOT_BASE_PATH, ERROR_CODES, PROTOCOL_VERSION, SERVICE_NAME } from "@orrery/shared"
+import type { AbstractAgent } from "@ag-ui/client"
 import type { HarnessConfig } from "../config"
 
 export function createApp(config: HarnessConfig): Hono {
+  const agents: Record<string, AbstractAgent> = {
+    // `default` is the transport probe. It stays registered even once the lead
+    // agent works, so a transport regression can always be told apart from an
+    // agent regression.
+    default: new EchoAgent(),
+  }
+
+  const leadRuntime = tryCreateLeadRuntime(config)
+  if (leadRuntime) agents.lead = new LeadAgent(leadRuntime)
+
   const runtime = new CopilotRuntime({
-    // `default` is the agent the React provider gets when it names none.
-    // Phase 1 adds "lead" alongside it rather than replacing it, so the probe
-    // stays available to re-test transport regressions.
-    agents: { default: new EchoAgent() },
+    agents,
     // One local user, one machine, and every route already behind a bearer
     // token on a loopback-only socket. Without this the runtime refuses to
     // list or clear threads and warns on every boot.

@@ -36,6 +36,11 @@ export interface HarnessConfig {
   tokenEphemeral: boolean
   allowedOrigins: string[]
   dataDir: string
+  /**
+   * The project the agent works on. Everything the permission model decides
+   * about "inside the workspace" is relative to these.
+   */
+  workspaceRoots: string[]
   /** Set by Tauri when it spawns us as its sidecar; dev leaves it unset. */
   supervised: boolean
 }
@@ -50,6 +55,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): HarnessConfig 
     .map((origin) => origin.trim())
     .filter(Boolean)
 
+  const roots = (env.ORRERY_WORKSPACE ?? "")
+    .split(",")
+    .map((root) => root.trim())
+    .filter(Boolean)
+
   return {
     host: env.ORRERY_HOST ?? "127.0.0.1",
     port: Number(env.ORRERY_PORT ?? 4000),
@@ -57,6 +67,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): HarnessConfig 
     tokenEphemeral: !supplied,
     allowedOrigins: origins.length > 0 ? origins : defaultOrigins(),
     dataDir: env.ORRERY_DATA_DIR ?? join(findWorkspaceRoot() ?? here, ".orrery"),
+    workspaceRoots: roots.length > 0 ? roots : [process.cwd()],
     supervised,
   }
 }

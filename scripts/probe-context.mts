@@ -114,21 +114,6 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
 
   console.log(`\n=== answer ===\n${answer.trim()}`)
 
-  const store = ContextStore.fromFilePath(path.join(dataDir, "context.sqlite"))
-  const stats = store.stats(threadId)
-  console.log("\n=== context store ===")
-  console.log(JSON.stringify(stats, null, 2))
-  store.close()
-
-  const db = new DatabaseSync(path.join(dataDir, "context.sqlite"))
-  const rows = db
-    .prepare("select id, tool, title, length(body) as bytes from conclusions where thread_id = ? order by created_at")
-    .all(threadId) as Array<{ id: string; tool: string | null; title: string; bytes: number }>
-  for (const row of rows) {
-    console.log(`  #${row.id} ${row.tool ?? "?"} ${row.title} body=${row.bytes}B`)
-  }
-  db.close()
-
   /*
    * Second turn, same thread. The index is only worth having if the agent can
    * ask it what it holds without re-reading anything - "what do I have about
@@ -146,6 +131,40 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
   )
   console.log(`  calls: ${searchCalls.join(", ") || "none"}`)
   console.log(`  answer: ${searched.replace(/\s+/g, " ").slice(0, 220)}`)
+
+  /*
+   * Distillation is deliberately off the critical path - a provider hiccup must
+   * not reach the run - so the probe waits for it before reading the index back.
+   * A real session needs no such wait: the entry improves on whichever render
+   * happens to come after, which is what turn two above is evidence of.
+   */
+  await new Promise((resolve) => setTimeout(resolve, 3_000))
+
+  const store = ContextStore.fromFilePath(path.join(dataDir, "context.sqlite"))
+  const stats = store.stats(threadId)
+  console.log("\n=== context store ===")
+  console.log(JSON.stringify(stats, null, 2))
+  store.close()
+
+  const db = new DatabaseSync(path.join(dataDir, "context.sqlite"))
+  const rows = db
+    .prepare(
+      `select id, tool, title, summary_kind, re_read_condition, length(body) as bytes
+       from conclusions where thread_id = ? order by created_at`,
+    )
+    .all(threadId) as Array<{
+    id: string
+    tool: string | null
+    title: string
+    summary_kind: string
+    re_read_condition: string | null
+    bytes: number
+  }>
+  for (const row of rows) {
+    console.log(`  #${row.id} ${row.tool ?? "?"} ${row.title} body=${row.bytes}B [${row.summary_kind}]`)
+    if (row.re_read_condition) console.log(`      重开条件: ${row.re_read_condition}`)
+  }
+  db.close()
 
   /*
    * The invariant offload is built on: the recorded history holds what actually
@@ -192,6 +211,11 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
   console.log(`  recorded tool results hold the body, none hold a marker: ${kept}`)
   console.log(`  answered with the codeword: ${recalled}`)
   console.log(`  blind writes counted (must stay 0): ${stats.blindWrites}`)
+  // Gated, and now reliably: the call starts during turn one and this is read
+  // after turn two plus the wait above, so a zero means the distiller is broken
+  // rather than slow. A previous version of this probe reported 0/1 mid-flight
+  // and read as though nothing worked.
+  console.log(`  index entries written with judgement: ${stats.distilled}/${stats.stored}`)
 
   const askedTheIndex = searchCalls.includes("search_conclusions")
   const rereadInstead = searchCalls.some((name) => name === "read_file" || name === "shell")
@@ -208,5 +232,6 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
    */
   if (!kept || !recalled || stats.blindWrites !== 0) process.exitCode = 1
   if (!askedTheIndex || rereadInstead || !namedId) process.exitCode = 1
+  if (stats.stored > 0 && stats.distilled === 0) process.exitCode = 1
   console.log(`\n  data left in ${tmpRoot} (databases stay open for the process lifetime)`)
 }

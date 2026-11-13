@@ -381,6 +381,32 @@ describe("renderForModel", () => {
     expect(handle).toContain("line 0 of the file")
   })
 
+  it("names the entries still waiting for judgement, then stops once they are written", () => {
+    // The view cannot summarise - it has no business calling a model - so it
+    // reports what is still a byte count and lets the runtime spend the call.
+    const messages = [
+      ...turn("read_file", { path: "src/pending.ts" }, BIG),
+      ...turn("read_file", { path: "src/pending.ts" }, BIG),
+    ]
+
+    const first = render(messages)
+    expect(first.distillPending).toHaveLength(1)
+
+    const id = contentAt(first.messages, 1).match(/#([0-9a-f-]+)/)?.[1] as string
+    store.distill("thread-test", id, {
+      summary: "配置里读出的超时是 30 秒，重试两次；没有环境变量覆盖时不会改。",
+      reReadCondition: "要改超时或重试次数时",
+    })
+
+    const second = render(messages)
+    expect(second.distillPending).toHaveLength(0)
+    const handle = contentAt(second.messages, 1)
+    // The improvement reaches the model without anything rewriting the message.
+    expect(handle).toContain("30 秒")
+    expect(handle).toContain("何时值得重开：要改超时或重试次数时")
+    expect(handle).not.toContain("正文约")
+  })
+
   it("counts dereferences when read_conclusion results appear", () => {
     const stored = store.upsert({
       threadId: "thread-test",

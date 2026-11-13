@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { MemorySaver, interrupt, type BaseCheckpointSaver } from "@langchain/langgraph"
 import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
 import { ContextStore } from "../context/store"
+import { createDistiller } from "../context/distiller"
 import { log } from "../logger"
 import { resolveDataDir, readOffloadConfig, type HarnessConfig } from "../config"
 import { NodeSqliteSaver } from "../persistence/checkpointer"
@@ -109,14 +110,23 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
       })
     }
 
+    // A model call per index entry is a real spend, so it is the one part of the
+    // context manager an operator can turn off without disabling offload itself.
+    const distiller = offload.distillation === false ? undefined : createDistiller({ model, store })
+
     log.info("lead agent enabled", {
       model: modelConfig.model,
       tools: registry.list().map((tool) => tool.name),
       workspaceRoots: config.workspaceRoots,
-      contextStore: { database: join(dataDir, "context.sqlite"), cwd, ...offload },
+      contextStore: { database: join(dataDir, "context.sqlite"), cwd, distiller: Boolean(distiller), ...offload },
     })
 
-    return createLeadRuntime({ model, tools, checkpointer, context: { store, cwd, ...offload } })
+    return createLeadRuntime({
+      model,
+      tools,
+      checkpointer,
+      context: { store, cwd, ...(distiller ? { distiller } : {}), ...offload },
+    })
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
     return null

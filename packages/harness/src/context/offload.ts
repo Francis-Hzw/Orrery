@@ -55,6 +55,12 @@ export interface OffloadReport {
   duplicates: number
   blindWrites: number
   dereferences: number
+  /**
+   * Stored entries shown in this view that are still carrying a mechanical
+   * summary. The view cannot improve them - it has no business calling a model -
+   * so it names them and the runtime decides whether to spend the call.
+   */
+  distillPending: string[]
 }
 
 const DEFAULT_THRESHOLD = 1_500
@@ -128,6 +134,7 @@ export function renderForModel(
     duplicates: 0,
     blindWrites: 0,
     dereferences: 0,
+    distillPending: [],
   }
 
   // Dereferences are counted here rather than inside the tool: the view already
@@ -239,12 +246,24 @@ export function renderForModel(
   )
   const replaced = new Map<number, string>()
   for (const [index, entry] of dropped) {
-    replaced.set(
-      index,
-      surviving.has(dedupeKey(entry.observation))
-        ? duplicateText(entry.id, entry.observation)
-        : handleText(entry.id, entry.observation),
-    )
+    /*
+     * The stored row is the authority on what the entry says, so the marker reads
+     * its summary from there rather than recomputing the mechanical one. That is
+     * what lets a distillation that finished after this message was written
+     * improve the text the model sees, without anything rewriting history.
+     */
+    const record = store.get(options.threadId, entry.id)
+    if (record && record.summaryKind !== "distilled") report.distillPending.push(entry.id)
+
+    const facts: MarkerFacts = {
+      id: entry.id,
+      tool: entry.observation.tool,
+      args: entry.observation.args,
+      summary: record?.summary ?? mechanicalSummary(entry.observation),
+      ...(record?.reReadCondition ? { reReadCondition: record.reReadCondition } : {}),
+    }
+
+    replaced.set(index, surviving.has(dedupeKey(entry.observation)) ? duplicateText(facts) : handleText(facts))
   }
 
   // 2. blind writes: the agent asked to write a file while holding no live
@@ -477,16 +496,32 @@ function dedupeKey(observation: Observation): string {
   return `${observation.resourceKey}\u0000${observation.hash}`
 }
 
+/** Everything a marker states, read from the stored row where the row has one. */
+interface MarkerFacts {
+  id: string
+  tool: string
+  args: Record<string, unknown>
+  summary: string
+  reReadCondition?: string
+}
+
+function markerHeader(facts: MarkerFacts, tag: string): string[] {
+  return [
+    `[${tag} #${facts.id}] ${facts.tool} ${summariseArgs(facts.args)}`,
+    `  ${facts.summary}`,
+    ...(facts.reReadCondition ? [`  何时值得重开：${facts.reReadCondition}`] : []),
+  ]
+}
+
 /**
  * The marker for a result nobody else in this view is holding. It has to name the
  * tool and its arguments: "did I already read this file" is answered by the
  * argument, not by a summary.
  */
-function handleText(id: string, observation: Observation): string {
+function handleText(facts: MarkerFacts): string {
   return [
-    `[offloaded #${id}] ${observation.tool} ${summariseArgs(observation.args)}`,
-    `  ${mechanicalSummary(observation)}`,
-    `  原文已不在上下文中，你当前不持有它。需要时调用 read_conclusion("${id}")。`,
+    ...markerHeader(facts, "offloaded"),
+    `  原文已不在上下文中，你当前不持有它。需要时调用 read_conclusion("${facts.id}")。`,
   ].join("\n")
 }
 
@@ -495,12 +530,11 @@ function handleText(id: string, observation: Observation): string {
  * not offer a fetch: the content is readable right there, and a handle that reads
  * like a loss is an invitation to spend a round trip on it anyway.
  */
-function duplicateText(id: string, observation: Observation): string {
+function duplicateText(facts: MarkerFacts): string {
   return [
-    `[已去重 #${id}] ${observation.tool} ${summariseArgs(observation.args)}`,
-    `  ${mechanicalSummary(observation)}`,
+    ...markerHeader(facts, "已去重"),
     `  这次读取与另一份仍然原文在手的结果完全一致（同一范围、同一内容哈希），所以没有重复发送内容。`,
-    `  要看内容不必调用工具；这份存储的编号是 ${id}。`,
+    `  要看内容不必调用工具；这份存储的编号是 ${facts.id}。`,
   ].join("\n")
 }
 

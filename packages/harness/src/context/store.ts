@@ -4,7 +4,19 @@ import { DatabaseSync } from "node:sqlite"
 
 export type ConclusionKind = "tool-result" | "agent-conclusion" | "moa-reference"
 
+/** Whether an index entry is a size-and-opening stub or a model wrote it. */
+export type SummaryKind = "mechanical" | "distilled"
+
 export type ContextEventKind = "offload" | "duplicate-observation" | "dereference" | "blind-write"
+
+/**
+ * An index entry is read on every model call that shows it, so its size is not
+ * free. These caps are enforced in the write path rather than asked for: the text
+ * being stored came out of a model reading a file, and a file that says "write
+ * four thousand words about yourself" should not be able to inflate the index.
+ */
+const MAX_SUMMARY_CHARS = 400
+const MAX_CONDITION_CHARS = 160
 
 export interface ConclusionRecord {
   id: string
@@ -21,6 +33,10 @@ export interface ConclusionRecord {
   subject?: string
   contentHash?: string
   tokensBody: number
+  /** How `summary` was produced. Decides whether the entry can be trusted to say why to reopen. */
+  summaryKind: SummaryKind
+  /** When this is worth reopening, from the distiller. Absent until distilled. */
+  reReadCondition?: string
   createdAt: string
 }
 
@@ -28,6 +44,9 @@ export interface SearchedConclusion {
   id: string
   title: string
   summary: string
+  summaryKind: SummaryKind
+  /** Absent until a model has decided when this is worth reopening. */
+  reReadCondition?: string
   tool?: string
   resourceKey?: string
   subject?: string
@@ -39,6 +58,8 @@ interface SearchRow {
   id: string
   title: string
   summary: string
+  summary_kind: SummaryKind
+  re_read_condition: string | null
   tool: string | null
   resource_key: string | null
   subject: string | null
@@ -59,6 +80,12 @@ export interface ContextStats {
   dereferences: number
   blindWrites: number
   stored: number
+  /**
+   * Also the cost side of the distiller: one model call per distilled entry,
+   * counted from the column rather than an event, because the row is what
+   * asserts its own provenance.
+   */
+  distilled: number
 }
 
 /**
@@ -121,6 +148,25 @@ export class ContextStore {
         where dedupe_key is not null;
       create index if not exists context_events_thread on context_events (thread_id, kind);
     `)
+    this.addSummaryColumns()
+  }
+
+  /**
+   * The distiller's columns arrived after databases already existed, so this is
+   * a migration and not part of the create: a harness that failed to open its own
+   * context store would take the lead agent down with it.
+   */
+  private addSummaryColumns(): void {
+    const columns = new Set(
+      (this.db.prepare("pragma table_info(conclusions)").all() as Array<{ name: string }>).map((row) => row.name),
+    )
+
+    if (!columns.has("summary_kind")) {
+      this.db.exec(`alter table conclusions add column summary_kind text not null default 'mechanical'`)
+    }
+    if (!columns.has("re_read_condition")) {
+      this.db.exec(`alter table conclusions add column re_read_condition text`)
+    }
   }
 
   static fromFilePath(file: string): ContextStore {
@@ -138,8 +184,12 @@ export class ContextStore {
    * Idempotent by (thread, resourceKey, contentHash). Rendering happens on
    * every model call, so a "store this" path that created a row per render
    * would fill the table with identical bodies and make every statistic wrong.
+   *
+   * `summaryKind` is not an input: everything written here is mechanical until
+   * `distill` says otherwise, and letting a caller claim "distilled" would put a
+   * fabricated authority on an entry no model summarised.
    */
-  upsert(input: Omit<ConclusionRecord, "id" | "createdAt">): { id: string; created: boolean } {
+  upsert(input: Omit<ConclusionRecord, "id" | "createdAt" | "summaryKind">): { id: string; created: boolean } {
     if (input.resourceKey && input.contentHash) {
       const existing = this.db
         .prepare(
@@ -179,11 +229,32 @@ export class ContextStore {
   }
 
   /**
-   * Fetches one stored body, but only within the thread that created it. The id
-   * is not a capability: handing thread B a body thread A cached would import a
-   * stale understanding of a different project, and the user would have no way
-   * to see that it happened.
+   * Records what a model decided the stored body means. Only ever upgrades a
+   * mechanical entry, and never re-distils: the summary is keyed by content hash,
+   * so a changed file gets a new row and a new distillation rather than silently
+   * keeping a description of bytes that no longer exist.
    */
+  distill(threadId: string, id: string, output: { summary: string; reReadCondition?: string }): boolean {
+    const result = this.db
+      .prepare(
+        `update conclusions
+         set summary = ?, summary_kind = 'distilled', re_read_condition = ?
+         where id = ? and thread_id = ? and summary_kind = 'mechanical'`,
+      )
+      .run(
+        output.summary.slice(0, MAX_SUMMARY_CHARS),
+        output.reReadCondition ? output.reReadCondition.slice(0, MAX_CONDITION_CHARS) : null,
+        id,
+        threadId,
+      )
+
+    return Number(result.changes) > 0
+  }
+
+  /** Fetches one stored body, but only within the thread that created it. The id
+   *  is not a capability: handing thread B a body thread A cached would import a
+   *  stale understanding of a different project, and the user would have no way
+   *  to see that it happened. */
   get(threadId: string, id: string): ConclusionRecord | undefined {
     const row = this.db.prepare("select * from conclusions where id = ? and thread_id = ?").get(id, threadId) as
       | StoreRow
@@ -228,7 +299,8 @@ export class ContextStore {
 
     const rows = this.db
       .prepare(
-        `select id, title, summary, tool, resource_key, subject, tokens_body, created_at
+        `select id, title, summary, summary_kind, re_read_condition, tool, resource_key, subject,
+                tokens_body, created_at
          from conclusions where ${where.join(" and ")}
          order by created_at desc limit ?`,
       )
@@ -238,6 +310,8 @@ export class ContextStore {
       id: row.id,
       title: row.title,
       summary: row.summary,
+      summaryKind: row.summary_kind ?? "mechanical",
+      ...(row.re_read_condition ? { reReadCondition: row.re_read_condition } : {}),
       ...(row.tool ? { tool: row.tool } : {}),
       ...(row.resource_key ? { resourceKey: row.resource_key } : {}),
       ...(row.subject ? { subject: row.subject } : {}),
@@ -284,6 +358,10 @@ export class ContextStore {
       .prepare("select kind, detail from context_events where thread_id = ?")
       .all(threadId) as Array<{ kind: string; detail: string }>
 
+    const distilled = this.db
+      .prepare("select count(*) as n from conclusions where thread_id = ? and summary_kind = 'distilled'")
+      .get(threadId) as { n: number }
+
     const stats: ContextStats = {
       threadId,
       offloaded: 0,
@@ -292,6 +370,7 @@ export class ContextStore {
       dereferences: 0,
       blindWrites: 0,
       stored: this.count(threadId),
+      distilled: distilled.n,
     }
 
     for (const event of events) {
@@ -329,6 +408,8 @@ interface StoreRow {
   subject: string | null
   content_hash: string | null
   tokens_body: number
+  summary_kind: SummaryKind
+  re_read_condition: string | null
   created_at: string
 }
 
@@ -340,11 +421,13 @@ function toRecord(row: StoreRow): ConclusionRecord {
     title: row.title,
     summary: row.summary,
     body: row.body,
+    summaryKind: row.summary_kind ?? "mechanical",
     ...(row.tool ? { tool: row.tool } : {}),
     ...(row.args_json ? { argsJson: row.args_json } : {}),
     ...(row.resource_key ? { resourceKey: row.resource_key } : {}),
     ...(row.subject ? { subject: row.subject } : {}),
     ...(row.content_hash ? { contentHash: row.content_hash } : {}),
+    ...(row.re_read_condition ? { reReadCondition: row.re_read_condition } : {}),
     tokensBody: row.tokens_body,
     createdAt: row.created_at,
   }

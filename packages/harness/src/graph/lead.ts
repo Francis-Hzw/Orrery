@@ -7,6 +7,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
 import { renderForModel } from "../context/offload"
+import { DISTILLER_TAG, type Distiller } from "../context/distiller"
 import type { ContextStore } from "../context/store"
 import { log } from "../logger"
 import type { ModelEvent } from "../agui/translate"
@@ -71,6 +72,12 @@ export interface LeadContext {
   thresholdTokens?: number
   liveWindow?: number
   protectNewestPerSubject?: boolean
+  /**
+   * Upgrades index entries from byte-counts to judgement. Optional because the
+   * view is correct without it - a mechanical summary is a dull entry, not a
+   * broken run.
+   */
+  distiller?: Distiller
 }
 
 export function createLeadRuntime(deps: {
@@ -93,14 +100,19 @@ export function createLeadRuntime(deps: {
   const prompt = context
     ? (state: { messages: BaseMessage[] }, config: RunnableConfig) => {
         const configurable = (config.configurable ?? {}) as Record<string, unknown>
+        const threadId = String(configurable.thread_id ?? "")
         const report = renderForModel(state.messages, context.store, {
-          threadId: String(configurable.thread_id ?? ""),
+          threadId,
           runId: config.runId ?? "no-run-id",
           cwd: context.cwd,
           thresholdTokens: context.thresholdTokens,
           liveWindow: context.liveWindow,
           protectNewestPerSubject: context.protectNewestPerSubject,
         })
+
+        // The view has no business calling a model, so it names what needs
+        // judgement and this - the thing that owns the run - decides to spend it.
+        context.distiller?.enqueue(threadId, report.distillPending)
 
         // Only when something actually moved: this runs before every model
         // call, and a line per call for a conversation that needs no offload
@@ -113,6 +125,7 @@ export function createLeadRuntime(deps: {
             duplicates: report.duplicates,
             dereferences: report.dereferences,
             blindWrites: report.blindWrites,
+            distillPending: report.distillPending.length,
           })
         }
 
@@ -152,7 +165,12 @@ export function createLeadRuntime(deps: {
     const argsByCallId = new Map<string, string>()
     const nameByCallId = new Map<string, string>()
 
-    for await (const [chunk] of stream as AsyncIterable<[unknown, unknown]>) {
+    for await (const [chunk, origin] of stream as AsyncIterable<[unknown, { tags?: string[] }]>) {
+      // Backstop for the distiller's detached config: its replies are index
+      // bookkeeping, and a fragment of one appearing in the user's answer is a
+      // corruption bug, not a cosmetic one.
+      if (origin?.tags?.includes(DISTILLER_TAG)) continue
+
       if (chunk instanceof AIMessageChunk) {
         if (typeof chunk.content === "string" && chunk.content.length > 0) {
           yield { kind: "text", delta: chunk.content }

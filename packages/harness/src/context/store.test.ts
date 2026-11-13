@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { ContextStore } from "./store"
 
@@ -164,6 +165,61 @@ describe("ContextStore", () => {
       expect(store.search({ threadId: thread, limit: 2 })).toHaveLength(2)
       expect(store.search({ threadId: thread, limit: 5_000 })).toHaveLength(6)
     })
+  })
+
+  it("upgrades an entry only from mechanical, at the write itself", () => {
+    // The distiller's own pre-check is per process. Two runtimes sharing a data
+    // directory can both decide to write, and the second must not overwrite a
+    // summary that is already there - so the guarantee belongs on the row.
+    const thread = "distill-guard"
+    const { id } = store.upsert({ ...base, threadId: thread, resourceKey: "file:/g:0-all", subject: "file:/g" })
+
+    expect(store.distill(thread, id, { summary: "第一次写的" })).toBe(true)
+    expect(store.distill(thread, id, { summary: "后来者想覆盖" })).toBe(false)
+    expect(store.get(thread, id)?.summary).toBe("第一次写的")
+    // And never for another thread's row.
+    expect(store.distill("no-such-thread", id, { summary: "越界" })).toBe(false)
+  })
+
+  it("adds the distiller's columns to a database written before they existed", () => {
+    // Dev databases are already on disk. A store that could not open one would
+    // take the lead agent down with it, so this migration is not optional.
+    const file = path.join(tmpRoot, "legacy.sqlite")
+    const legacy = new DatabaseSync(file)
+    legacy.exec(`
+      create table conclusions (
+        id text not null primary key,
+        thread_id text not null,
+        kind text not null,
+        title text not null,
+        summary text not null,
+        body text not null,
+        tool text,
+        args_json text,
+        resource_key text,
+        subject text,
+        content_hash text,
+        tokens_body integer not null,
+        created_at text not null
+      );
+      insert into conclusions values
+        ('old1','t','tool-result','read_file path="x"','mechanical summary','body','read_file',
+         null,'file:/x:0-all','file:/x','h',10,'2026-01-01T00:00:00Z');
+    `)
+    legacy.close()
+
+    const migrated = ContextStore.fromFilePath(file)
+    const record = migrated.get("t", "old1")
+
+    expect(record?.summaryKind).toBe("mechanical")
+    expect(record?.reReadCondition).toBeUndefined()
+    expect(migrated.distill("t", "old1", { summary: "写好了", reReadCondition: "要核对时" })).toBe(true)
+    expect(migrated.get("t", "old1")?.summaryKind).toBe("distilled")
+    // Opening it a second time must not fail on columns that are already there.
+    const again = ContextStore.fromFilePath(file)
+    expect(again.get("t", "old1")?.summary).toBe("写好了")
+    again.close()
+    migrated.close()
   })
 
   it("records an event once per dedupe key", () => {

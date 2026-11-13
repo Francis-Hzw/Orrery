@@ -98,6 +98,13 @@ export interface OffloadConfig {
   thresholdTokens?: number
   liveWindow?: number
   protectNewestPerSubject?: boolean
+  /**
+   * Off by setting ORRERY_DISTILL=0. Distilling an index entry is a model call,
+   * so the operator gets to decide whether the harness spends on it; the default
+   * is on because an index of byte counts answers too few questions to be worth
+   * its own storage.
+   */
+  distillation?: boolean
 }
 
 export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): OffloadConfig {
@@ -109,11 +116,20 @@ export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): Offload
   const window = positiveInt(env.ORRERY_OFFLOAD_LIVE_WINDOW)
   if (window !== undefined) config.liveWindow = window
 
-  const protect = env.ORRERY_OFFLOAD_PROTECT?.trim().toLowerCase()
-  if (protect === "0" || protect === "false") config.protectNewestPerSubject = false
-  else if (protect === "1" || protect === "true") config.protectNewestPerSubject = true
+  const protect = triState(env.ORRERY_OFFLOAD_PROTECT)
+  if (protect !== undefined) config.protectNewestPerSubject = protect
+
+  const distiller = triState(env.ORRERY_DISTILL)
+  if (distiller !== undefined) config.distillation = distiller
 
   return config
+}
+
+function triState(raw: string | undefined): boolean | undefined {
+  const value = raw?.trim().toLowerCase()
+  if (value === "0" || value === "false") return false
+  if (value === "1" || value === "true") return true
+  return undefined
 }
 
 function positiveInt(raw: string | undefined): number | undefined {

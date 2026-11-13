@@ -1,23 +1,36 @@
 /*
- * Drives one real lead run with offload turned up high enough to bite, then
- * reads back what is on disk.
+ * Drives two real lead turns against a fixture file, then reads back what is on
+ * disk.
  *
- * The point is the pair of claims that unit tests cannot make: that the shaped
- * view actually reaches the model, and that it reaches the model *without*
- * leaving the recorded history shaped. So the script checks both sides - the
- * sidecar's own metric lines, and the bytes the checkpoint ended up holding.
+ * The point is the pair of claims unit tests cannot make: that the shaped view
+ * actually reaches the model, and that it reaches the model *without* leaving the
+ * recorded history shaped. Turn one reads the same file twice, which is where
+ * offload and the duplicate pointer live; turn two asks what the index holds and
+ * fails unless the agent searches instead of re-reading. The history check
+ * decodes the checkpoint's message list rather than grepping the file, because
+ * the agent quotes markers in its own prose and that is allowed to persist.
  *
  * Usage: pnpm --filter @orrery/harness exec tsx ../../scripts/probe-context.mts
+ * Set ORRERY_OFFLOAD_PROTECT=0 in the caller's environment to force the loss
+ * marker and the dereference path instead of the duplicate pointer.
  */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { ContextStore } from "../packages/harness/src/context/store"
+import { textContent } from "../packages/harness/src/context/offload"
 import { loadDotEnv, readConfig } from "../packages/harness/src/config"
+import { NodeSqliteSaver } from "../packages/harness/src/persistence/checkpointer"
 import { tryCreateLeadRuntime } from "../packages/harness/src/graph/bootstrap"
 
 const CODEWORD = "ORBITE-7741"
+
+/** Just enough of BaseMessage to ask what kind of message a checkpoint recorded. */
+interface StoredMessage {
+  getType?(): string
+  content: unknown
+}
 
 loadDotEnv()
 
@@ -59,12 +72,10 @@ if (!runtime) {
   await run(runtime)
 }
 
-async function run(fn: NonNullable<typeof runtime>): Promise<void> {
-  console.log(`\n=== run ${threadId} ===`)
-
+/** One user turn, driven to completion, answering any approval with allow. */
+async function drive(fn: NonNullable<typeof runtime>, prompt: string, calls: string[]): Promise<string> {
   let answer = ""
-  const calls: string[] = []
-  let request: { threadId: string; prompt: string; resume?: unknown } = { threadId, prompt: PROMPT }
+  let request: { threadId: string; prompt: string; resume?: unknown } = { threadId, prompt }
 
   /*
    * A paused approval ends the stream, so the probe answers and re-enters. The
@@ -92,6 +103,15 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
     request = { threadId, prompt: "", resume: { outcome: "allow" } }
   }
 
+  return answer
+}
+
+async function run(fn: NonNullable<typeof runtime>): Promise<void> {
+  console.log(`\n=== run ${threadId} ===`)
+
+  const calls: string[] = []
+  const answer = await drive(fn, PROMPT, calls)
+
   console.log(`\n=== answer ===\n${answer.trim()}`)
 
   const store = ContextStore.fromFilePath(path.join(dataDir, "context.sqlite"))
@@ -109,15 +129,56 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
   }
   db.close()
 
-  console.log("\n=== on-disk history (checkpoints) ===")
-  const bytes = readCheckpointBytes()
-  const markers = ["[offloaded", "[已去重"].filter((marker) => bytes.includes(Buffer.from(marker, "utf8")))
-  console.log(`  codeword present in checkpoint: ${bytes.includes(Buffer.from(CODEWORD, "utf8"))}`)
-  console.log(`  marker text leaked into checkpoint: ${markers.length > 0 ? markers.join(", ") : "none"}`)
+  /*
+   * Second turn, same thread. The index is only worth having if the agent can
+   * ask it what it holds without re-reading anything - "what do I have about
+   * auth" is the question the offloaded marker cannot answer, since a marker
+   * names one call. Re-reading is the failure this is meant to prevent, so the
+   * check is that read_file is not called again here.
+   */
+  console.log(`\n=== search turn ===`)
+  const searchCalls: string[] = []
+  const searched = await drive(
+    fn,
+    "Do not read any file and do not re-run any earlier command. Use search_conclusions to list what this " +
+      "conversation has offloaded about notes.txt, then tell me the stored id and roughly how big it is.",
+    searchCalls,
+  )
+  console.log(`  calls: ${searchCalls.join(", ") || "none"}`)
+  console.log(`  answer: ${searched.replace(/\s+/g, " ").slice(0, 220)}`)
+
+  /*
+   * The invariant offload is built on: the recorded history holds what actually
+   * happened, and only the assembled view is shaped. It has to be checked against
+   * the decoded message list, not by grepping the database bytes - the agent
+   * quotes markers in its own prose, which is an AIMessage and perfectly fine to
+   * keep. A marker inside a *tool result* is the failure.
+   */
+  console.log("\n=== on-disk history (decoded checkpoint) ===")
+  const saver = NodeSqliteSaver.fromFilePath(path.join(dataDir, "checkpoints.sqlite"))
+  const tuple = await saver.getTuple({ configurable: { thread_id: threadId } })
+  const stored = ((tuple?.checkpoint.channel_values as { messages?: StoredMessage[] } | undefined)?.messages ?? [])
+    .filter((message) => typeof message.getType === "function")
+    .map((message) => ({ kind: message.getType(), text: textContent(message.content) }))
+  saver.close()
+
+  const toolResults = stored.filter((message) => message.kind === "tool")
+  const markersInToolResults = toolResults.filter(
+    (message) => message.text.startsWith("[offloaded") || message.text.startsWith("[已去重"),
+  )
+  const bodiesKept = toolResults.filter((message) => message.text.includes(CODEWORD))
+
+  console.log(`  messages recorded: ${stored.length} (${toolResults.length} tool results)`)
+  for (const message of toolResults) {
+    const shape = message.text.startsWith("[") ? `MARKER ${message.text.slice(0, 12)}` : `${message.text.length}B body`
+    console.log(`    ${shape}`)
+  }
+  console.log(`  tool results still carrying the full body: ${bodiesKept.length}`)
+  console.log(`  tool results replaced by a marker: ${markersInToolResults.length}`)
   console.log(`  tool calls made, in order: ${calls.join(", ") || "none"}`)
 
   const dereferenced = calls.includes("read_conclusion")
-  const kept = bytes.includes(Buffer.from(CODEWORD, "utf8")) && markers.length === 0
+  const kept = markersInToolResults.length === 0 && bodiesKept.length >= 1
   const recalled = answer.includes(CODEWORD)
 
   console.log("\n=== verdict ===")
@@ -128,26 +189,24 @@ async function run(fn: NonNullable<typeof runtime>): Promise<void> {
    * really is gone and a dereference is the recovery path working.
    */
   console.log(`  model took a round trip to refetch (want false with protection on): ${dereferenced}`)
-  console.log(`  full body still recorded, no markers in state: ${kept}`)
+  console.log(`  recorded tool results hold the body, none hold a marker: ${kept}`)
   console.log(`  answered with the codeword: ${recalled}`)
   console.log(`  blind writes counted (must stay 0): ${stats.blindWrites}`)
+
+  const askedTheIndex = searchCalls.includes("search_conclusions")
+  const rereadInstead = searchCalls.some((name) => name === "read_file" || name === "shell")
+  const namedId = rows.some((row) => searched.includes(row.id))
+  console.log(`  asked the index what it holds: ${askedTheIndex}`)
+  console.log(`  re-read a file instead of searching (want false): ${rereadInstead}`)
+  console.log(`  quoted back a real stored id from the results: ${namedId}`)
+
   /*
-   * Offload that costs the agent the answer is not offload, it is amnesia;
-   * markers leaking into the recorded history would break replay; and with
-   * protection on a blind write is an invariant violation, not an efficiency
-   * question. The dereference is reported but not gated - see above.
+   * Offload that costs the agent the answer is not offload, it is amnesia; a
+   * marker inside a recorded tool result would break replay; and with protection
+   * on a blind write is an invariant violation, not an efficiency question. The
+   * dereference is reported but not gated - see above.
    */
   if (!kept || !recalled || stats.blindWrites !== 0) process.exitCode = 1
+  if (!askedTheIndex || rereadInstead || !namedId) process.exitCode = 1
   console.log(`\n  data left in ${tmpRoot} (databases stay open for the process lifetime)`)
-}
-
-/** WAL is on, so the newest rows may still be sitting in the -wal file. */
-function readCheckpointBytes(): Buffer {
-  const files = ["checkpoints.sqlite", "checkpoints.sqlite-wal"]
-  return Buffer.concat(
-    files
-      .map((name) => path.join(dataDir, name))
-      .filter((file) => fs.existsSync(file))
-      .map((file) => fs.readFileSync(file)),
-  )
 }

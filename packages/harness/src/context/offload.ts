@@ -99,7 +99,7 @@ export function renderForModel(
   const liveWindow = options.liveWindow ?? DEFAULT_LIVE_WINDOW
 
   const callsById = toolCalls(messages)
-  const observations = collect(messages, callsById, options.cwd, store)
+  const observations = collect(messages, callsById, options.cwd, options.threadId, store)
 
   // Two granularities, two different jobs.
   //   subject (the file alone) decides protection: whether the agent still holds
@@ -284,6 +284,7 @@ function collect(
   messages: BaseMessage[],
   callsById: Map<string, { name: string; args: Record<string, unknown> }>,
   cwd: string,
+  threadId: string,
   store: ContextStore,
 ): Observation[] {
   const found: Observation[] = []
@@ -294,7 +295,7 @@ function collect(
     const tool = call?.name ?? message.name ?? "tool"
     const args = call?.args ?? {}
     const body = textContent(message.content)
-    const identity = identityOf(tool, args, body, cwd, store)
+    const identity = identityOf(tool, args, body, cwd, threadId, store)
 
     found.push({
       index,
@@ -322,10 +323,11 @@ function identityOf(
   args: Record<string, unknown>,
   body: string,
   cwd: string,
+  threadId: string,
   store: ContextStore,
 ): { resourceKey: string; subject: string; hash: string; isView: boolean } {
   const base = identify(tool, args, cwd)
-  const record = tool === "read_conclusion" ? store.get(String(args.id ?? "")) : undefined
+  const record = tool === "read_conclusion" ? store.get(threadId, String(args.id ?? "")) : undefined
 
   if (record?.resourceKey && record.subject && record.contentHash) {
     return {

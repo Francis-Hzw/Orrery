@@ -11,6 +11,14 @@ export interface ToolContext {
    */
   cwd: string
   /**
+   * Which conversation this call belongs to. The context store keeps cached
+   * observations, and reading another thread's cache would import a stale
+   * understanding of a different project into this one - a failure the user
+   * cannot see. So the store scopes every read by this, and a context tool
+   * without it says so rather than quietly returning everything.
+   */
+  threadId?: string
+  /**
    * Aborting must actually stop the process tree, not just stop reading its
    * output: the run is being cancelled by a user who pressed stop.
    */

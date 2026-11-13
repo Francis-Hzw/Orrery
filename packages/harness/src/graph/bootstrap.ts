@@ -85,11 +85,12 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
     const store = ContextStore.fromFilePath(join(dataDir, "context.sqlite"))
     const offload = readOffloadConfig()
     const registry = defaultToolRegistry(store)
-    const tools = adaptTools(registry, (signal) => ({
+    const tools = adaptTools(registry, (signal, callId, threadId) => ({
       cwd,
       policy: defaultPolicy(config.workspaceRoots),
       requestApproval: askHuman,
       ...(signal ? { signal } : {}),
+      ...(threadId ? { threadId } : {}),
     }))
 
     // If the checkpoint database cannot open, degrade to in-memory rather than

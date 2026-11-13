@@ -38,12 +38,20 @@ export function renderOutcome(outcome: ToolOutcome): string {
  */
 export function adaptTools(
   registry: ToolRegistry,
-  contextFor: (signal?: AbortSignal, callId?: string) => ToolContext,
+  contextFor: (signal?: AbortSignal, callId?: string, threadId?: string) => ToolContext,
 ) {
   return registry.list().map((definition) =>
     tool(
-      async (input: Record<string, unknown>, runtime?: { toolCallId?: string; signal?: AbortSignal }) => {
-        const ctx = contextFor(runtime?.signal, runtime?.toolCallId)
+      async (
+        input: Record<string, unknown>,
+        runtime?: { toolCallId?: string; signal?: AbortSignal; configurable?: Record<string, unknown> },
+      ) => {
+        const threadId = runtime?.configurable?.thread_id
+        const ctx = contextFor(
+          runtime?.signal,
+          runtime?.toolCallId,
+          typeof threadId === "string" && threadId.length > 0 ? threadId : undefined,
+        )
         const call = {
           callId: runtime?.toolCallId ?? crypto.randomUUID(),
           name: definition.name,

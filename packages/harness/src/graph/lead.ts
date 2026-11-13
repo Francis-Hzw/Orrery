@@ -59,7 +59,10 @@ Your own older tool results are sometimes replaced, just for the next call, by:
   not re-run the original tool to get it back.
 - [已去重 #id]: the same call returned bytes you had already been shown, and an
   identical copy is still in this conversation verbatim. Nothing was lost and the
-  content was simply not sent twice. Do not fetch it; read the other copy.`
+  content was simply not sent twice. Do not fetch it; read the other copy.
+To ask what is in the index without re-running anything - "what do I have about
+auth", not "did I read this exact file" - use search_conclusions. It answers with
+ids and summaries only; re-reading a file to remember it wastes the whole store.`
 
 export interface LeadContext {
   store: ContextStore

@@ -24,6 +24,33 @@ export interface ConclusionRecord {
   createdAt: string
 }
 
+export interface SearchedConclusion {
+  id: string
+  title: string
+  summary: string
+  tool?: string
+  resourceKey?: string
+  subject?: string
+  tokensBody: number
+  createdAt: string
+}
+
+interface SearchRow {
+  id: string
+  title: string
+  summary: string
+  tool: string | null
+  resource_key: string | null
+  subject: string | null
+  tokens_body: number
+  created_at: string
+}
+
+/** `%` and `_` are LIKE's own syntax; `"` and `\` would break the escape clause. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`)
+}
+
 export interface ContextStats {
   threadId: string
   offloaded: number
@@ -151,9 +178,72 @@ export class ContextStore {
     return { id, created: true }
   }
 
-  get(id: string): ConclusionRecord | undefined {
-    const row = this.db.prepare("select * from conclusions where id = ?").get(id) as StoreRow | undefined
+  /**
+   * Fetches one stored body, but only within the thread that created it. The id
+   * is not a capability: handing thread B a body thread A cached would import a
+   * stale understanding of a different project, and the user would have no way
+   * to see that it happened.
+   */
+  get(threadId: string, id: string): ConclusionRecord | undefined {
+    const row = this.db.prepare("select * from conclusions where id = ? and thread_id = ?").get(id, threadId) as
+      | StoreRow
+      | undefined
     return row ? toRecord(row) : undefined
+  }
+
+  /**
+   * Index-only lookup: titles and summaries, never bodies. A search that
+   * returned the content would hand back the exact tokens offload removed, and
+   * the model would have paid twice to hold the same text.
+   */
+  search(input: {
+    threadId: string
+    query?: string
+    tool?: string
+    path?: string
+    limit?: number
+  }): SearchedConclusion[] {
+    const where = ["thread_id = ?"]
+    const params: (string | number)[] = [input.threadId]
+
+    if (input.query) {
+      // LIKE's own wildcards have to be escaped, or a query of `%` matches every
+      // row and the search reports the whole store as relevant.
+      const pattern = `%${escapeLike(input.query)}%`
+      where.push("(title like ? escape '\\' or summary like ? escape '\\')")
+      params.push(pattern, pattern)
+    }
+
+    if (input.tool) {
+      where.push("tool = ?")
+      params.push(input.tool)
+    }
+
+    if (input.path) {
+      where.push("subject like ? escape '\\'")
+      params.push(`%${escapeLike(input.path)}%`)
+    }
+
+    params.push(Math.min(Math.max(input.limit ?? 10, 1), 50))
+
+    const rows = this.db
+      .prepare(
+        `select id, title, summary, tool, resource_key, subject, tokens_body, created_at
+         from conclusions where ${where.join(" and ")}
+         order by created_at desc limit ?`,
+      )
+      .all(...params) as unknown as SearchRow[]
+
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      summary: row.summary,
+      ...(row.tool ? { tool: row.tool } : {}),
+      ...(row.resource_key ? { resourceKey: row.resource_key } : {}),
+      ...(row.subject ? { subject: row.subject } : {}),
+      tokensBody: row.tokens_body,
+      createdAt: row.created_at,
+    }))
   }
 
   count(threadId: string): number {

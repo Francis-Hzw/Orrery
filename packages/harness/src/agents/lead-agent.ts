@@ -32,7 +32,6 @@ export class LeadAgent extends AbstractAgent {
 
   override run(input: RunAgentInput): Observable<BaseEvent> {
     const ids = { threadId: input.threadId, runId: input.runId }
-    const prompt = lastUserText(input)
     const controller = new AbortController()
     this.controller = controller
 
@@ -40,7 +39,7 @@ export class LeadAgent extends AbstractAgent {
       void (async () => {
         let emitted = false
         try {
-          for await (const event of toAguiEvents(this.source(prompt, ids.threadId, controller), ids)) {
+          for await (const event of toAguiEvents(this.source(input, ids.threadId, controller), ids)) {
             if (controller.signal.aborted) return
             emitted = true
             subscriber.next(event)
@@ -48,6 +47,9 @@ export class LeadAgent extends AbstractAgent {
         } catch (error) {
           // A failure before the first event would leave the client holding a
           // run that never started, so open the lifecycle before closing it.
+          // `interrupt()` also propagates as a thrown GraphBubbleUp, but it is
+          // raised inside the graph and converted to a paused run long before
+          // it could reach here.
           if (!emitted) subscriber.next({ type: EventType.RUN_STARTED, ...ids })
           subscriber.next({
             type: EventType.RUN_ERROR,
@@ -74,16 +76,39 @@ export class LeadAgent extends AbstractAgent {
   }
 
   private async *source(
-    prompt: string,
+    input: RunAgentInput,
     threadId: string,
     controller: AbortController,
   ): AsyncGenerator<ModelEvent> {
-    if (prompt.length === 0) {
+    const resume = resumeValue(input)
+    const prompt = lastUserText(input)
+
+    if (resume === undefined && prompt.length === 0) {
       yield { kind: "text", delta: "(no user message in this run)" }
       return
     }
-    yield* this.runtime({ prompt, threadId, signal: controller.signal })
+
+    yield* this.runtime({
+      prompt,
+      threadId,
+      signal: controller.signal,
+      ...(resume === undefined ? {} : { resume }),
+    })
   }
+}
+
+/**
+ * AG-UI resumes by starting a new run whose input carries `resume` entries;
+ * LangGraph resumes by feeding a value back to the paused `interrupt()`. This
+ * is the seam between them. A dismissal is a denial, not a silent allow.
+ *
+ * Only the first entry is consumed: a graph with several open interrupts is
+ * resumed one at a time, and each answer produces a fresh paused run.
+ */
+function resumeValue(input: RunAgentInput): unknown | undefined {
+  const entry = input.resume?.[0]
+  if (!entry) return undefined
+  return entry.status === "resolved" ? entry.payload : { outcome: "deny", note: "user dismissed the approval prompt" }
 }
 
 /**

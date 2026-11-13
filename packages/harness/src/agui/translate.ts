@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { EventType } from "@ag-ui/core"
-import type { BaseEvent } from "@ag-ui/core"
+import type { BaseEvent, Interrupt } from "@ag-ui/core"
 
 /**
  * What the graph layer produces. Kept deliberately small and independent of
@@ -10,6 +10,13 @@ import type { BaseEvent } from "@ag-ui/core"
 export type ModelEvent =
   | { kind: "text"; delta: string }
   | { kind: "tool-call"; callId: string; name: string; args: string; result: string }
+  /**
+   * The run paused on a human. It is an event rather than a thrown signal
+   * because it has to arrive after the text that preceded it, and it changes
+   * how the run closes: an interrupt is a finished run with a payload, not an
+   * error.
+   */
+  | { kind: "interrupt"; interrupt: Interrupt }
 
 export interface RunIds {
   threadId: string
@@ -37,6 +44,7 @@ export async function* toAguiEvents(
   yield { type: EventType.RUN_STARTED, threadId: ids.threadId, runId: ids.runId }
 
   let openText: string | null = null
+  const pending: Interrupt[] = []
 
   const closeText = function* (): Generator<BaseEvent> {
     if (openText === null) return
@@ -56,6 +64,14 @@ export async function* toAguiEvents(
         continue
       }
 
+      if (event.kind === "interrupt") {
+        // Reported when the run closes rather than here: the client learns to
+        // wait from RUN_FINISHED's outcome, and an interrupt emitted mid-run
+        // would leave it waiting on an event that never arrives.
+        pending.push(event.interrupt)
+        continue
+      }
+
       yield* closeText()
       yield { type: EventType.TOOL_CALL_START, toolCallId: event.callId, toolCallName: event.name }
       yield { type: EventType.TOOL_CALL_ARGS, toolCallId: event.callId, delta: event.args }
@@ -69,7 +85,14 @@ export async function* toAguiEvents(
     }
 
     yield* closeText()
-    yield { type: EventType.RUN_FINISHED, threadId: ids.threadId, runId: ids.runId }
+    yield pending.length > 0
+      ? {
+          type: EventType.RUN_FINISHED,
+          threadId: ids.threadId,
+          runId: ids.runId,
+          outcome: { type: "interrupt", interrupts: pending },
+        }
+      : { type: EventType.RUN_FINISHED, threadId: ids.threadId, runId: ids.runId }
   } catch (error) {
     // Close what is open before reporting the failure, or the client is left
     // holding a message that never ends.

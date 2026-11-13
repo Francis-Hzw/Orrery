@@ -120,6 +120,88 @@ describe("LeadAgent", () => {
     expect(text).toBe("cloned fine")
   })
 
+  it("resumes a paused run instead of starting a new turn", async () => {
+    const seen: Array<{ resume?: unknown; prompt?: string }> = []
+    const agent = new LeadAgent(async function* (request) {
+      seen.push(request)
+      yield { kind: "text", delta: "thanks, continuing" }
+    })
+
+    const input: RunAgentInput = {
+      threadId: "thread-9",
+      runId: "run-10",
+      state: {},
+      messages: [{ id: "m1", role: "user", content: "write it outside" }],
+      tools: [],
+      context: [],
+      forwardedProps: {},
+      resume: [{ interruptId: "int-1", status: "resolved", payload: { outcome: "allow" } }],
+    }
+
+    const events = await collect(agent, input)
+
+    expect(seen[0]?.resume).toEqual({ outcome: "allow" })
+    expect(events.at(-1)?.type).toBe(EventType.RUN_FINISHED)
+  })
+
+  it("turns a dismissed prompt into a denial, not a silent allow", async () => {
+    const seen: Array<{ resume?: unknown }> = []
+    const agent = new LeadAgent(async function* (request) {
+      seen.push(request)
+      yield { kind: "text", delta: "ok" }
+    })
+
+    await collect(agent, {
+      threadId: "thread-9",
+      runId: "run-11",
+      state: {},
+      messages: [],
+      tools: [],
+      context: [],
+      forwardedProps: {},
+      resume: [{ interruptId: "int-1", status: "cancelled" }],
+    })
+
+    expect(seen[0]?.resume).toMatchObject({ outcome: "deny" })
+  })
+
+  it("runs the graph on a resume even with no user message in the input", async () => {
+    let called = false
+    const agent = new LeadAgent(async function* () {
+      called = true
+      yield { kind: "text", delta: "resumed" }
+    })
+
+    await collect(agent, {
+      threadId: "thread-9",
+      runId: "run-12",
+      state: {},
+      messages: [],
+      tools: [],
+      context: [],
+      forwardedProps: {},
+      resume: [{ interruptId: "int-1", status: "resolved", payload: { outcome: "allow" } }],
+    })
+
+    expect(called).toBe(true)
+  })
+
+  it("emits a paused outcome when the graph stops on an approval", async () => {
+    const agent = new LeadAgent(async function* () {
+      yield { kind: "text", delta: "that writes outside the project" }
+      yield { kind: "interrupt", interrupt: { id: "int-7", reason: "tool-approval" } }
+    })
+
+    const events = await collect(agent, input("write it outside"))
+    const finished = events.at(-1) as unknown as {
+      type: string
+      outcome?: { type: string; interrupts: Array<{ id: string }> }
+    }
+
+    expect(finished.type).toBe(EventType.RUN_FINISHED)
+    expect(finished.outcome?.interrupts.map((entry) => entry.id)).toEqual(["int-7"])
+  })
+
   it("stops consuming when the run is aborted", async () => {
     const agent = new LeadAgent(async function* () {
       yield { kind: "text", delta: "first" }

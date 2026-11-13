@@ -15,12 +15,24 @@ export interface ToolContext {
    * output: the run is being cancelled by a user who pressed stop.
    */
   signal?: AbortSignal
+  /**
+   * Asks a human about a call the gates rated `ask`. Absent means nobody can
+   * answer, and the call is reported back to the model as pending rather than
+   * run. The decision returned here goes back through `invokeTool`, so
+   * approving never unlocks a `block`.
+   */
+  requestApproval?: (request: ApprovalRequest) => ApprovalDecision | Promise<ApprovalDecision>
 }
 
 export type ToolOutcome =
   | { status: "ok"; tool: string; data: unknown }
   | { status: "needs-approval"; tool: string; request: ApprovalRequest }
-  | { status: "refused"; tool: string; reason: string; level: RiskDecision["level"] }
+  /**
+   * `by` distinguishes two refusals the model must not conflate: a policy block
+   * is permanent and retrying is pointless, while a human denial is one answer
+   * to one call and may change next time.
+   */
+  | { status: "refused"; tool: string; reason: string; level: RiskDecision["level"]; by: "policy" | "human" }
   | { status: "error"; tool: string; message: string }
 
 export interface ToolDefinition {
@@ -81,7 +93,7 @@ export async function invokeTool(
   const decision = assess(definition?.risk, call.args, { ...ctx.policy, cwd: ctx.cwd })
 
   if (!definition) {
-    return { status: "refused", tool: call.name, reason: decision.reason, level: decision.level }
+    return { status: "refused", tool: call.name, reason: decision.reason, level: decision.level, by: "policy" }
   }
 
   const parsed = definition.parameters.safeParse(call.args)
@@ -94,7 +106,13 @@ export async function invokeTool(
   }
 
   if (decision.gate === "block") {
-    return { status: "refused", tool: call.name, reason: decision.reason, level: decision.level }
+    return {
+      status: "refused",
+      tool: call.name,
+      reason: decision.reason,
+      level: decision.level,
+      by: "policy",
+    }
   }
 
   if (decision.gate === "ask") {
@@ -119,6 +137,7 @@ export async function invokeTool(
         tool: call.name,
         reason: approved.note ? `user denied: ${approved.note}` : "user denied this call",
         level: decision.level,
+        by: "human",
       }
     }
   }

@@ -109,6 +109,38 @@ describe("toAguiEvents", () => {
     expect(types(events)).toEqual([EventType.RUN_STARTED, EventType.RUN_FINISHED])
   })
 
+  it("closes the run as an interrupt rather than a success", async () => {
+    const interruptEvent: ModelEvent = {
+      kind: "interrupt",
+      interrupt: { id: "int-1", reason: "tool-approval", message: "write_file: outside" },
+    }
+
+    const events = await drain(fromList([{ kind: "text", delta: "may I?" }, interruptEvent]))
+    const finished = events.at(-1) as unknown as {
+      type: string
+      outcome?: { type: string; interrupts: Array<{ id: string }> }
+    }
+
+    expect(finished.type).toBe(EventType.RUN_FINISHED)
+    expect(finished.outcome?.type).toBe("interrupt")
+    expect(finished.outcome?.interrupts.map((entry) => entry.id)).toEqual(["int-1"])
+    // The question is carried by the outcome, not by a separate event type, so
+    // nothing else should have been emitted for it.
+    expect(types(events).filter((type) => type === EventType.RUN_FINISHED)).toHaveLength(1)
+  })
+
+  it("collects several interrupts into one paused run", async () => {
+    const events = await drain(
+      fromList([
+        { kind: "interrupt", interrupt: { id: "a", reason: "tool-approval" } },
+        { kind: "interrupt", interrupt: { id: "b", reason: "tool-approval" } },
+      ]),
+    )
+    const outcome = (events.at(-1) as unknown as { outcome: { interrupts: unknown[] } }).outcome
+
+    expect(outcome.interrupts).toHaveLength(2)
+  })
+
   it("reports a source failure as a closed run error", async () => {
     async function* boom(): AsyncGenerator<ModelEvent> {
       yield { kind: "text", delta: "partial" }

@@ -20,7 +20,12 @@ export function renderOutcome(outcome: ToolOutcome): string {
         "This action was not performed. Ask the user; approval UI is not wired yet.",
       ].join(" | ")
     case "refused":
-      return `REFUSED ${outcome.tool}: ${outcome.reason}`
+      // A person said no to this call, which is not the same statement as the
+      // policy forbidding it forever. Collapsing them teaches the agent to
+      // refuse the user's next, different request.
+      return outcome.by === "human"
+        ? `DENIED ${outcome.tool}: ${outcome.reason}`
+        : `REFUSED ${outcome.tool}: ${outcome.reason}`
     case "error":
       return `ERROR ${outcome.tool}: ${outcome.message}`
   }
@@ -37,18 +42,25 @@ export function adaptTools(
 ) {
   return registry.list().map((definition) =>
     tool(
-      async (input: Record<string, unknown>, runtime?: { toolCallId?: string; signal?: AbortSignal }) =>
-        renderOutcome(
-          await invokeTool(
-            registry,
-            {
-              callId: runtime?.toolCallId ?? crypto.randomUUID(),
-              name: definition.name,
-              args: input,
-            },
-            contextFor(runtime?.signal, runtime?.toolCallId),
-          ),
-        ),
+      async (input: Record<string, unknown>, runtime?: { toolCallId?: string; signal?: AbortSignal }) => {
+        const ctx = contextFor(runtime?.signal, runtime?.toolCallId)
+        const call = {
+          callId: runtime?.toolCallId ?? crypto.randomUUID(),
+          name: definition.name,
+          args: input,
+        }
+
+        let outcome = await invokeTool(registry, call, ctx)
+
+        // The answer is fed back through the same gate rather than trusted:
+        // `allow` on a call the policy blocks stays blocked, and the second
+        // pass is what actually performs the work.
+        if (outcome.status === "needs-approval" && ctx.requestApproval) {
+          outcome = await invokeTool(registry, call, ctx, await ctx.requestApproval(outcome.request))
+        }
+
+        return renderOutcome(outcome)
+      },
       {
         name: definition.name,
         description: definition.description,

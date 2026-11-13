@@ -44,6 +44,7 @@ describe("invokeTool", () => {
     expect(outcome.status).toBe("refused")
     if (outcome.status !== "refused") return
     expect(outcome.reason).toContain("not registered")
+    expect(outcome.by).toBe("policy")
   })
 
   it("validates arguments before touching the filesystem", async () => {
@@ -88,6 +89,7 @@ describe("invokeTool", () => {
     expect(outcome.status).toBe("refused")
     if (outcome.status !== "refused") return
     expect(outcome.reason).toContain("not my project")
+    expect(outcome.by).toBe("human")
   })
 
   it("runs once a human has allowed it", async () => {

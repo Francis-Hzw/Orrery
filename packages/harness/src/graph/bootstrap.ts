@@ -1,9 +1,46 @@
+import process from "node:process"
+import { interrupt } from "@langchain/langgraph"
+import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
 import { log } from "../logger"
 import type { HarnessConfig } from "../config"
 import { defaultPolicy } from "../permissions/defaults"
 import { createChatModel, MissingProviderKey, readModelConfig } from "../models/registry"
 import { adaptTools, defaultToolRegistry } from "../tools"
 import { createLeadRuntime, type LeadRuntime } from "./lead"
+
+/**
+ * Anything that is not an explicit allow is a denial. A malformed, missing or
+ * unexpected resume answer must not become permission to write outside the
+ * workspace - the whole point of asking is that silence means no.
+ */
+export function resumeToDecision(resumed: unknown): ApprovalDecision {
+  const outcome = (resumed as { outcome?: unknown } | null | undefined)?.outcome
+  if (outcome === "allow") return { outcome: "allow" }
+  if (typeof outcome === "string" && outcome !== "deny") {
+    return { outcome: "deny", note: `unrecognised approval answer "${outcome}"` }
+  }
+  return {
+    outcome: "deny",
+    note: (resumed as { note?: string } | null | undefined)?.note ?? "no usable approval answer",
+  }
+}
+
+/**
+ * Pauses the graph and shows the human what would actually happen.
+ *
+ * `interrupt()` propagates by throwing, and the LangGraph docs warn against
+ * catching it - so this sits outside any try block, and the adapter calls it
+ * between two `invokeTool` passes rather than inside one.
+ */
+function askHuman(request: ApprovalRequest): ApprovalDecision {
+  return resumeToDecision(
+    interrupt({
+      reason: "tool-approval",
+      message: `${request.toolName}: ${request.summary}`,
+      metadata: { ...request },
+    }),
+  )
+}
 
 /**
  * Returns null instead of throwing when no provider key is configured.
@@ -31,6 +68,7 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
     const tools = adaptTools(registry, (signal) => ({
       cwd: config.workspaceRoots[0] ?? process.cwd(),
       policy: defaultPolicy(config.workspaceRoots),
+      requestApproval: askHuman,
       ...(signal ? { signal } : {}),
     }))
 

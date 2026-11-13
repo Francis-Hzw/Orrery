@@ -1,6 +1,7 @@
 import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2"
 import "@copilotkit/react-core/v2/styles.css"
 import { COPILOT_BASE_PATH } from "@orrery/shared"
+import { ApprovalHost } from "../approvals/ApprovalHost"
 import type { BootInfo } from "../../lib/boot"
 
 export function ChatShell({ boot }: { boot: BootInfo }) {
@@ -17,10 +18,11 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
       <div className="app-shell">
         <header className="app-header">
           <span className="app-title">Orrery</span>
-          <span className="app-note">DeepSeek lead agent · 跨轮记忆未接（A4）· 审批未接（A5）</span>
+          <span className="app-note">DeepSeek lead agent · 跨轮记忆未接（A4）</span>
         </header>
         <main className="app-chat">
           <CopilotChat />
+          <ApprovalHost />
         </main>
       </div>
     </CopilotKit>

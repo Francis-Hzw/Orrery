@@ -62,8 +62,13 @@ describe("renderOutcome", () => {
     expect(text).toContain("was not performed")
   })
 
-  it("distinguishes a policy refusal from a tool failure", () => {
-    expect(renderOutcome({ status: "refused", tool: "t", reason: "denied", level: "egress" })).toContain("REFUSED")
+  it("separates a human denial from a policy block", () => {
+    expect(
+      renderOutcome({ status: "refused", tool: "t", reason: "user denied: no", level: "egress", by: "human" }),
+    ).toContain("DENIED")
+    expect(
+      renderOutcome({ status: "refused", tool: "t", reason: "denied path rule", level: "read", by: "policy" }),
+    ).toContain("REFUSED")
     expect(renderOutcome({ status: "error", tool: "t", message: "boom" })).toContain("ERROR")
   })
 })
@@ -103,7 +108,7 @@ describe("adaptTools", () => {
   it("keeps the outcome union exhaustive", () => {
     const statuses = [
       { status: "ok", tool: "t", data: 1 },
-      { status: "refused", tool: "t", reason: "r", level: "read" },
+      { status: "refused", tool: "t", reason: "r", level: "read", by: "policy" },
       { status: "error", tool: "t", message: "m" },
     ] satisfies ToolOutcome[]
 

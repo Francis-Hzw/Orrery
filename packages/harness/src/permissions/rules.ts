@@ -55,8 +55,13 @@ const GIT_READ_ONLY = [
   "for-each-ref",
 ]
 
-/** Subcommands whose patch output can be routed through repo-configured helpers. */
-const DIFF_FAMILY = ["diff", "log", "show", "whatchanged", "format-diff"]
+/**
+ * Subcommands whose patch output can be routed through repo-configured helpers.
+ * Every entry here must also be in GIT_READ_ONLY, or the branch is unreachable:
+ * `whatchanged` and `format-diff` were listed and are not, and `format-diff`
+ * stays out on purpose because it writes .patch files unless told otherwise.
+ */
+const DIFF_FAMILY = ["diff", "log", "show"]
 
 function flagOf(token: string): string {
   return token.startsWith("-") ? token.split("=")[0] as string : token

@@ -8,13 +8,16 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
     <CopilotKit
       runtimeUrl={`${boot.url}${COPILOT_BASE_PATH}`}
       headers={{ Authorization: `Bearer ${boot.token}` }}
-      agentId="default"
+      // `agent`, not `agentId`: CopilotKitProps extends the provider's props, so
+      // agentId typechecks and is then ignored, leaving the UI silently bound to
+      // the `default` agent.
+      agent="lead"
       showDevConsole={false}
     >
       <div className="app-shell">
         <header className="app-header">
           <span className="app-title">Orrery</span>
-          <span className="app-note">阶段 0 · 传输探针，未接任何模型</span>
+          <span className="app-note">DeepSeek lead agent · 跨轮记忆未接（A4）· 审批未接（A5）</span>
         </header>
         <main className="app-chat">
           <CopilotChat />

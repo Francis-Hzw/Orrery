@@ -139,6 +139,24 @@ describe("gitReadOnlyRule", () => {
     expect(gitReadOnlyRule.sanitize(["git"])).toBeNull()
   })
 
+  it("treats the subcommand case-sensitively and asks instead of guessing", () => {
+    // Deliberate: `git STATUS` fails in git itself, so auto-allowing it would
+    // only run a command that errors. Failing closed costs a prompt.
+    expect(git("STATUS")).toBeNull()
+    expect(git("Log", "-n", "1")).toBeNull()
+    expect(git("status")).not.toBeNull()
+  })
+
+  it("keeps every DIFF_FAMILY entry reachable", () => {
+    // A subcommand outside GIT_READ_ONLY returns null before the diff flags are
+    // ever consulted, so listing one there is dead code that reads like coverage.
+    for (const subcommand of ["diff", "log", "show"]) {
+      expect(git(subcommand), `git ${subcommand}`).toContain("--no-ext-diff")
+    }
+    expect(git("whatchanged")).toBeNull()
+    expect(git("format-diff", "--stdout")).toBeNull()
+  })
+
   it("tolerates the Windows program name", () => {
     expect(gitReadOnlyRule.sanitize(["Git.EXE", "status"])).toEqual(["git", "--no-pager", "status"])
   })

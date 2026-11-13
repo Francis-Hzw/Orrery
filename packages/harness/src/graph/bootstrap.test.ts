@@ -13,9 +13,18 @@ describe("resumeToDecision", () => {
     })
   })
 
+  it("does not call an explicit denial an unusable answer", () => {
+    // Regression: a plain {outcome:"deny"} used to fall through to
+    // "no usable approval answer", which the agent then reported to the user as
+    // though their click had been malformed.
+    expect(resumeToDecision({ outcome: "deny" })).toEqual({ outcome: "deny", note: "denied by the user" })
+  })
+
   it("fails closed on anything it cannot read", () => {
     for (const unusable of [undefined, null, {}, "", 42, "allow", []]) {
-      expect(resumeToDecision(unusable).outcome).toBe("deny")
+      const decision = resumeToDecision(unusable)
+      expect(decision.outcome).toBe("deny")
+      if (decision.outcome === "deny") expect(decision.note).toBe("no usable approval answer")
     }
   })
 

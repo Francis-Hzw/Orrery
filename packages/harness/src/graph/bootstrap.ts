@@ -1,8 +1,10 @@
 import process from "node:process"
-import { interrupt } from "@langchain/langgraph"
+import { join } from "node:path"
+import { MemorySaver, interrupt, type BaseCheckpointSaver } from "@langchain/langgraph"
 import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
 import { log } from "../logger"
-import type { HarnessConfig } from "../config"
+import { resolveDataDir, type HarnessConfig } from "../config"
+import { NodeSqliteSaver } from "../persistence/checkpointer"
 import { defaultPolicy } from "../permissions/defaults"
 import { createChatModel, MissingProviderKey, readModelConfig } from "../models/registry"
 import { adaptTools, defaultToolRegistry } from "../tools"
@@ -14,15 +16,24 @@ import { createLeadRuntime, type LeadRuntime } from "./lead"
  * workspace - the whole point of asking is that silence means no.
  */
 export function resumeToDecision(resumed: unknown): ApprovalDecision {
-  const outcome = (resumed as { outcome?: unknown } | null | undefined)?.outcome
+  const record = (resumed ?? null) as { outcome?: unknown; note?: unknown } | null
+  const outcome = record?.outcome
+
   if (outcome === "allow") return { outcome: "allow" }
-  if (typeof outcome === "string" && outcome !== "deny") {
+
+  // An explicit denial is a usable answer. Describing it as unusable makes the
+  // agent tell the user their own "no" was malformed.
+  if (outcome === "deny") {
+    return typeof record?.note === "string" && record.note.length > 0
+      ? { outcome: "deny", note: record.note }
+      : { outcome: "deny", note: "denied by the user" }
+  }
+
+  if (typeof outcome === "string") {
     return { outcome: "deny", note: `unrecognised approval answer "${outcome}"` }
   }
-  return {
-    outcome: "deny",
-    note: (resumed as { note?: string } | null | undefined)?.note ?? "no usable approval answer",
-  }
+
+  return { outcome: "deny", note: "no usable approval answer" }
 }
 
 /**
@@ -72,13 +83,29 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
       ...(signal ? { signal } : {}),
     }))
 
+    // If the checkpoint database cannot open, degrade to in-memory rather than
+    // refuse to start: interrupts need a checkpointer to exist at all, so
+    // losing durability is survivable while losing the agent is not.
+    let checkpointer: BaseCheckpointSaver
+    const database = join(resolveDataDir(config), "checkpoints.sqlite")
+    try {
+      checkpointer = NodeSqliteSaver.fromFilePath(database)
+      log.info("checkpoints durable", { database })
+    } catch (error) {
+      checkpointer = new MemorySaver()
+      log.error("checkpoint database unavailable, using in-memory saver", {
+        database,
+        detail: String(error),
+      })
+    }
+
     log.info("lead agent enabled", {
       model: modelConfig.model,
       tools: registry.list().map((tool) => tool.name),
       workspaceRoots: config.workspaceRoots,
     })
 
-    return createLeadRuntime({ model, tools })
+    return createLeadRuntime({ model, tools, checkpointer })
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
     return null

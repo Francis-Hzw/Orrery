@@ -18,7 +18,7 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
       <div className="app-shell">
         <header className="app-header">
           <span className="app-title">Orrery</span>
-          <span className="app-note">DeepSeek lead agent · 会话仅存进程内，重启即失（A4 持久化）</span>
+          <span className="app-note">DeepSeek lead agent · 会话已持久化 · checkpoint 时间回溯未做</span>
         </header>
         <main className="app-chat">
           <CopilotChat />

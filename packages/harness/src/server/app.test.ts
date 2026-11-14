@@ -1,5 +1,11 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
+import { emptyCheckpoint } from "@langchain/langgraph"
 import { createApp } from "./app"
+import { ContextStore } from "../context/store"
+import { NodeSqliteSaver } from "../persistence/checkpointer"
 import { ERROR_CODES } from "@orrery/shared"
 import type { HarnessConfig } from "../config"
 
@@ -251,5 +257,94 @@ describe("thread listing endpoint", () => {
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toMatchObject({ threads: [], durable: false })
+  })
+})
+
+describe("deleting a conversation", () => {
+  const auth = { authorization: `Bearer ${TOKEN}` }
+  const ckptConfig = (threadId: string, checkpointId?: string) => ({
+    configurable: {
+      thread_id: threadId,
+      checkpoint_ns: "",
+      ...(checkpointId ? { checkpoint_id: checkpointId } : {}),
+    },
+  })
+
+  it("is guarded, since it is the one call here that cannot be undone", async () => {
+    const response = await app.request("/api/threads/t-x", { method: "DELETE" })
+
+    expect(response.status).toBe(401)
+    const body = (await response.json()) as { code: string }
+    expect(body.code).toBe(ERROR_CODES.SIDECAR_UNAUTHORIZED)
+  })
+
+  it("refuses an id that is not an id", async () => {
+    const response = await app.request("/api/threads/%20..", { method: "DELETE", headers: auth })
+    expect(response.status).toBe(400)
+  })
+
+  it("answers 404 when nothing was ever stored under that id", async () => {
+    const response = await app.request("/api/threads/t-nothing-here", { method: "DELETE", headers: auth })
+
+    // Not a silent 200: a sidebar bug that deletes the wrong id would otherwise
+    // report success for a conversation that is still on disk.
+    expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toMatchObject({ removed: false, conclusions: 0 })
+  })
+
+  it("refuses rather than half-deleting when a database would not open", async () => {
+    const blocker = createApp(config({ dataDir: process.execPath }))
+    const response = await blocker.request("/api/threads/t-x", { method: "DELETE", headers: auth })
+
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("unavailable") })
+  })
+
+  it("sweeps the checkpoints and the offloaded bodies together", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orrery-delete-"))
+    const thread = "t-delete-me"
+
+    const saver = NodeSqliteSaver.fromFilePath(join(dir, "checkpoints.sqlite"))
+    const checkpoint = { ...emptyCheckpoint(), id: "0100" }
+    await saver.put(ckptConfig(thread), checkpoint, { step: 3, source: "loop", parents: {} }, {})
+    await saver.putWrites(ckptConfig(thread, "0100"), [["marker", "bye"]], "task-1")
+    saver.close()
+
+    const store = ContextStore.fromFilePath(join(dir, "context.sqlite"))
+    store.upsert({
+      threadId: thread,
+      kind: "tool-result",
+      title: "read_file src/a.ts",
+      summary: "240 行",
+      body: "the file contents kept out of the window",
+      tokensBody: 12,
+    })
+    store.record({ threadId: thread, runId: "r", kind: "offload", detail: { tokens: 12 } })
+    store.close()
+
+    const target = createApp(config({ dataDir: dir }))
+    const response = await target.request(`/api/threads/${thread}`, { method: "DELETE", headers: auth })
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({ threadId: thread, removed: true, conclusions: 1 })
+
+    // Verified through new connections rather than the ones that did the
+    // deleting: a sweep only visible to the current handle is still on disk
+    // when the sidecar restarts, which is the only restart that matters here.
+    const reopenedSaver = NodeSqliteSaver.fromFilePath(join(dir, "checkpoints.sqlite"))
+    expect(reopenedSaver.listThreadIds()).not.toContain(thread)
+    reopenedSaver.close()
+
+    const reopenedStore = ContextStore.fromFilePath(join(dir, "context.sqlite"))
+    expect(reopenedStore.count(thread)).toBe(0)
+    expect(reopenedStore.stats(thread)).toMatchObject({ offloaded: 0, stored: 0 })
+    reopenedStore.close()
+
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    } catch {
+      // `target` never closes its handles, so Windows can keep the directory
+      // alive. Temp garbage is a cheaper outcome than a flaky suite.
+    }
   })
 })

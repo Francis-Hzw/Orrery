@@ -320,6 +320,23 @@ export class ContextStore {
     }))
   }
 
+  /**
+   * Everything this thread stored, in both tables.
+   *
+   * The bodies go with the events. A person deleting a conversation does not
+   * distinguish "the agent's memory of it" from "the file contents it cached
+   * along the way", and leaving the second behind would keep the exact text they
+   * just removed on disk while the sidebar said it was gone.
+   */
+  deleteThread(threadId: string): { conclusions: number; events: number } {
+    const conclusions = this.db
+      .prepare("delete from conclusions where thread_id = ?")
+      .run(threadId).changes
+    const events = this.db.prepare("delete from context_events where thread_id = ?").run(threadId).changes
+
+    return { conclusions: Number(conclusions), events: Number(events) }
+  }
+
   count(threadId: string): number {
     const row = this.db
       .prepare("select count(*) as n from conclusions where thread_id = ?")

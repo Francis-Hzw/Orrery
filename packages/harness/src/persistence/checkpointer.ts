@@ -315,6 +315,14 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
     }
   }
 
+  /**
+   * The thread's checkpoints and the writes hanging off them, in that order -
+   * a writes row whose checkpoint is gone can never be read again, but it would
+   * still hold the user's content on disk.
+   *
+   * The signature comes from `BaseCheckpointSaver`, so it reports nothing back;
+   * a caller that needs to know what it removed asks `hasThread` first.
+   */
   async deleteThread(threadId: string): Promise<void> {
     this.db.prepare("delete from writes where thread_id = ?").run(threadId)
     this.db.prepare("delete from checkpoints where thread_id = ?").run(threadId)
@@ -385,6 +393,19 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
       messageCount: messages.length,
       messages: messages.map(previewOf),
     }
+  }
+
+  /**
+   * True when anything at all was ever checkpointed under this thread id -
+   * asked before a delete, because afterwards "there was nothing there" and
+   * "I removed it" are answered by the same empty table.
+   */
+  hasThread(threadId: string): boolean {
+    const row = this.db
+      .prepare("select 1 as ok from checkpoints where thread_id = ? limit 1")
+      .get(threadId) as { ok: number } | undefined
+
+    return row !== undefined
   }
 
   /** True when the checkpoint exists under this thread, and only this one. */

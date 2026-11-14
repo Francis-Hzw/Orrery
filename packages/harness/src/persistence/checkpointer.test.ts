@@ -381,10 +381,23 @@ describe("NodeSqliteSaver", () => {
     await saver.put(config("t-gone", "0001"), checkpointAt("0001", "bye"), meta(1), {})
     await saver.putWrites(config("t-gone", "0001"), [["marker", "bye"]], "task-1")
 
+    expect(saver.hasThread("t-gone")).toBe(true)
     await saver.deleteThread("t-gone")
 
     expect(await saver.getTuple(config("t-gone"))).toBeUndefined()
     expect(saver.listThreadIds()).not.toContain("t-gone")
+    // Asked before the delete, this is how the sidecar tells a completed delete
+    // apart from a delete of a thread that never existed.
+    expect(saver.hasThread("t-gone")).toBe(false)
+
+    // Nothing orphaned: a writes row whose checkpoint is gone can never be read
+    // again, but it still holds the user's content on disk.
+    const raw = new DatabaseSync(file)
+    const orphans = raw.prepare("select count(*) as n from writes where thread_id = 't-gone'").get() as {
+      n: number
+    }
+    raw.close()
+    expect(orphans.n).toBe(0)
     saver.close()
   })
 

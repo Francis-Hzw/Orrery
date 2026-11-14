@@ -6,6 +6,7 @@ import type {
   ApprovalRequest,
   CheckpointState,
   CheckpointSummary,
+  ThreadDeleteResponse,
   ThreadSummary,
 } from "@orrery/shared"
 import { ContextStore } from "../context/store"
@@ -103,6 +104,37 @@ export interface HarnessServices {
     /** False for another thread's id, which is what makes forking safe to expose. */
     owns: (threadId: string, checkpointId: string) => boolean
   }
+  /**
+   * Deletes a conversation out of both databases. Null when either one could not
+   * be opened, because a delete that swept the checkpoints and left the cached
+   * file bodies behind would take the conversation off the list while keeping on
+   * disk the content the user meant to remove. "Cannot delete" is the honest
+   * answer to that; a partial one is not.
+   *
+   * Like `listThreads`, it needs no provider key: deleting stored bytes is not a
+   * question about the permission to call a model.
+   */
+  removeThread: ((threadId: string) => Promise<ThreadDeleteResponse>) | null
+}
+
+/**
+ * A context store that will not open must not take the sidecar down with it. The
+ * caller turns it into two honest degraded states - no lead agent, and no delete
+ * rather than a half sweep - and neither one is a crash at boot.
+ *
+ * Its own file, separate from the checkpoints on purpose: one holds execution
+ * state that must replay exactly, the other holds content the model chose not to
+ * look at, and sharing a file means one migration can break the other.
+ */
+function tryOpenContextStore(database: string): ContextStore | undefined {
+  try {
+    const store = ContextStore.fromFilePath(database)
+    log.info("context store open", { database })
+    return store
+  } catch (error) {
+    log.error("context store unavailable", { database, detail: String(error) })
+    return undefined
+  }
 }
 
 export function tryCreateHarness(config: HarnessConfig): HarnessServices {
@@ -125,7 +157,13 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     })
   }
 
-  // Narrowed once, so `durable` and the listing cannot disagree about it.
+  // Same file the lead agent offloads into, opened here rather than inside the
+  // agent's own construction so that deleting a conversation works with no key
+  // configured - a half-built harness can still be cleaned up.
+  const contextDatabase = join(dataDir, "context.sqlite")
+  const store = tryOpenContextStore(contextDatabase)
+
+  // Narrowed once, so `durable`, the listing and the delete cannot disagree about it.
   const saver = checkpointer instanceof NodeSqliteSaver ? checkpointer : undefined
   const durable = saver !== undefined
   const listThreads = async (): Promise<ThreadSummary[]> => (saver ? await saver.listThreads() : [])
@@ -136,6 +174,18 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       saver?.readState(threadId, checkpointId),
     owns: (threadId: string, checkpointId: string) => saver?.owns(threadId, checkpointId) ?? false,
   }
+  const removeThread =
+    saver && store
+      ? async (threadId: string): Promise<ThreadDeleteResponse> => {
+          // Asked before the sweep: afterwards both a delete and a mistake are
+          // answered by the same empty table.
+          const had = saver.hasThread(threadId)
+          await saver.deleteThread(threadId)
+          const { conclusions } = store.deleteThread(threadId)
+
+          return { threadId, removed: had || conclusions > 0, conclusions }
+        }
+      : null
 
   let modelConfig: ModelConfig
   try {
@@ -146,16 +196,20 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     } else {
       log.error("lead agent disabled", { detail: String(error) })
     }
-    return { lead: null, listThreads, durable, checkpoints }
+    return { lead: null, listThreads, durable, checkpoints, removeThread }
+  }
+
+  if (!store) {
+    // Not an optional extra: the system prompt explains the offload markers and
+    // names `search_conclusions`, so an agent running without the store would
+    // point the user at an index that cannot exist.
+    log.error("lead agent disabled: context store unavailable")
+    return { lead: null, listThreads, durable, checkpoints, removeThread }
   }
 
   try {
     const model = createChatModel(modelConfig)
 
-    // A separate file from the checkpoints, on purpose: one holds execution
-    // state that must replay exactly, the other holds content the model chose
-    // not to look at. Sharing a file means one migration can break the other.
-    const store = ContextStore.fromFilePath(join(dataDir, "context.sqlite"))
     const offload = readOffloadConfig()
 
     // Absent when the operator turned MoA off, and then also absent from the
@@ -180,7 +234,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       model: modelConfig.model,
       tools: registry.list().map((tool) => tool.name),
       workspaceRoots: config.workspaceRoots,
-      contextStore: { database: join(dataDir, "context.sqlite"), cwd, distiller: Boolean(distiller), ...offload },
+      contextStore: { database: contextDatabase, cwd, distiller: Boolean(distiller), ...offload },
       moa: lineup ? { references: lineup.references.map((role) => role.profileId), aggregator: lineup.aggregator.profileId } : false,
     })
 
@@ -194,9 +248,10 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       listThreads,
       durable,
       checkpoints,
+      removeThread,
     }
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
-    return { lead: null, listThreads, durable, checkpoints }
+    return { lead: null, listThreads, durable, checkpoints, removeThread }
   }
 }

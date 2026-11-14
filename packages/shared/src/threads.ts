@@ -73,6 +73,23 @@ export interface CheckpointStateResponse {
 }
 
 /**
+ * What a delete reports back.
+ *
+ * `removed` decides the status code, and it is why the response is not a bare
+ * ok: "I deleted nothing" and "there was nothing there to delete" look identical
+ * otherwise, and only one of them means a wrong id was sent. `conclusions` is
+ * the part the user cannot see in the sidebar - the file bodies the context
+ * manager had taken out of the window - and reporting it is how the sweep
+ * proves it covered both databases.
+ */
+export interface ThreadDeleteResponse {
+  threadId: string
+  removed: boolean
+  /** Offloaded index entries cleared along with the conversation. */
+  conclusions: number
+}
+
+/**
  * Setting one says "the next message continues from this step". It is consumed
  * by the next run rather than remembered, because a thread silently anchored to
  * the past is far worse than one that has to be pointed there again.

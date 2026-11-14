@@ -74,6 +74,25 @@ describe("ContextStore", () => {
     expect(store.search({ threadId: "other-thread", query: "src/a.ts" })).toHaveLength(0)
   })
 
+  it("deletes a thread's bodies and its events, and only that thread's", () => {
+    const doomed = "doomed-thread"
+    const kept = "kept-thread"
+    store.upsert({ ...base, threadId: doomed, resourceKey: "file:/d.ts:0-all", subject: "file:/d.ts" })
+    // Same resource key in the thread that survives: the dedup index is keyed by
+    // (thread, resource, hash), so an unscoped sweep would take this row too.
+    const survivor = store.upsert({ ...base, threadId: kept, resourceKey: "file:/d.ts:0-all", subject: "file:/d.ts" })
+    store.record({ threadId: doomed, runId: "r", kind: "offload", detail: { tokens: 5 } })
+
+    expect(store.deleteThread(doomed)).toEqual({ conclusions: 1, events: 1 })
+    expect(store.count(doomed)).toBe(0)
+    expect(store.stats(doomed)).toMatchObject({ offloaded: 0, tokensSaved: 0, stored: 0, distilled: 0 })
+    expect(store.get(kept, survivor.id)?.body).toBe("content")
+
+    // Second call reports that there was nothing there, which is how the caller
+    // tells a completed delete apart from a delete of a thread that never was.
+    expect(store.deleteThread(doomed)).toEqual({ conclusions: 0, events: 0 })
+  })
+
   describe("search", () => {
     it("matches titles and summaries, newest first, without returning bodies", () => {
       const thread = "search"

@@ -21,7 +21,7 @@ export function createApp(config: HarnessConfig): Hono {
     default: new EchoAgent(),
   }
 
-  const { lead: leadRuntime, listThreads, durable, checkpoints } = tryCreateHarness(config)
+  const { lead: leadRuntime, listThreads, removeThread, durable, checkpoints } = tryCreateHarness(config)
   const resumePoints = new ResumePoints()
   if (leadRuntime) agents.lead = new LeadAgent(leadRuntime, resumePoints)
 
@@ -78,6 +78,32 @@ export function createApp(config: HarnessConfig): Hono {
   // conversations yet" and "the history could not be read" look identical in an
   // array and mean very different things to someone watching for lost work.
   app.get(`${API_BASE_PATH}/threads`, async (c) => c.json({ threads: await listThreads(), durable }))
+
+  /*
+   * Deleting a conversation sweeps both databases: the checkpoints and the
+   * bodies the context manager cached off them. Whether anything was there
+   * decides the status - reporting success for an id that never existed would
+   * let a sidebar bug pointed at the wrong thread pass for a working delete.
+   */
+  app.delete(`${API_BASE_PATH}/threads/:threadId`, async (c) => {
+    const threadId = c.req.param("threadId")
+    if (!isIdentifier(threadId)) return c.json({ error: "thread id is not well formed" }, 400)
+
+    // No half deletes. With either handle missing the sweep cannot be completed,
+    // and removing one side would clear the list while leaving the content the
+    // user just asked to have gone.
+    if (!removeThread) {
+      return c.json({ error: "a conversation database is unavailable, so nothing was deleted" }, 503)
+    }
+
+    const deleted = await removeThread(threadId)
+
+    if (!deleted.removed) {
+      return c.json({ error: "no stored conversation with that id", ...deleted }, 404)
+    }
+
+    return c.json(deleted)
+  })
 
   /*
    * Time travel. Listing steps reads only the metadata column, and the state of

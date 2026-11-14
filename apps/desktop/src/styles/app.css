@@ -211,6 +211,66 @@ body,
   opacity: 0.55;
 }
 
+/* A row is a shell, not one button: opening a conversation and deleting it sit
+   side by side, because a button cannot contain a button. */
+.thread-row-shell {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.thread-row-shell .thread-row {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.thread-delete,
+.thread-delete-confirm button {
+  flex: 0 0 auto;
+  padding: 0.15rem 0.4rem;
+  font: inherit;
+  font-size: 0.72rem;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.35rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.thread-delete {
+  align-self: center;
+}
+
+.thread-delete-confirm {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2rem;
+}
+
+.thread-delete-confirm button {
+  align-self: stretch;
+}
+
+.thread-delete:hover {
+  border-color: #c23b22;
+  color: #c23b22;
+}
+
+/* The destructive choice carries the whole word and more weight, not only a
+   different colour, so it still reads in a grayscale webview. */
+.thread-delete-confirm .thread-delete-yes {
+  border-color: #c23b22;
+  color: #c23b22;
+  font-weight: 600;
+}
+
+.thread-delete-confirm button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .thread-note {
   margin: 0.2rem 0 0;
   font-size: 0.72rem;

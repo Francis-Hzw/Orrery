@@ -4,6 +4,7 @@ import type {
   CheckpointState,
   CheckpointStateResponse,
   ResumePointResponse,
+  ThreadDeleteResponse,
   ThreadListResponse,
 } from "@orrery/shared"
 import type { BootInfo } from "./boot"
@@ -32,6 +33,29 @@ export async function fetchThreads(boot: BootInfo, signal?: AbortSignal): Promis
   if (!response.ok) throw new Error(`线程列表读取失败：HTTP ${response.status}`)
 
   return (await response.json()) as ThreadListResponse
+}
+
+/**
+ * Deletes one conversation, which the harness carries out in both of its
+ * databases.
+ *
+ * The server's own reason is what gets thrown: "nothing was stored under that
+ * id" and "a database could not be opened" want different answers from the user,
+ * and a bare HTTP status would make a stale row in the sidebar look like a broken
+ * button.
+ */
+export async function deleteThread(boot: BootInfo, threadId: string): Promise<ThreadDeleteResponse> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/threads/${encodeURIComponent(threadId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${boot.token}` },
+  })
+
+  const body = (await response.json().catch(() => undefined)) as (ThreadDeleteResponse & { error?: string }) | undefined
+
+  if (!response.ok) throw new Error(body?.error ?? `删除失败：HTTP ${response.status}`)
+  if (body === undefined) throw new Error(`删除请求没有返回内容：HTTP ${response.status}`)
+
+  return body
 }
 
 /** The steps of one thread. Cheap on the side: metadata only, no message blobs. */

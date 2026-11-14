@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import type { ThreadSummary } from "@orrery/shared"
-import { fetchThreads } from "../../lib/threads"
+import { deleteThread, fetchThreads } from "../../lib/threads"
 import { when } from "../../lib/format"
 import { CheckpointTimeline } from "./CheckpointTimeline"
 import type { BootInfo } from "../../lib/boot"
@@ -27,10 +27,17 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
   const chat = useCopilotChatConfiguration()
   const [state, setState] = useState<State>({ kind: "loading" })
   const [reload, setReload] = useState(0)
+  // Which row is asking to be confirmed, and which delete is in flight. Kept as
+  // thread ids rather than booleans: the list is open, and a delete that started
+  // from a row the user has since scrolled past must still be attributable.
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [pending, setPending] = useState<string | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
     setState({ kind: "loading" })
+    setConfirming(null)
 
     fetchThreads(boot, controller.signal).then(
       (list) => setState({ kind: "ready", threads: list.threads, durable: list.durable }),
@@ -43,6 +50,27 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
 
     return () => controller.abort()
   }, [boot, reload])
+
+  /**
+   * Deleting the conversation on screen also has to leave a blank one behind.
+   * Without that, the active thread id outlives its checkpoints and the next
+   * message quietly re-creates the conversation that was just asked to be gone -
+   * which would look exactly like the delete having failed.
+   */
+  async function remove(threadId: string) {
+    setPending(threadId)
+    setFailure(null)
+
+    try {
+      await deleteThread(boot, threadId)
+      if (threadId === chat?.threadId) chat?.startNewThread()
+      setReload((value) => value + 1)
+    } catch (reason) {
+      setFailure(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setPending(null)
+    }
+  }
 
   return (
     <aside className="thread-panel">
@@ -62,6 +90,8 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
 
       {state.kind === "error" && <p className="thread-error">{state.message}</p>}
 
+      {failure && <p className="thread-error">删除失败：{failure}</p>}
+
       {state.kind === "ready" && !state.durable && (
         <p className="thread-error">
           检查点数据库没能打开，历史无法读取。当前对话仍可继续，但关掉进程就不会留下记录。
@@ -76,23 +106,58 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
         <ul className="thread-list">
           {state.threads.map((thread) => (
             <li key={thread.threadId}>
-              <button
-                type="button"
-                className={thread.threadId === chat?.threadId ? "thread-row thread-row-active" : "thread-row"}
-                // The switch is CopilotKit's own; this component never touches
-                // the graph, so a thread can only be resumed the way a new run
-                // would resume it - through the same checkpoint path as usual.
-                onClick={() => chat?.setActiveThreadId(thread.threadId)}
-                title={thread.threadId}
-              >
-                <span className="thread-row-title">{thread.title || "（无标题）"}</span>
-                <span className="thread-row-meta">
-                  {when(thread.updatedAt)} · {thread.messages} 条
-                </span>
-              </button>
+              {/* A button cannot contain a button, so the row is a shell with the
+                  open action and the delete action side by side. */}
+              <div className="thread-row-shell">
+                <button
+                  type="button"
+                  className={thread.threadId === chat?.threadId ? "thread-row thread-row-active" : "thread-row"}
+                  // The switch is CopilotKit's own; this component never touches
+                  // the graph, so a thread can only be resumed the way a new run
+                  // would resume it - through the same checkpoint path as usual.
+                  onClick={() => chat?.setActiveThreadId(thread.threadId)}
+                  title={thread.threadId}
+                >
+                  <span className="thread-row-title">{thread.title || "（无标题）"}</span>
+                  <span className="thread-row-meta">
+                    {when(thread.updatedAt)} · {thread.messages} 条
+                  </span>
+                </button>
+
+                {confirming === thread.threadId ? (
+                  <span className="thread-delete-confirm">
+                    <button
+                      type="button"
+                      className="thread-delete-yes"
+                      disabled={pending !== null}
+                      onClick={() => void remove(thread.threadId)}
+                    >
+                      {pending === thread.threadId ? "删除中…" : "确认删除"}
+                    </button>
+                    <button type="button" disabled={pending !== null} onClick={() => setConfirming(null)}>
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="thread-delete"
+                    onClick={() => setConfirming(thread.threadId)}
+                    title="删除这个会话"
+                  >
+                    删除
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
+      )}
+
+      {confirming !== null && (
+        <p className="thread-note">
+          删除会一并清掉这个会话的检查点与外置上下文里缓存的文件正文，关掉进程也找不回来。
+        </p>
       )}
 
       {state.kind === "ready" && state.threads.length > 0 && (

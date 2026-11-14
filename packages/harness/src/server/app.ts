@@ -9,7 +9,9 @@ import { EchoAgent } from "../agents/echo"
 import { LeadAgent } from "../agents/lead-agent"
 import { tryCreateHarness } from "../graph/bootstrap"
 import { ResumePoints } from "./resume-points"
+import { LiveRuns } from "./live-runs"
 import { API_BASE_PATH, COPILOT_BASE_PATH, ERROR_CODES, PROTOCOL_VERSION, SERVICE_NAME } from "@orrery/shared"
+import type { ThreadDeleteResponse } from "@orrery/shared"
 import type { AbstractAgent } from "@ag-ui/client"
 import type { HarnessConfig } from "../config"
 
@@ -23,7 +25,8 @@ export function createApp(config: HarnessConfig): Hono {
 
   const { lead: leadRuntime, listThreads, removeThread, durable, checkpoints } = tryCreateHarness(config)
   const resumePoints = new ResumePoints()
-  if (leadRuntime) agents.lead = new LeadAgent(leadRuntime, resumePoints)
+  const liveRuns = new LiveRuns()
+  if (leadRuntime) agents.lead = new LeadAgent(leadRuntime, resumePoints, liveRuns)
 
   const runtime = new CopilotRuntime({
     agents,
@@ -80,10 +83,15 @@ export function createApp(config: HarnessConfig): Hono {
   app.get(`${API_BASE_PATH}/threads`, async (c) => c.json({ threads: await listThreads(), durable }))
 
   /*
-   * Deleting a conversation sweeps both databases: the checkpoints and the
-   * bodies the context manager cached off them. Whether anything was there
-   * decides the status - reporting success for an id that never existed would
-   * let a sidebar bug pointed at the wrong thread pass for a working delete.
+   * Deleting a conversation stops its in-flight turn first and only then sweeps
+   * both databases - the checkpoints, and the bodies the context manager cached
+   * off them. The order is the point: a run that is still writing would
+   * checkpoint the conversation straight back, and the user would watch a row
+   * they had just deleted reappear on its own.
+   *
+   * Whether anything was there decides the status. Reporting success for an id
+   * that never existed would let a sidebar bug pointed at the wrong thread pass
+   * for a working delete.
    */
   app.delete(`${API_BASE_PATH}/threads/:threadId`, async (c) => {
     const threadId = c.req.param("threadId")
@@ -96,13 +104,22 @@ export function createApp(config: HarnessConfig): Hono {
       return c.json({ error: "a conversation database is unavailable, so nothing was deleted" }, 503)
     }
 
+    const stopped = await liveRuns.abortThread(threadId)
     const deleted = await removeThread(threadId)
-
-    if (!deleted.removed) {
-      return c.json({ error: "no stored conversation with that id", ...deleted }, 404)
+    const report: ThreadDeleteResponse = {
+      ...deleted,
+      runsAborted: stopped.aborted,
+      runsUnsettled: stopped.unsettled,
     }
 
-    return c.json(deleted)
+    // A turn that was in flight counts as something being here: the user is
+    // watching it stream, and "no stored conversation" would read as the button
+    // failing when it just stopped their run.
+    if (!deleted.removed && stopped.aborted === 0) {
+      return c.json({ error: "no stored conversation with that id", ...report }, 404)
+    }
+
+    return c.json(report)
   })
 
   /*

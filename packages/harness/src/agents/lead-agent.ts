@@ -4,6 +4,7 @@ import type { BaseEvent, RunAgentInput } from "@ag-ui/core"
 import { Observable } from "rxjs"
 import { toAguiEvents, type ModelEvent } from "../agui/translate"
 import type { ResumePoints } from "../server/resume-points"
+import type { LiveRuns } from "../server/live-runs"
 import type { LeadRuntime } from "../graph/lead"
 
 /**
@@ -19,6 +20,8 @@ export class LeadAgent extends AbstractAgent {
     private runtime: LeadRuntime,
     /** Armed by the sidebar's time-travel action; read once per run. */
     private resumePoints?: ResumePoints,
+    /** Which threads are mid-run, so deleting one can stop it first. */
+    private liveRuns?: LiveRuns,
   ) {
     super({ description: "Orrery lead coding agent: DeepSeek with file and shell tools." })
   }
@@ -36,6 +39,7 @@ export class LeadAgent extends AbstractAgent {
     const copy = super.clone() as LeadAgent
     copy.runtime = this.runtime
     copy.resumePoints = this.resumePoints
+    copy.liveRuns = this.liveRuns
     return copy
   }
 
@@ -45,6 +49,11 @@ export class LeadAgent extends AbstractAgent {
     this.controller = controller
 
     return new Observable<BaseEvent>((subscriber) => {
+      // Registered on subscribe, not in `run`: an observable that is created and
+      // never subscribed would otherwise hold a run nobody can end, and a delete
+      // would then wait out its grace on something that never started.
+      const run = this.liveRuns?.begin(input.threadId, controller)
+
       void (async () => {
         let emitted = false
         try {
@@ -65,6 +74,11 @@ export class LeadAgent extends AbstractAgent {
             message: error instanceof Error ? error.message : String(error),
           })
         } finally {
+          // Ends the registration only now, with the graph stream finished: the
+          // teardown below fires the moment the client unsubscribes, which is a
+          // request to stop, not proof that it stopped. A delete waits on this,
+          // and being told too early is the race it is waiting to close.
+          run?.end()
           // Returning early on an abort must still settle the subscriber, or
           // the caller waits forever for a run that already stopped.
           subscriber.complete()

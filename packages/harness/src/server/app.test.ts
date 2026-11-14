@@ -289,7 +289,7 @@ describe("deleting a conversation", () => {
     // Not a silent 200: a sidebar bug that deletes the wrong id would otherwise
     // report success for a conversation that is still on disk.
     expect(response.status).toBe(404)
-    await expect(response.json()).resolves.toMatchObject({ removed: false, conclusions: 0 })
+    await expect(response.json()).resolves.toMatchObject({ removed: false, conclusions: 0, runsAborted: 0 })
   })
 
   it("refuses rather than half-deleting when a database would not open", async () => {
@@ -326,7 +326,15 @@ describe("deleting a conversation", () => {
     const response = await target.request(`/api/threads/${thread}`, { method: "DELETE", headers: auth })
 
     expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toMatchObject({ threadId: thread, removed: true, conclusions: 1 })
+    await expect(response.json()).resolves.toMatchObject({
+      threadId: thread,
+      removed: true,
+      conclusions: 1,
+      // Nothing was in flight: the abort path has its own tests, and reaching
+      // it from here would need a provider key in the harness's own process.
+      runsAborted: 0,
+      runsUnsettled: 0,
+    })
 
     // Verified through new connections rather than the ones that did the
     // deleting: a sweep only visible to the current handle is still on disk

@@ -6,7 +6,6 @@ import type {
   ApprovalRequest,
   CheckpointState,
   CheckpointSummary,
-  ThreadDeleteResponse,
   ThreadSummary,
 } from "@orrery/shared"
 import { ContextStore } from "../context/store"
@@ -114,7 +113,18 @@ export interface HarnessServices {
    * Like `listThreads`, it needs no provider key: deleting stored bytes is not a
    * question about the permission to call a model.
    */
-  removeThread: ((threadId: string) => Promise<ThreadDeleteResponse>) | null
+  removeThread: ((threadId: string) => Promise<ConversationDeletion>) | null
+}
+
+/**
+ * What the sweep did. The endpoint adds what it had to stop first: the graph
+ * layer has no view of live runs, and giving it one would mean the checkpointer
+ * knowing about HTTP.
+ */
+export interface ConversationDeletion {
+  threadId: string
+  removed: boolean
+  conclusions: number
 }
 
 /**
@@ -176,7 +186,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   }
   const removeThread =
     saver && store
-      ? async (threadId: string): Promise<ThreadDeleteResponse> => {
+      ? async (threadId: string): Promise<ConversationDeletion> => {
           // Asked before the sweep: afterwards both a delete and a mistake are
           // answered by the same empty table.
           const had = saver.hasThread(threadId)

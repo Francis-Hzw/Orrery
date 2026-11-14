@@ -4,6 +4,7 @@ import type { BaseEvent, RunAgentInput } from "@ag-ui/core"
 import { LeadAgent } from "./lead-agent"
 import type { LeadRuntime } from "../graph/lead"
 import { ResumePoints } from "../server/resume-points"
+import { LiveRuns } from "../server/live-runs"
 import type { ModelEvent } from "../agui/translate"
 
 function input(text: string | null): RunAgentInput {
@@ -300,5 +301,60 @@ describe("LeadAgent", () => {
 
     expect(text).toBe("first")
     expect(received.map((event) => event.type)).not.toContain(EventType.RUN_FINISHED)
+  })
+})
+
+describe("LeadAgent live runs", () => {
+  it("is findable by thread while it streams, and gone once the stream ends", async () => {
+    const runs = new LiveRuns()
+    let midRun = -1
+    const runtime: LeadRuntime = async function* () {
+      midRun = runs.count("thread-9")
+      yield { kind: "text", delta: "ok" } satisfies ModelEvent
+    }
+
+    await collect(new LeadAgent(runtime, undefined, runs), input("hi"))
+
+    // A delete arriving mid-stream had something to find...
+    expect(midRun).toBe(1)
+    // ...and a turn that already finished is not left registered, or the next
+    // delete would wait out its grace on a run that has stopped.
+    expect(runs.count("thread-9")).toBe(0)
+  })
+
+  it("reaches the graph's own signal when a delete aborts the thread", async () => {
+    // The registry has to stop the run, not only the subscriber: the graph is
+    // what writes the checkpoints the sweep is trying to remove.
+    const runs = new LiveRuns()
+    let sawAbort = false
+    const runtime: LeadRuntime = async function* (request) {
+      yield { kind: "text", delta: "streaming" } satisfies ModelEvent
+      sawAbort = await new Promise<boolean>((resolve) => {
+        request.signal?.addEventListener("abort", () => resolve(true))
+      })
+    }
+
+    const subscription = new LeadAgent(runtime, undefined, runs).run(input("hi")).subscribe(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(await runs.abortThread("thread-9", 2_000)).toEqual({ aborted: 1, unsettled: 0 })
+    expect(sawAbort).toBe(true)
+
+    subscription.unsubscribe()
+  })
+
+  it("still tracks live runs after the runtime clones it", async () => {
+    // The third constructor property, and the same trap as the second: clone()
+    // drops them, and only the HTTP path notices.
+    const runs = new LiveRuns()
+    let midRun = -1
+    const runtime: LeadRuntime = async function* () {
+      midRun = runs.count("thread-9")
+      yield { kind: "text", delta: "ok" } satisfies ModelEvent
+    }
+
+    await collect(new LeadAgent(runtime, undefined, runs).clone(), input("hi"))
+
+    expect(midRun).toBe(1)
   })
 })

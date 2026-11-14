@@ -33,6 +33,9 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
   const [confirming, setConfirming] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  // What the delete did beyond removing a row. Kept separate from `failure`:
+  // stopping someone's running turn is a fact to read, not something that broke.
+  const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -60,9 +63,19 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
   async function remove(threadId: string) {
     setPending(threadId)
     setFailure(null)
+    setNotice(null)
 
     try {
-      await deleteThread(boot, threadId)
+      const result = await deleteThread(boot, threadId)
+
+      if (result.runsAborted > 0) {
+        setNotice(
+          result.runsUnsettled > 0
+            ? `已请求停下 ${result.runsAborted} 个正在运行的 turn，但它没有在规定时间内确认退出，可能还会把这个会话写回列表。`
+            : `同时停下了 ${result.runsAborted} 个正在运行的 turn。`,
+        )
+      }
+
       if (threadId === chat?.threadId) chat?.startNewThread()
       setReload((value) => value + 1)
     } catch (reason) {
@@ -77,7 +90,13 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
       <div className="thread-panel-head">
         <span className="thread-panel-title">会话</span>
         <div className="thread-panel-actions">
-          <button type="button" onClick={() => setReload((value) => value + 1)}>
+          <button
+            type="button"
+            onClick={() => {
+              setNotice(null)
+              setReload((value) => value + 1)
+            }}
+          >
             刷新
           </button>
           <button type="button" onClick={() => chat?.startNewThread()}>
@@ -91,6 +110,8 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
       {state.kind === "error" && <p className="thread-error">{state.message}</p>}
 
       {failure && <p className="thread-error">删除失败：{failure}</p>}
+
+      {notice && <p className="thread-notice">{notice}</p>}
 
       {state.kind === "ready" && !state.durable && (
         <p className="thread-error">
@@ -156,7 +177,7 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
 
       {confirming !== null && (
         <p className="thread-note">
-          删除会一并清掉这个会话的检查点与外置上下文里缓存的文件正文，关掉进程也找不回来。
+          删除会先停下这个会话正在运行的 turn，再清掉它的检查点与外置上下文里缓存的文件正文，关掉进程也找不回来。
         </p>
       )}
 

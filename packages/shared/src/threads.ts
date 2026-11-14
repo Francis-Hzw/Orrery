@@ -87,6 +87,15 @@ export interface ThreadDeleteResponse {
   removed: boolean
   /** Offloaded index entries cleared along with the conversation. */
   conclusions: number
+  /** Turns that were streaming when the delete arrived, and were stopped first. */
+  runsAborted: number
+  /**
+   * How many of those did not confirm they stopped within the grace period, so
+   * they may still write a checkpoint and bring the conversation back. Named
+   * rather than swallowed: a ghost row the UI never warned about reads as a new
+   * bug, and this one is a known limit of an abort that a stuck request ignores.
+   */
+  runsUnsettled: number
 }
 
 /**

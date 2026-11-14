@@ -135,3 +135,51 @@ describe("CORS allowlist", () => {
     expect(response.headers.get("access-control-allow-origin")).toBeNull()
   })
 })
+
+describe("thread listing endpoint", () => {
+  // These titles are the user's own first messages, so this response is
+  // content-bearing and must never be treated like /health.
+  it("is guarded: no token, no thread titles", async () => {
+    const missing = await app.request("/api/threads")
+    expect(missing.status).toBe(401)
+
+    const wrong = await app.request("/api/threads", { headers: { authorization: "Bearer nope" } })
+    expect(wrong.status).toBe(401)
+    const body = (await wrong.json()) as { code: string }
+    expect(body.code).toBe(ERROR_CODES.SIDECAR_UNAUTHORIZED)
+  })
+
+  it("answers an authenticated request with a list and whether it is trustworthy", async () => {
+    const response = await app.request("/api/threads", { headers: { authorization: `Bearer ${TOKEN}` } })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { threads: unknown[]; durable: boolean }
+    expect(Array.isArray(body.threads)).toBe(true)
+    // The flag has to be present even when the list is empty: an empty array
+    // cannot tell "no conversations yet" from "history could not be read".
+    expect(typeof body.durable).toBe("boolean")
+  })
+
+  it("answers preflight for its own origin, since the CopilotKit handler does not cover it", async () => {
+    const allowed = await app.request("/api/threads", {
+      method: "OPTIONS",
+      headers: { origin: "http://localhost:1420", "access-control-request-method": "GET" },
+    })
+    expect(allowed.headers.get("access-control-allow-origin")).toBe("http://localhost:1420")
+
+    const rejected = await app.request("/api/threads", {
+      method: "OPTIONS",
+      headers: { origin: "https://evil.example", "access-control-request-method": "GET" },
+    })
+    expect(rejected.headers.get("access-control-allow-origin")).toBeNull()
+  })
+
+  it("says it is not durable when the checkpoint database could not be opened", async () => {
+    // A path inside a file, so the open really fails rather than being mocked.
+    const blocker = createApp(config({ dataDir: process.execPath }))
+    const response = await blocker.request("/api/threads", { headers: { authorization: `Bearer ${TOKEN}` } })
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({ threads: [], durable: false })
+  })
+})

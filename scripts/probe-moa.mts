@@ -14,7 +14,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { loadDotEnv, readConfig } from "../packages/harness/src/config"
-import { tryCreateLeadRuntime } from "../packages/harness/src/graph/bootstrap"
+import { tryCreateHarness } from "../packages/harness/src/graph/bootstrap"
 import { answerApproval } from "./probe-approval.mts"
 
 loadDotEnv()
@@ -36,7 +36,7 @@ const PROMPT =
   "任意深度嵌套、可能带有 __proto__ 键的用户输入？请用 consult_panel 获取多方意见，" +
   "然后给出你自己的最终判断，并说明参考模型之间是否有分歧。"
 
-const runtime = tryCreateLeadRuntime(readConfig())
+const { lead: runtime } = tryCreateHarness(readConfig())
 
 if (!runtime) {
   console.error("FAIL  lead runtime unavailable - check DEEPSEEK_API_KEY in .env")

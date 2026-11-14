@@ -2,6 +2,7 @@ import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2"
 import "@copilotkit/react-core/v2/styles.css"
 import { COPILOT_BASE_PATH } from "@orrery/shared"
 import { ApprovalHost } from "../approvals/ApprovalHost"
+import { ThreadSidebar } from "../threads/ThreadSidebar"
 import type { BootInfo } from "../../lib/boot"
 
 export function ChatShell({ boot }: { boot: BootInfo }) {
@@ -20,10 +21,13 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
           <span className="app-title">Orrery</span>
           <span className="app-note">DeepSeek lead agent · 会话已持久化 · checkpoint 时间回溯未做</span>
         </header>
-        <main className="app-chat">
-          <CopilotChat />
-          <ApprovalHost />
-        </main>
+        <div className="app-body">
+          <ThreadSidebar boot={boot} />
+          <main className="app-chat">
+            <CopilotChat />
+            <ApprovalHost />
+          </main>
+        </div>
       </div>
     </CopilotKit>
   )

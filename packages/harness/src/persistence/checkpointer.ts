@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { RunnableConfig } from "@langchain/core/runnables"
+import type { ThreadSummary } from "@orrery/shared"
 import {
   BaseCheckpointSaver,
   type Checkpoint,
@@ -53,6 +54,45 @@ interface Parts {
   threadId: string
   ns: string
   id?: string
+}
+
+/** What a checkpointed message has to expose for a summary: kind and text. */
+interface StoredMessageLike {
+  content?: unknown
+  getType?: () => string
+  lc_kwargs?: { type?: string }
+}
+
+/** A checkpoint whose state was never written, or was written by another graph. */
+function readMessages(checkpoint: Checkpoint): StoredMessageLike[] {
+  const values = (checkpoint.channel_values ?? {}) as Record<string, unknown>
+  return Array.isArray(values.messages) ? (values.messages as StoredMessageLike[]) : []
+}
+
+/**
+ * Message kind read structurally rather than with `instanceof`. The serde is
+ * supposed to bring `BaseMessage` subclasses back as themselves, and it does -
+ * but a sidebar title is not worth a class-identity dependency, and pnpm has
+ * already given this project two copies of one library once.
+ */
+function messageType(message: StoredMessageLike): string {
+  return message.getType?.() ?? message.lc_kwargs?.type ?? ""
+}
+
+function firstText(content: unknown): string {
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === "string" ? part : ((part as { text?: string }).text ?? "")))
+      .join("")
+      .trim()
+  }
+  return ""
+}
+
+function truncate(text: string): string {
+  const oneLine = text.replace(/\s+/g, " ").trim()
+  return oneLine.length > 120 ? `${oneLine.slice(0, 119)}…` : oneLine
 }
 
 function parts(config: RunnableConfig): Parts {
@@ -239,6 +279,56 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
       .all() as unknown as Array<{ thread_id: string }>
 
     return rows.map((row) => row.thread_id)
+  }
+
+  /**
+   * What the sidebar needs to show: id, last activity, and what the user was
+   * trying to do.
+   *
+   * The timestamp, the title and the message count all live *inside* the
+   * serialized checkpoint blob - there is no column for them - so every row
+   * here costs a deserialisation of a whole state, which for a long thread is
+   * the entire message list. That is why this is capped and why the cap is not
+   * generous: a sidebar that lists 500 threads would be the slowest thing in the
+   * app. Sorting stays on `checkpoint_id`, which LangGraph mints monotonically.
+   */
+  async listThreads(limit = 25): Promise<ThreadSummary[]> {
+    const rows = this.db
+      .prepare(
+        `select thread_id, max(checkpoint_id) as latest from checkpoints
+         group by thread_id order by latest desc limit ?`,
+      )
+      .all(limit) as unknown as Array<{ thread_id: string; latest: string }>
+
+    const summaries: ThreadSummary[] = []
+
+    for (const row of rows) {
+      const stored = this.db
+        .prepare(
+          `select type, checkpoint, metadata from checkpoints
+           where thread_id = ? and checkpoint_ns = '' and checkpoint_id = ?`,
+        )
+        .get(row.thread_id, row.latest) as unknown as
+        | { type: string; checkpoint: Uint8Array; metadata: Uint8Array }
+        | undefined
+
+      if (!stored) continue
+
+      const checkpoint = (await this.serde.loadsTyped(stored.type, stored.checkpoint)) as Checkpoint
+      const metadata = (await this.serde.loadsTyped(stored.type, stored.metadata)) as CheckpointMetadata
+      const messages = readMessages(checkpoint)
+      const human = messages.find((message) => messageType(message) === "human")
+
+      summaries.push({
+        threadId: row.thread_id,
+        updatedAt: checkpoint.ts,
+        step: Number(metadata?.step ?? 0),
+        title: human === undefined ? "" : truncate(firstText(human.content)),
+        messages: messages.length,
+      })
+    }
+
+    return summaries
   }
 
   private async toTuple(row: CheckpointRow): Promise<CheckpointTuple> {

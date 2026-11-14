@@ -46,6 +46,91 @@ afterAll(() => {
 })
 
 describe("NodeSqliteSaver", () => {
+  it("lists threads for the sidebar, newest first, with a title a user recognises", async () => {
+    const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "listing.sqlite"))
+    const thread = "t-list"
+    const older = { ...checkpointAt("0100", "refactor the parser"), ts: "2026-11-01T00:00:00.000Z" }
+    const newer = { ...checkpointAt("0101", "fix the flaky test"), ts: "2026-11-02T00:00:00.000Z" }
+
+    await saver.put(config(thread), older, meta(4), {})
+    await saver.put(config(thread), newer, meta(9), {})
+
+    const threads = await saver.listThreads()
+
+    // One row per thread, and it is the newest checkpoint that describes it.
+    expect(threads).toHaveLength(1)
+    expect(threads[0]).toMatchObject({
+      threadId: thread,
+      updatedAt: "2026-11-02T00:00:00.000Z",
+      step: 9,
+      title: "say fix the flaky test",
+      messages: 1,
+    })
+
+    saver.close()
+  })
+
+  it("orders threads by recency and honours the limit", async () => {
+    // Own file: the shared one accumulates threads from earlier tests, and a
+    // count assertion there would only prove tests run in order.
+    const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "ordering.sqlite"))
+
+    for (const [id, name] of [["0200", "alpha"], ["0201", "beta"], ["0202", "gamma"]] as const) {
+      await saver.put(config(`t-order-${name}`), checkpointAt(id, name), meta(1), {})
+    }
+
+    const two = await saver.listThreads(2)
+
+    expect(two.map((thread) => thread.title)).toEqual(["say gamma", "say beta"])
+    expect(await saver.listThreads()).toHaveLength(3)
+
+    saver.close()
+  })
+
+  it("returns nothing rather than throwing on an empty store", async () => {
+    const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "empty-listing.sqlite"))
+
+    expect(await saver.listThreads()).toEqual([])
+
+    saver.close()
+  })
+
+  it("survives a checkpoint whose state carries no message list", async () => {
+    // Another graph, or a state written before messages existed. The sidebar
+    // must not be the thing that discovers the shape is different.
+    const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "odd-state.sqlite"))
+    const bare = { ...emptyCheckpoint(), id: "0300", channel_values: { marker: "no messages here" } }
+
+    await saver.put(config("t-bare"), bare, meta(2), {})
+
+    const [thread] = await saver.listThreads()
+
+    expect(thread).toMatchObject({ threadId: "t-bare", title: "", messages: 0, step: 2 })
+
+    saver.close()
+  })
+
+  it("truncates a long first message instead of returning a paragraph as a title", async () => {
+    const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "long-title.sqlite"))
+    const rambling = {
+      ...emptyCheckpoint(),
+      id: "0400",
+      channel_values: { messages: [new HumanMessage({ content: `  ${"a".repeat(300)}  ` })] },
+    }
+
+    await saver.put(config("t-rambling"), rambling, meta(1), {})
+
+    const threads = await saver.listThreads()
+    expect(threads).toHaveLength(1)
+    const title = threads[0]?.title ?? ""
+
+    expect(title).toHaveLength(120)
+    expect(title.endsWith("…")).toBe(true)
+    expect(title).not.toMatch(/\s{2,}/)
+
+    saver.close()
+  })
+
   it("round-trips a checkpoint and brings messages back as message objects", async () => {
     const saver = NodeSqliteSaver.fromFilePath(file)
     const returned = await saver.put(config("t-a"), checkpointAt("0001", "first"), meta(1), {})

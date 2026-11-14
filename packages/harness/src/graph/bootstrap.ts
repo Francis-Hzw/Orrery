@@ -1,14 +1,20 @@
 import process from "node:process"
 import { join } from "node:path"
 import { MemorySaver, interrupt, type BaseCheckpointSaver } from "@langchain/langgraph"
-import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
+import type { ApprovalDecision, ApprovalRequest, ThreadSummary } from "@orrery/shared"
 import { ContextStore } from "../context/store"
 import { createDistiller } from "../context/distiller"
 import { log } from "../logger"
 import { resolveDataDir, readOffloadConfig, type HarnessConfig } from "../config"
 import { NodeSqliteSaver } from "../persistence/checkpointer"
 import { defaultPolicy } from "../permissions/defaults"
-import { createChatModel, MissingProviderKey, readModelConfig, readMoaLineup } from "../models/registry"
+import {
+  createChatModel,
+  MissingProviderKey,
+  readModelConfig,
+  readMoaLineup,
+  type ModelConfig,
+} from "../models/registry"
 import { createMoaPanel } from "../moa/panel"
 import { adaptTools, defaultToolRegistry } from "../tools"
 import { createLeadRuntime, type LeadRuntime } from "./lead"
@@ -57,29 +63,70 @@ function askHuman(request: ApprovalRequest): ApprovalDecision {
 }
 
 /**
- * Returns null instead of throwing when no provider key is configured.
+ * Everything the server needs from the graph layer, without handing it a
+ * database handle.
  *
- * The sidecar has to start without a key: that is how the transport is tested,
- * and a missing key is a configuration state, not a crash. The echo agent stays
+ * `lead` is null instead of throwing when no provider key is configured. The
+ * sidecar has to start without a key: that is how the transport is tested, and a
+ * missing key is a configuration state, not a crash. The echo agent stays
  * registered either way.
  */
-export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null {
-  let modelConfig
+export interface HarnessServices {
+  lead: LeadRuntime | null
+  /**
+   * Reads what is already stored, which needs no permission to call a model - so
+   * this works with no key at all. Empty when the checkpoint database would not
+   * open, because then there is genuinely nothing durable to show.
+   */
+  listThreads: () => Promise<ThreadSummary[]>
+  /**
+   * False when the sidebar is empty because nothing durable could be read, as
+   * opposed to empty because the user has no conversations yet. Those two states
+   * look identical in the list and mean very different things to the person
+   * watching for their history.
+   */
+  durable: boolean
+}
+
+export function tryCreateHarness(config: HarnessConfig): HarnessServices {
+  const dataDir = resolveDataDir(config)
+  const cwd = config.workspaceRoots[0] ?? process.cwd()
+
+  // First, and outside the key check below: interrupts need a checkpointer to
+  // exist at all, so losing durability is survivable while losing the agent is
+  // not - and the sidebar has to keep answering when the agent cannot.
+  let checkpointer: BaseCheckpointSaver
+  const database = join(dataDir, "checkpoints.sqlite")
+  try {
+    checkpointer = NodeSqliteSaver.fromFilePath(database)
+    log.info("checkpoints durable", { database })
+  } catch (error) {
+    checkpointer = new MemorySaver()
+    log.error("checkpoint database unavailable, using in-memory saver", {
+      database,
+      detail: String(error),
+    })
+  }
+
+  // Narrowed once, so `durable` and the listing cannot disagree about it.
+  const saver = checkpointer instanceof NodeSqliteSaver ? checkpointer : undefined
+  const durable = saver !== undefined
+  const listThreads = async (): Promise<ThreadSummary[]> => (saver ? await saver.listThreads() : [])
+
+  let modelConfig: ModelConfig
   try {
     modelConfig = readModelConfig()
   } catch (error) {
     if (error instanceof MissingProviderKey) {
       log.warn("lead agent disabled: no provider key", { detail: error.message })
-      return null
+    } else {
+      log.error("lead agent disabled", { detail: String(error) })
     }
-    log.error("lead agent disabled", { detail: String(error) })
-    return null
+    return { lead: null, listThreads, durable }
   }
 
   try {
     const model = createChatModel(modelConfig)
-    const dataDir = resolveDataDir(config)
-    const cwd = config.workspaceRoots[0] ?? process.cwd()
 
     // A separate file from the checkpoints, on purpose: one holds execution
     // state that must replay exactly, the other holds content the model chose
@@ -100,22 +147,6 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
       ...(threadId ? { threadId } : {}),
     }))
 
-    // If the checkpoint database cannot open, degrade to in-memory rather than
-    // refuse to start: interrupts need a checkpointer to exist at all, so
-    // losing durability is survivable while losing the agent is not.
-    let checkpointer: BaseCheckpointSaver
-    const database = join(dataDir, "checkpoints.sqlite")
-    try {
-      checkpointer = NodeSqliteSaver.fromFilePath(database)
-      log.info("checkpoints durable", { database })
-    } catch (error) {
-      checkpointer = new MemorySaver()
-      log.error("checkpoint database unavailable, using in-memory saver", {
-        database,
-        detail: String(error),
-      })
-    }
-
     // A model call per index entry is a real spend, so it is the one part of the
     // context manager an operator can turn off without disabling offload itself.
     const distiller = offload.distillation === false ? undefined : createDistiller({ model, store })
@@ -128,14 +159,18 @@ export function tryCreateLeadRuntime(config: HarnessConfig): LeadRuntime | null 
       moa: lineup ? { references: lineup.references.map((role) => role.profileId), aggregator: lineup.aggregator.profileId } : false,
     })
 
-    return createLeadRuntime({
-      model,
-      tools,
-      checkpointer,
-      context: { store, cwd, ...(distiller ? { distiller } : {}), ...offload },
-    })
+    return {
+      lead: createLeadRuntime({
+        model,
+        tools,
+        checkpointer,
+        context: { store, cwd, ...(distiller ? { distiller } : {}), ...offload },
+      }),
+      listThreads,
+      durable,
+    }
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
-    return null
+    return { lead: null, listThreads, durable }
   }
 }

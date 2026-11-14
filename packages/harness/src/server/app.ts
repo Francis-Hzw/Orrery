@@ -2,12 +2,13 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { CopilotRuntime } from "@copilotkit/runtime/v2"
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono"
 import { Hono } from "hono"
+import { cors } from "hono/cors"
 import type { Next } from "hono"
 import type { Context } from "hono"
 import { EchoAgent } from "../agents/echo"
 import { LeadAgent } from "../agents/lead-agent"
-import { tryCreateLeadRuntime } from "../graph/bootstrap"
-import { COPILOT_BASE_PATH, ERROR_CODES, PROTOCOL_VERSION, SERVICE_NAME } from "@orrery/shared"
+import { tryCreateHarness } from "../graph/bootstrap"
+import { API_BASE_PATH, COPILOT_BASE_PATH, ERROR_CODES, PROTOCOL_VERSION, SERVICE_NAME } from "@orrery/shared"
 import type { AbstractAgent } from "@ag-ui/client"
 import type { HarnessConfig } from "../config"
 
@@ -19,7 +20,7 @@ export function createApp(config: HarnessConfig): Hono {
     default: new EchoAgent(),
   }
 
-  const leadRuntime = tryCreateLeadRuntime(config)
+  const { lead: leadRuntime, listThreads, durable } = tryCreateHarness(config)
   if (leadRuntime) agents.lead = new LeadAgent(leadRuntime)
 
   const runtime = new CopilotRuntime({
@@ -51,6 +52,31 @@ export function createApp(config: HarnessConfig): Hono {
   )
 
   app.use(`${COPILOT_BASE_PATH}/*`, bearerGuard(config.token))
+
+  /*
+   * The sidebar's own endpoint, kept outside the CopilotKit mount on purpose:
+   * the runtime's thread endpoints need a custom AgentRunner, and taking that
+   * over would mean re-implementing run/connect/stop to list my own database.
+   *
+   * CORS is configured here as well as in the CopilotKit handler, which only
+   * covers its own basePath. Without it the webview's preflight gets no answer
+   * and the failure looks like the sidecar being down rather than like a
+   * misconfigured header.
+   */
+  const allowed = (origin: string | undefined): string | null =>
+    origin && config.allowedOrigins.includes(origin) ? origin : null
+
+  app.use(
+    `${API_BASE_PATH}/*`,
+    cors({ origin: allowed, credentials: false, allowHeaders: ["Authorization", "Content-Type"] }),
+  )
+  app.use(`${API_BASE_PATH}/*`, bearerGuard(config.token))
+
+  // `durable` is in the body, not inferred from an empty list: "you have no
+  // conversations yet" and "the history could not be read" look identical in an
+  // array and mean very different things to someone watching for lost work.
+  app.get(`${API_BASE_PATH}/threads`, async (c) => c.json({ threads: await listThreads(), durable }))
+
   app.route("/", copilot)
 
   return app

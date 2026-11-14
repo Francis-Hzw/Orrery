@@ -22,7 +22,7 @@ import { ContextStore } from "../packages/harness/src/context/store"
 import { textContent } from "../packages/harness/src/context/offload"
 import { loadDotEnv, readConfig } from "../packages/harness/src/config"
 import { NodeSqliteSaver } from "../packages/harness/src/persistence/checkpointer"
-import { tryCreateLeadRuntime } from "../packages/harness/src/graph/bootstrap"
+import { tryCreateHarness } from "../packages/harness/src/graph/bootstrap"
 import { answerApproval } from "./probe-approval.mts"
 
 const CODEWORD = "ORBITE-7741"
@@ -64,7 +64,7 @@ const PROMPT =
   "Then read it a second time with read_file. Then tell me the codeword that " +
   "appears in it and how many lines the file has."
 
-const runtime = tryCreateLeadRuntime(readConfig())
+const { lead: runtime } = tryCreateHarness(readConfig())
 
 if (!runtime) {
   console.error("FAIL  lead runtime unavailable - check DEEPSEEK_API_KEY in .env")

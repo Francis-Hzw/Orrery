@@ -12,7 +12,16 @@ import type { BootInfo } from "../../lib/boot"
  * one stay in the file and remain reachable. The banner therefore says where
  * the *next message* goes, not where the conversation "is".
  */
-export function CheckpointTimeline({ boot, threadId }: { boot: BootInfo; threadId: string }) {
+export function CheckpointTimeline({
+  boot,
+  threadId,
+  runNonce,
+}: {
+  boot: BootInfo
+  threadId: string
+  /** A run writes checkpoints, and this is the only way to hear about it. */
+  runNonce: number
+}) {
   const [steps, setSteps] = useState<CheckpointSummary[] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [armed, setArmed] = useState<string | null>(null)
@@ -41,7 +50,7 @@ export function CheckpointTimeline({ boot, threadId }: { boot: BootInfo; threadI
       })
 
     return () => controller.abort()
-  }, [boot, threadId, reload])
+  }, [boot, threadId, runNonce, reload])
 
   useEffect(() => {
     if (openId === null) {

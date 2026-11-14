@@ -18,7 +18,16 @@ type State =
  * saved three thousand, and the second number is the one that says whether the
  * first was worth taking.
  */
-export function ContextStatsPanel({ boot, threadId }: { boot: BootInfo; threadId: string }) {
+export function ContextStatsPanel({
+  boot,
+  threadId,
+  runNonce,
+}: {
+  boot: BootInfo
+  threadId: string
+  /** Re-reads when a run ends: every number here is something that run wrote. */
+  runNonce: number
+}) {
   const [state, setState] = useState<State>({ kind: "loading" })
   const [reload, setReload] = useState(0)
 
@@ -36,7 +45,7 @@ export function ContextStatsPanel({ boot, threadId }: { boot: BootInfo; threadId
     )
 
     return () => controller.abort()
-  }, [boot, threadId, reload])
+  }, [boot, threadId, runNonce, reload])
 
   if (state.kind === "loading") {
     return (

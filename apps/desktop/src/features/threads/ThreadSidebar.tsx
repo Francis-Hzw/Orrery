@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import type { ThreadSummary } from "@orrery/shared"
-import { deleteThread, fetchThreads } from "../../lib/threads"
+import { fetchThreads, deleteThread } from "../../lib/threads"
+import { useRunNonce } from "../../lib/useRunNonce"
 import { when } from "../../lib/format"
 import { ContextStatsPanel } from "../context/ContextStatsPanel"
 import { CheckpointTimeline } from "./CheckpointTimeline"
@@ -26,6 +27,10 @@ type State =
  */
 export function ThreadSidebar({ boot }: { boot: BootInfo }) {
   const chat = useCopilotChatConfiguration()
+  // Bumped when a run ends, and forwarded to the two panels below. Not applied
+  // to this component's own list: that effect also collapses an open delete
+  // confirmation, so a run finishing mid-click would take the question away.
+  const runNonce = useRunNonce()
   const [state, setState] = useState<State>({ kind: "loading" })
   const [reload, setReload] = useState(0)
   // Which row is asking to be confirmed, and which delete is in flight. Kept as
@@ -188,8 +193,12 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
           的本地运行时没有历史读取接口，而图里的状态一直都在。
         </p>
       )}
-      {chat?.threadId !== undefined && <ContextStatsPanel boot={boot} threadId={chat.threadId} />}
-      {chat?.threadId !== undefined && <CheckpointTimeline boot={boot} threadId={chat.threadId} />}
+      {chat?.threadId !== undefined && (
+        <ContextStatsPanel boot={boot} threadId={chat.threadId} runNonce={runNonce} />
+      )}
+      {chat?.threadId !== undefined && (
+        <CheckpointTimeline boot={boot} threadId={chat.threadId} runNonce={runNonce} />
+      )}
     </aside>
   )
 }

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import type { ThreadSummary } from "@orrery/shared"
 import { fetchThreads } from "../../lib/threads"
+import { when } from "../../lib/format"
+import { CheckpointTimeline } from "./CheckpointTimeline"
 import type { BootInfo } from "../../lib/boot"
 
 type State =
@@ -99,16 +101,7 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
           的本地运行时没有历史读取接口，而图里的状态一直都在。
         </p>
       )}
+      {chat?.threadId !== undefined && <CheckpointTimeline boot={boot} threadId={chat.threadId} />}
     </aside>
   )
-}
-
-/** A clock for today, a date for anything older: a raw ISO stamp is unreadable here. */
-function when(iso: string): string {
-  const at = new Date(iso)
-  if (Number.isNaN(at.getTime())) return ""
-
-  return at.toDateString() === new Date().toDateString()
-    ? at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
-    : at.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" })
 }

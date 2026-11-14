@@ -1,7 +1,13 @@
 import process from "node:process"
 import { join } from "node:path"
 import { MemorySaver, interrupt, type BaseCheckpointSaver } from "@langchain/langgraph"
-import type { ApprovalDecision, ApprovalRequest, ThreadSummary } from "@orrery/shared"
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  CheckpointState,
+  CheckpointSummary,
+  ThreadSummary,
+} from "@orrery/shared"
 import { ContextStore } from "../context/store"
 import { createDistiller } from "../context/distiller"
 import { log } from "../logger"
@@ -86,6 +92,17 @@ export interface HarnessServices {
    * watching for their history.
    */
   durable: boolean
+  /**
+   * The timeline behind the time-travel UI. Same availability rule as
+   * `listThreads`: with no checkpoint database there is no history to inspect,
+   * and these answer accordingly rather than throwing at the first click.
+   */
+  checkpoints: {
+    list: (threadId: string, limit?: number) => Promise<CheckpointSummary[]>
+    read: (threadId: string, checkpointId: string) => Promise<CheckpointState | undefined>
+    /** False for another thread's id, which is what makes forking safe to expose. */
+    owns: (threadId: string, checkpointId: string) => boolean
+  }
 }
 
 export function tryCreateHarness(config: HarnessConfig): HarnessServices {
@@ -112,6 +129,13 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   const saver = checkpointer instanceof NodeSqliteSaver ? checkpointer : undefined
   const durable = saver !== undefined
   const listThreads = async (): Promise<ThreadSummary[]> => (saver ? await saver.listThreads() : [])
+  const checkpoints = {
+    list: async (threadId: string, limit?: number) =>
+      saver ? await saver.listCheckpoints(threadId, limit) : [],
+    read: async (threadId: string, checkpointId: string) =>
+      saver?.readState(threadId, checkpointId),
+    owns: (threadId: string, checkpointId: string) => saver?.owns(threadId, checkpointId) ?? false,
+  }
 
   let modelConfig: ModelConfig
   try {
@@ -122,7 +146,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     } else {
       log.error("lead agent disabled", { detail: String(error) })
     }
-    return { lead: null, listThreads, durable }
+    return { lead: null, listThreads, durable, checkpoints }
   }
 
   try {
@@ -168,9 +192,10 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       }),
       listThreads,
       durable,
+      checkpoints,
     }
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
-    return { lead: null, listThreads, durable }
+    return { lead: null, listThreads, durable, checkpoints }
   }
 }

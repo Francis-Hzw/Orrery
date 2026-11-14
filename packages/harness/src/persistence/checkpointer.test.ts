@@ -1,8 +1,9 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { HumanMessage } from "@langchain/core/messages"
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
 import { emptyCheckpoint } from "@langchain/langgraph"
 import type { CheckpointTuple } from "@langchain/langgraph"
 import { NodeSqliteSaver } from "./checkpointer"
@@ -129,6 +130,155 @@ describe("NodeSqliteSaver", () => {
     expect(title).not.toMatch(/\s{2,}/)
 
     saver.close()
+  })
+
+  describe("checkpoints", () => {
+    it("lists steps newest first, with the timestamp stored at write time", async () => {
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-list.sqlite"))
+      const thread = "t-cp"
+
+      await saver.put(
+        config(thread),
+        { ...checkpointAt("1000", "first"), ts: "2026-11-10T08:00:00.000Z" },
+        meta(1),
+        {},
+      )
+      await saver.put(
+        config(thread),
+        { ...checkpointAt("1001", "second"), ts: "2026-11-10T09:00:00.000Z" },
+        meta(2),
+        {},
+      )
+
+      const steps = await saver.listCheckpoints(thread)
+
+      expect(steps.map((step) => step.step)).toEqual([2, 1])
+      // No parentCheckpointId here: `put` records the parent from the config it
+      // is given, and these calls name no previous checkpoint. The chain itself
+      // is covered by "records the parent" below.
+      expect(steps[0]).toMatchObject({
+        checkpointId: "1001",
+        source: "loop",
+        ts: "2026-11-10T09:00:00.000Z",
+      })
+      expect(steps[0]?.writes).toBe(0)
+
+      // The limit is enforced in SQL, not by slicing afterwards.
+      expect(await saver.listCheckpoints(thread, 1)).toHaveLength(1)
+
+      saver.close()
+    })
+
+    it("counts the writes recorded against each step", async () => {
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-writes.sqlite"))
+      const thread = "t-writes"
+
+      await saver.put(config(thread), checkpointAt("1100", "step"), meta(3), {})
+      await saver.putWrites(
+        config(thread, "1100"),
+        [
+          ["messages", { x: 1 }],
+          ["marker", { y: 2 }],
+        ],
+        "task-1",
+      )
+
+      const [step] = await saver.listCheckpoints(thread)
+
+      expect(step?.writes).toBe(2)
+
+      saver.close()
+    })
+
+    it("reads one step's state as previews, including which tools were called", async () => {
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-state.sqlite"))
+      const thread = "t-state"
+      const state = {
+        ...emptyCheckpoint(),
+        id: "1200",
+        ts: "2026-11-11T00:00:00.000Z",
+        channel_values: {
+          messages: [
+            new HumanMessage({ content: "read the config" }),
+            new AIMessage({
+              content: "I will open it.",
+              tool_calls: [{ name: "read_file", args: { path: "src/a.ts" }, id: "c1", type: "tool_call" }],
+            }),
+            new ToolMessage({ content: "contents here", tool_call_id: "c1", name: "read_file" }),
+          ],
+        },
+      }
+
+      await saver.put(config(thread), state, meta(4), {})
+
+      const read = await saver.readState(thread, "1200")
+
+      expect(read).toMatchObject({ checkpointId: "1200", step: 4, source: "loop", messageCount: 3 })
+      expect(read?.messages.map((message) => message.kind)).toEqual(["human", "ai", "tool"])
+      expect(read?.messages[1]?.toolCalls).toEqual(["read_file"])
+      expect(read?.messages[2]?.text).toContain("contents here")
+
+      saver.close()
+    })
+
+    it("will not read another thread's checkpoint state", async () => {
+      // The id arrives from the client. Reading by id alone would let one
+      // conversation pull another's messages into view.
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-owns.sqlite"))
+
+      await saver.put(config("t-owner"), checkpointAt("1300", "mine"), meta(1), {})
+
+      expect(saver.owns("t-owner", "1300")).toBe(true)
+      expect(saver.owns("t-intruder", "1300")).toBe(false)
+      expect(await saver.readState("t-intruder", "1300")).toBeUndefined()
+      expect(await saver.listCheckpoints("t-intruder")).toEqual([])
+
+      saver.close()
+    })
+
+    it("adds the ts column to a database written before it existed", async () => {
+      const file = path.join(tmpRoot, "cp-legacy.sqlite")
+      const legacy = new DatabaseSync(file)
+      legacy.exec(`
+        create table checkpoints (
+          thread_id text not null,
+          checkpoint_ns text not null default '',
+          checkpoint_id text not null,
+          parent_checkpoint_id text,
+          type text not null,
+          checkpoint blob not null,
+          metadata_type text not null,
+          metadata blob not null,
+          primary key (thread_id, checkpoint_ns, checkpoint_id)
+        );
+        create table writes (
+          thread_id text not null,
+          checkpoint_ns text not null default '',
+          checkpoint_id text not null,
+          task_id text not null,
+          idx integer not null,
+          channel text not null,
+          type text,
+          value blob,
+          primary key (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+        );
+      `)
+      legacy.close()
+
+      const migrated = NodeSqliteSaver.fromFilePath(file)
+      // Opening the same file twice is the actual test: an unconditional ALTER
+      // would throw "duplicate column name" on the second one, which is what a
+      // sidecar restart does.
+      const second = NodeSqliteSaver.fromFilePath(file)
+
+      await migrated.put(config("t-old"), { ...checkpointAt("1400", "legacy"), ts: "2026-01-01T00:00:00.000Z" }, meta(1), {})
+      const [step] = await migrated.listCheckpoints("t-old")
+      expect(step?.checkpointId).toBe("1400")
+      expect(step?.ts).toBe("2026-01-01T00:00:00.000Z")
+
+      migrated.close()
+      second.close()
+    })
   })
 
   it("round-trips a checkpoint and brings messages back as message objects", async () => {

@@ -227,3 +227,124 @@ body,
   border-radius: 0.3rem;
   background: color-mix(in srgb, #c23b22 12%, transparent);
 }
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.timeline-armed {
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  border-left: 3px solid #2f6f4f;
+  border-radius: 0.3rem;
+  background: color-mix(in srgb, #2f6f4f 12%, transparent);
+}
+
+.timeline-armed button {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.72rem;
+  border-radius: 0.3rem;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+
+.timeline-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.3rem 0.45rem;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.timeline-row:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.timeline-row-main {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-row-meta {
+  font-size: 0.68rem;
+  opacity: 0.55;
+}
+
+.timeline-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.35rem 0.45rem 0.5rem;
+  border-left: 2px solid color-mix(in srgb, currentColor 20%, transparent);
+  margin-left: 0.45rem;
+}
+
+.timeline-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 14rem;
+  overflow: auto;
+}
+
+.timeline-messages li {
+  display: flex;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  line-height: 1.3;
+}
+
+.timeline-msg-kind {
+  flex: 0 0 3.1rem;
+  opacity: 0.5;
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+}
+
+.timeline-msg-text {
+  overflow-wrap: anywhere;
+}
+
+.timeline-fork {
+  align-self: flex-start;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.74rem;
+  border-radius: 0.35rem;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: inherit;
+  cursor: pointer;
+}

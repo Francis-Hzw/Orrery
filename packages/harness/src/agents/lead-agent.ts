@@ -3,6 +3,7 @@ import { EventType } from "@ag-ui/core"
 import type { BaseEvent, RunAgentInput } from "@ag-ui/core"
 import { Observable } from "rxjs"
 import { toAguiEvents, type ModelEvent } from "../agui/translate"
+import type { ResumePoints } from "../server/resume-points"
 import type { LeadRuntime } from "../graph/lead"
 
 /**
@@ -14,7 +15,11 @@ import type { LeadRuntime } from "../graph/lead"
 export class LeadAgent extends AbstractAgent {
   private controller: AbortController | null = null
 
-  constructor(private runtime: LeadRuntime) {
+  constructor(
+    private runtime: LeadRuntime,
+    /** Armed by the sidebar's time-travel action; read once per run. */
+    private resumePoints?: ResumePoints,
+  ) {
     super({ description: "Orrery lead coding agent: DeepSeek with file and shell tools." })
   }
 
@@ -23,10 +28,14 @@ export class LeadAgent extends AbstractAgent {
    * `AbstractAgent.clone()` does not carry constructor parameter properties
    * over - so without this the clone runs with `runtime === undefined`. Unit
    * tests that call the original object never see it; only the HTTP path does.
+   *
+   * Every property added to the constructor has to be re-attached here, which is
+   * why this comment names the rule rather than one field.
    */
   override clone(): LeadAgent {
     const copy = super.clone() as LeadAgent
     copy.runtime = this.runtime
+    copy.resumePoints = this.resumePoints
     return copy
   }
 
@@ -93,8 +102,23 @@ export class LeadAgent extends AbstractAgent {
       threadId,
       signal: controller.signal,
       ...(resume === undefined ? {} : { resume }),
+      // Only a fresh turn consumes the fork point. A resumed approval is
+      // continuing a run that already chose where to start, and re-anchoring it
+      // mid-interrupt would resume a different checkpoint than the one that
+      // paused - so the point stays armed for the next real message.
+      ...(resume === undefined ? takeResumePoint(this.resumePoints, threadId) : {}),
     })
   }
+}
+
+/**
+ * Reads the armed fork point, if any, and clears it. Spreading an empty object
+ * when there is none keeps `checkpointId` genuinely absent from the request
+ * rather than present-and-undefined, which the graph would read as a directive.
+ */
+function takeResumePoint(points: ResumePoints | undefined, threadId: string): { checkpointId?: string } {
+  const checkpointId = points?.take(threadId)
+  return checkpointId === undefined ? {} : { checkpointId }
 }
 
 /**

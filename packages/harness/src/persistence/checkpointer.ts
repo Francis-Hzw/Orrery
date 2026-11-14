@@ -2,7 +2,12 @@ import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { RunnableConfig } from "@langchain/core/runnables"
-import type { ThreadSummary } from "@orrery/shared"
+import type {
+  CheckpointMessagePreview,
+  CheckpointState,
+  CheckpointSummary,
+  ThreadSummary,
+} from "@orrery/shared"
 import {
   BaseCheckpointSaver,
   type Checkpoint,
@@ -59,8 +64,35 @@ interface Parts {
 /** What a checkpointed message has to expose for a summary: kind and text. */
 interface StoredMessageLike {
   content?: unknown
+  name?: string
+  tool_calls?: Array<{ name?: string }>
   getType?: () => string
   lc_kwargs?: { type?: string }
+}
+
+interface CheckpointMetaRow {
+  checkpoint_id: string
+  parent_checkpoint_id: string | null
+  metadata_type: string
+  metadata: Uint8Array
+  /** Stored at write time by `put`, so a timeline does not need the blob. */
+  ts: string | null
+  writes: number
+}
+
+interface CheckpointBlobRow {
+  type: string
+  checkpoint: Uint8Array
+  metadata_type: string
+  metadata: Uint8Array
+}
+
+function previewOf(message: StoredMessageLike): CheckpointMessagePreview {
+  return {
+    kind: messageType(message),
+    text: truncate(firstText(message.content)),
+    toolCalls: (message.tool_calls ?? []).map((call) => call.name ?? "tool"),
+  }
 }
 
 /** A checkpoint whose state was never written, or was written by another graph. */
@@ -124,6 +156,7 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
         checkpoint blob not null,
         metadata_type text not null,
         metadata blob not null,
+        ts text,
         primary key (thread_id, checkpoint_ns, checkpoint_id)
       );
       create table if not exists writes (
@@ -138,6 +171,23 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
         primary key (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
       );
     `)
+    this.addTsColumn()
+  }
+
+  /**
+   * `ts` was added so a timeline can show when each step happened without
+   * deserialising every checkpoint blob to find out - the cost the listing
+   * exists to avoid. Existing databases get the column here; their old rows keep
+   * it null, which the UI renders as no time rather than a made-up one.
+   */
+  private addTsColumn(): void {
+    const columns = new Set(
+      (this.db.prepare("pragma table_info(checkpoints)").all() as Array<{ name: string }>).map((row) => row.name),
+    )
+
+    if (!columns.has("ts")) {
+      this.db.exec("alter table checkpoints add column ts text")
+    }
   }
 
   static fromFilePath(file: string): NodeSqliteSaver {
@@ -166,8 +216,8 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
     this.db
       .prepare(
         `insert or replace into checkpoints
-           (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata_type, metadata)
-         values (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata_type, metadata, ts)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         threadId,
@@ -178,6 +228,7 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
         blob,
         metadataType,
         metadataBlob,
+        checkpoint.ts,
       )
 
     return toConfig(threadId, ns, checkpoint.id)
@@ -269,6 +320,82 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
     this.db.prepare("delete from checkpoints where thread_id = ?").run(threadId)
   }
 
+  /**
+   * The thread's recorded steps, newest first, reading metadata only.
+   *
+   * `limit` is enforced in SQL because a long coding session has a checkpoint
+   * per superstep - hundreds is normal - and the sidebar must not turn opening a
+   * thread into deserialising the whole history.
+   */
+  async listCheckpoints(threadId: string, limit = 80): Promise<CheckpointSummary[]> {
+    const rows = this.db
+      .prepare(
+        `select c.checkpoint_id, c.parent_checkpoint_id, c.metadata_type, c.metadata, c.ts,
+                (select count(*) from writes w
+                 where w.thread_id = c.thread_id and w.checkpoint_id = c.checkpoint_id) as writes
+         from checkpoints c
+         where c.thread_id = ? and c.checkpoint_ns = ''
+         order by c.checkpoint_id desc
+         limit ?`,
+      )
+      .all(threadId, limit) as unknown as CheckpointMetaRow[]
+
+    const summaries: CheckpointSummary[] = []
+
+    // Sequential on purpose: the serde decode is async and the order of the
+    // result is the feature. Promise.all over a map would settle out of order.
+    for (const row of rows) {
+      const metadata = (await this.serde.loadsTyped(row.metadata_type, row.metadata)) as CheckpointMetadata
+
+      summaries.push({
+        checkpointId: row.checkpoint_id,
+        parentCheckpointId: row.parent_checkpoint_id,
+        step: Number(metadata?.step ?? 0),
+        source: String(metadata?.source ?? "unknown"),
+        ts: row.ts ?? "",
+        writes: Number(row.writes ?? 0),
+      })
+    }
+
+    return summaries
+  }
+
+  /**
+   * The state at one checkpoint of one thread. Scoped by both because the
+   * alternative - trusting that a client- supplied id belongs to the thread it
+   * named - would let a caller read another conversation's messages by asking
+   * for them under this thread's name.
+   */
+  async readState(threadId: string, checkpointId: string): Promise<CheckpointState | undefined> {
+    const row = this.db
+      .prepare("select type, checkpoint, metadata_type, metadata from checkpoints where thread_id = ? and checkpoint_ns = '' and checkpoint_id = ?")
+      .get(threadId, checkpointId) as unknown as CheckpointBlobRow | undefined
+
+    if (!row) return undefined
+
+    const checkpoint = (await this.serde.loadsTyped(row.type, row.checkpoint)) as Checkpoint
+    const metadata = (await this.serde.loadsTyped(row.metadata_type, row.metadata)) as CheckpointMetadata
+    const messages = readMessages(checkpoint)
+
+    return {
+      checkpointId,
+      step: Number(metadata?.step ?? 0),
+      source: String(metadata?.source ?? "unknown"),
+      ts: checkpoint.ts,
+      messageCount: messages.length,
+      messages: messages.map(previewOf),
+    }
+  }
+
+  /** True when the checkpoint exists under this thread, and only this one. */
+  owns(threadId: string, checkpointId: string): boolean {
+    const row = this.db
+      .prepare("select 1 as ok from checkpoints where thread_id = ? and checkpoint_ns = '' and checkpoint_id = ?")
+      .get(threadId, checkpointId) as { ok: number } | undefined
+
+    return row !== undefined
+  }
+
   /** Threads holding checkpoints, most recently active first. */
   listThreadIds(): string[] {
     const rows = this.db
@@ -305,17 +432,21 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
     for (const row of rows) {
       const stored = this.db
         .prepare(
-          `select type, checkpoint, metadata from checkpoints
+          `select type, checkpoint, metadata_type, metadata from checkpoints
            where thread_id = ? and checkpoint_ns = '' and checkpoint_id = ?`,
         )
         .get(row.thread_id, row.latest) as unknown as
-        | { type: string; checkpoint: Uint8Array; metadata: Uint8Array }
+        | { type: string; checkpoint: Uint8Array; metadata_type: string; metadata: Uint8Array }
         | undefined
 
       if (!stored) continue
 
       const checkpoint = (await this.serde.loadsTyped(stored.type, stored.checkpoint)) as Checkpoint
-      const metadata = (await this.serde.loadsTyped(stored.type, stored.metadata)) as CheckpointMetadata
+      // The metadata blob's own tag, not the checkpoint's. They happen to agree
+      // today, which is exactly why reading the wrong one is silent rather than
+      // loud - a serializer that ever picks a format per payload would otherwise
+      // mis-decode here and still return an object.
+      const metadata = (await this.serde.loadsTyped(stored.metadata_type, stored.metadata)) as CheckpointMetadata
       const messages = readMessages(checkpoint)
       const human = messages.find((message) => messageType(message) === "human")
 

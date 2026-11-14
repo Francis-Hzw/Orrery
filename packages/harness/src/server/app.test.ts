@@ -136,6 +136,76 @@ describe("CORS allowlist", () => {
   })
 })
 
+describe("checkpoint timeline", () => {
+  const auth = { authorization: `Bearer ${TOKEN}` }
+
+  it("is guarded, because a step preview is the user's own conversation", async () => {
+    const list = await app.request("/api/threads/t-x/checkpoints")
+    expect(list.status).toBe(401)
+
+    const detail = await app.request("/api/threads/t-x/checkpoints/1")
+    expect(detail.status).toBe(401)
+
+    const arm = await app.request("/api/threads/t-x/resume-point", {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ checkpointId: "1" }),
+    })
+    expect(arm.status).not.toBe(200)
+  })
+
+  it("refuses an id that is not an id, rather than passing it to SQL", async () => {
+    const response = await app.request("/api/threads/%20%2F..%2F..%2Fetc/checkpoints", { headers: auth })
+    expect(response.status).toBe(400)
+
+    const long = "a".repeat(300)
+    expect((await app.request(`/api/threads/${long}/checkpoints`, { headers: auth })).status).toBe(400)
+  })
+
+  it("answers 404 for a checkpoint this thread does not have", async () => {
+    const response = await app.request("/api/threads/t-none/checkpoints/nope", { headers: auth })
+    expect(response.status).toBe(404)
+  })
+
+  it("lists empty rather than failing when nothing is durable", async () => {
+    // The sidebar must still open when the checkpoint database would not.
+    const blocker = createApp(config({ dataDir: process.execPath }))
+    const list = await blocker.request("/api/threads/t-x/checkpoints", { headers: auth })
+
+    expect(list.status).toBe(200)
+    await expect(list.json()).resolves.toMatchObject({ checkpoints: [] })
+  })
+
+  it("will not arm a fork from another thread's checkpoint", async () => {
+    // Pointing A at B's step would run A with B's conversation state loaded:
+    // a silent import of someone else's context, so it is refused, not ignored.
+    const response = await app.request("/api/threads/t-a/resume-point", {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ checkpointId: "019e-not-real" }),
+    })
+
+    expect(response.status).toBe(403)
+    await expect(response.json()).resolves.toMatchObject({ accepted: false })
+  })
+
+  it("rejects a body that is not the shape it needs", async () => {
+    const notJson = await app.request("/api/threads/t-a/resume-point", {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: "checkpointId=1",
+    })
+    expect(notJson.status).toBe(400)
+
+    const wrongType = await app.request("/api/threads/t-a/resume-point", {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ checkpointId: 42 }),
+    })
+    expect(wrongType.status).toBe(400)
+  })
+})
+
 describe("thread listing endpoint", () => {
   // These titles are the user's own first messages, so this response is
   // content-bearing and must never be treated like /health.

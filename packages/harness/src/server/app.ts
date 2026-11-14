@@ -8,6 +8,7 @@ import type { Context } from "hono"
 import { EchoAgent } from "../agents/echo"
 import { LeadAgent } from "../agents/lead-agent"
 import { tryCreateHarness } from "../graph/bootstrap"
+import { ResumePoints } from "./resume-points"
 import { API_BASE_PATH, COPILOT_BASE_PATH, ERROR_CODES, PROTOCOL_VERSION, SERVICE_NAME } from "@orrery/shared"
 import type { AbstractAgent } from "@ag-ui/client"
 import type { HarnessConfig } from "../config"
@@ -20,8 +21,9 @@ export function createApp(config: HarnessConfig): Hono {
     default: new EchoAgent(),
   }
 
-  const { lead: leadRuntime, listThreads, durable } = tryCreateHarness(config)
-  if (leadRuntime) agents.lead = new LeadAgent(leadRuntime)
+  const { lead: leadRuntime, listThreads, durable, checkpoints } = tryCreateHarness(config)
+  const resumePoints = new ResumePoints()
+  if (leadRuntime) agents.lead = new LeadAgent(leadRuntime, resumePoints)
 
   const runtime = new CopilotRuntime({
     agents,
@@ -77,9 +79,96 @@ export function createApp(config: HarnessConfig): Hono {
   // array and mean very different things to someone watching for lost work.
   app.get(`${API_BASE_PATH}/threads`, async (c) => c.json({ threads: await listThreads(), durable }))
 
+  /*
+   * Time travel. Listing steps reads only the metadata column, and the state of
+   * one step is deserialised on request: a long session has a checkpoint per
+   * superstep, and each blob holds the whole message list up to that point, so
+   * building a timeline out of full states would be quadratic in bytes read.
+   */
+  app.get(`${API_BASE_PATH}/threads/:threadId/checkpoints`, async (c) => {
+    const threadId = c.req.param("threadId")
+    if (!isIdentifier(threadId)) return c.json({ error: "thread id is not well formed" }, 400)
+
+    return c.json({ checkpoints: await checkpoints.list(threadId) })
+  })
+
+  app.get(`${API_BASE_PATH}/threads/:threadId/checkpoints/:checkpointId`, async (c) => {
+    const threadId = c.req.param("threadId")
+    const checkpointId = c.req.param("checkpointId")
+    if (!isIdentifier(threadId) || !isIdentifier(checkpointId)) {
+      return c.json({ error: "thread or checkpoint id is not well formed" }, 400)
+    }
+
+    const state = await checkpoints.read(threadId, checkpointId)
+    if (!state) return c.json({ error: "no such checkpoint for this thread" }, 404)
+
+    return c.json({ state })
+  })
+
+  /*
+   * Read rather than remembered by the client: a fork point is consumed by the
+   * next run, so a banner that only knew what the user last clicked would go on
+   * claiming the thread is anchored after it already continued from the tip.
+   */
+  app.get(`${API_BASE_PATH}/threads/:threadId/resume-point`, (c) => {
+    const threadId = c.req.param("threadId")
+    if (!isIdentifier(threadId)) return c.json({ error: "thread id is not well formed" }, 400)
+
+    return c.json({ threadId, checkpointId: resumePoints.peek(threadId) ?? null, accepted: true })
+  })
+
+  /*
+   * Arming a fork is refused when the checkpoint does not belong to the thread
+   * named. Without that check, pointing thread A at thread B's step would run A
+   * with B's conversation state loaded - a silent import of someone else's
+   * context, which is the same class of mistake the context store guards against.
+   */
+  app.post(`${API_BASE_PATH}/threads/:threadId/resume-point`, async (c) => {
+    const threadId = c.req.param("threadId")
+    if (!isIdentifier(threadId)) return c.json({ error: "thread id is not well formed" }, 400)
+
+    const body = (await c.req.json().catch(() => undefined)) as { checkpointId?: unknown } | undefined
+    if (body === undefined) return c.json({ error: "expected a JSON body with checkpointId" }, 400)
+
+    // null clears the point, so a mis-click can be undone without forking.
+    if (body.checkpointId === null) {
+      resumePoints.set(threadId, null)
+      return c.json({ threadId, checkpointId: null, accepted: true })
+    }
+
+    if (typeof body.checkpointId !== "string" || !isIdentifier(body.checkpointId)) {
+      return c.json({ error: "checkpointId must be a string" }, 400)
+    }
+
+    if (!checkpoints.owns(threadId, body.checkpointId)) {
+      return c.json(
+        {
+          threadId,
+          checkpointId: null,
+          accepted: false,
+          reason: "that checkpoint does not belong to this thread",
+        },
+        403,
+      )
+    }
+
+    resumePoints.set(threadId, body.checkpointId)
+    return c.json({ threadId, checkpointId: body.checkpointId, accepted: true })
+  })
+
   app.route("/", copilot)
 
   return app
+}
+
+/**
+ * Ids in these routes are client-supplied and go into SQL, so they are
+ * parameterised rather than interpolated - which is why this is a shape check
+ * for sanity and not the actual injection defence. Bounding the length keeps a
+ * 1 MB "thread id" from becoming a 1 MB query on a hot path.
+ */
+function isIdentifier(value: string | undefined): boolean {
+  return value !== undefined && value.length > 0 && value.length <= 128 && /^[A-Za-z0-9._:-]+$/.test(value)
 }
 
 function bearerGuard(token: string) {

@@ -3,6 +3,7 @@ import { EventType } from "@ag-ui/core"
 import type { BaseEvent, RunAgentInput } from "@ag-ui/core"
 import { LeadAgent } from "./lead-agent"
 import type { LeadRuntime } from "../graph/lead"
+import { ResumePoints } from "../server/resume-points"
 import type { ModelEvent } from "../agui/translate"
 
 function input(text: string | null): RunAgentInput {
@@ -35,6 +36,77 @@ function fakeRuntime(events: ModelEvent[], seen: { prompt?: string } = {}): Lead
     for (const event of events) yield event
   }
 }
+
+describe("LeadAgent fork points", () => {
+  function recordingRuntime(): { runtime: LeadRuntime; requests: Array<{ checkpointId?: string; resume?: unknown }> } {
+    const requests: Array<{ checkpointId?: string; resume?: unknown }> = []
+    return {
+      requests,
+      runtime: async function* run(request) {
+        requests.push({ checkpointId: request.checkpointId, resume: request.resume })
+        yield { kind: "text", delta: "ok" } satisfies ModelEvent
+      },
+    }
+  }
+
+  const resumed = (payload: unknown): RunAgentInput => ({
+    ...input(null),
+    resume: [{ interruptId: "i-1", status: "resolved", payload }],
+  })
+
+  it("passes an armed fork point into the run and consumes it", async () => {
+    const { runtime, requests } = recordingRuntime()
+    const points = new ResumePoints()
+    const agent = new LeadAgent(runtime, points)
+    points.set("thread-9", "cp-7")
+
+    await collect(agent, input("continue"))
+    await collect(agent, input("and again"))
+
+    expect(requests[0]?.checkpointId).toBe("cp-7")
+    // One-shot: a thread silently anchored to the past is worse than one that
+    // has to be pointed there again.
+    expect(requests[1]?.checkpointId).toBeUndefined()
+  })
+
+  it("does not spend the fork point on a resumed approval", async () => {
+    // The run being resumed already chose where it started. Re-anchoring it
+    // mid-interrupt would resume a different checkpoint than the one that
+    // paused, so the point waits for the next real message.
+    const { runtime, requests } = recordingRuntime()
+    const points = new ResumePoints()
+    const agent = new LeadAgent(runtime, points)
+    points.set("thread-9", "cp-7")
+
+    await collect(agent, resumed({ outcome: "allow" }))
+    expect(requests[0]?.checkpointId).toBeUndefined()
+    expect(points.peek("thread-9")).toBe("cp-7")
+
+    await collect(agent, input("next message"))
+    expect(requests[1]?.checkpointId).toBe("cp-7")
+  })
+
+  it("still knows the fork point after the runtime clones it", async () => {
+    // The trap this class has hit before: clone() drops constructor properties,
+    // so a second dependency is silently undefined on every real request while
+    // every test that uses the original object stays green.
+    const { runtime, requests } = recordingRuntime()
+    const points = new ResumePoints()
+    points.set("thread-9", "cp-7")
+
+    await collect(new LeadAgent(runtime, points).clone(), input("hi"))
+
+    expect(requests[0]?.checkpointId).toBe("cp-7")
+  })
+
+  it("runs unchanged when there is no fork store at all", async () => {
+    const { runtime, requests } = recordingRuntime()
+
+    await collect(new LeadAgent(runtime), input("hi"))
+
+    expect(requests[0]?.checkpointId).toBeUndefined()
+  })
+})
 
 describe("LeadAgent", () => {
   it("emits a legal AG-UI sequence for a plain answer", async () => {

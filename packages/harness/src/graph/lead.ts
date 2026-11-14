@@ -23,6 +23,13 @@ export interface LeadRequest {
    * request and the graph does not replay the user message.
    */
   resume?: unknown
+  /**
+   * Continue from this recorded step instead of the thread's latest one. Set by
+   * the sidebar's time-travel action, consumed once, and never inferred - a run
+   * that quietly started from an old step would look to the user like the agent
+   * had lost the thread.
+   */
+  checkpointId?: string
 }
 
 export type LeadRuntime = (request: LeadRequest) => AsyncIterable<ModelEvent>
@@ -146,7 +153,13 @@ export function createLeadRuntime(deps: {
     const config = {
       streamMode: "messages" as const,
       recursionLimit: deps.recursionLimit ?? 30,
-      configurable: { thread_id: request.threadId },
+      configurable: {
+        thread_id: request.threadId,
+        // Time travel: continuing from a past checkpoint rather than the tip.
+        // The graph reads its state from there and the run's own writes become
+        // children of that checkpoint, leaving the abandoned steps intact.
+        ...(request.checkpointId === undefined ? {} : { checkpoint_id: request.checkpointId }),
+      },
       ...(request.signal ? { signal: request.signal } : {}),
     }
 

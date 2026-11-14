@@ -27,3 +27,66 @@ export interface ThreadListResponse {
    */
   durable: boolean
 }
+
+/**
+ * One recorded step of a thread's history, cheap enough to list many of.
+ *
+ * Deliberately excludes message content: every checkpoint blob holds the whole
+ * message list up to that point, so a list that deserialised them would read
+ * O(steps x messages) bytes to fill a sidebar. The metadata blob is small, so
+ * this reads metadata only and leaves the state for the detail call.
+ */
+export interface CheckpointSummary {
+  checkpointId: string
+  parentCheckpointId: string | null
+  step: number
+  /** How the checkpoint was created: input, loop, update or fork. */
+  source: string
+  ts: string
+  /** Pending task writes recorded against it - a rough sign of what happened. */
+  writes: number
+}
+
+export interface CheckpointMessagePreview {
+  kind: string
+  text: string
+  /** Tool names the assistant asked to call at this point. */
+  toolCalls: string[]
+}
+
+/** The state at one checkpoint, for the detail pane. One deserialisation. */
+export interface CheckpointState {
+  checkpointId: string
+  step: number
+  source: string
+  ts: string
+  messageCount: number
+  messages: CheckpointMessagePreview[]
+}
+
+export interface CheckpointListResponse {
+  checkpoints: CheckpointSummary[]
+}
+
+export interface CheckpointStateResponse {
+  state?: CheckpointState
+}
+
+/**
+ * Setting one says "the next message continues from this step". It is consumed
+ * by the next run rather than remembered, because a thread silently anchored to
+ * the past is far worse than one that has to be pointed there again.
+ */
+export interface ResumePointRequest {
+  checkpointId: string | null
+}
+
+export interface ResumePointResponse {
+  /** The thread that will be resumed, or null when the point was cleared. */
+  threadId: string
+  checkpointId: string | null
+  /** False when the checkpoint does not belong to this thread - which is refused, not ignored. */
+  accepted: boolean
+  reason?: string
+}
+

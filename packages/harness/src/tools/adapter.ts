@@ -17,7 +17,9 @@ export function renderOutcome(outcome: ToolOutcome): string {
         `level=${outcome.request.level}`,
         `reason=${outcome.request.reason}`,
         `effect=${outcome.request.summary}`,
-        "This action was not performed. Ask the user; approval UI is not wired yet.",
+        // Reached only when this run has nobody to ask - the harness interrupts
+        // with a card otherwise - so the agent must not retry the same call.
+        "This action was not performed: no approver is attached to this run. Ask the user in your reply instead.",
       ].join(" | ")
     case "refused":
       // A person said no to this call, which is not the same statement as the

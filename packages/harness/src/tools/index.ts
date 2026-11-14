@@ -1,4 +1,4 @@
-import { readFileTool, writeFileTool } from "./fs"
+import { editFileTool, readFileTool, writeFileTool } from "./fs"
 import { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 import { createConsultPanelTool } from "./moa"
 import { ToolRegistry } from "./registry"
@@ -8,7 +8,7 @@ import type { MoaPanel } from "../moa/panel"
 
 export * from "./registry"
 export * from "./adapter"
-export { PermissionViolation, guardPath, readFileTool, writeFileTool } from "./fs"
+export { PermissionViolation, guardPath, editFileTool, readFileTool, writeFileTool } from "./fs"
 export { shellTool } from "./shell"
 export { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 export { createConsultPanelTool } from "./moa"
@@ -22,7 +22,7 @@ export { createConsultPanelTool } from "./moa"
  */
 export function defaultToolRegistry(options: { store?: ContextStore; panel?: MoaPanel } = {}): ToolRegistry {
   const { store, panel } = options
-  const tools = [readFileTool, writeFileTool, shellTool]
+  const tools = [readFileTool, writeFileTool, editFileTool, shellTool]
   if (store) tools.push(createReadConclusionTool(store), createSearchConclusionsTool(store))
   if (panel) tools.push(createConsultPanelTool(panel))
   return new ToolRegistry(tools)

@@ -3,6 +3,7 @@ import path from "node:path"
 import { z } from "zod"
 import { checkContainment, matchesDeniedBasename } from "../permissions/paths"
 import type { PermissionPolicy } from "../permissions/risk"
+import { unifiedDiff } from "./diff"
 import type { ToolDefinition } from "./registry"
 
 export class PermissionViolation extends Error {}
@@ -73,9 +74,39 @@ export const readFileTool: ToolDefinition = {
   },
 }
 
+/**
+ * Writes through a temporary file in the same directory and renames over the
+ * target.
+ *
+ * A plain `writeFile` truncates first, so an out-of-disk or a crash partway
+ * through leaves the user's file half written with nothing to recover from.
+ * Same directory on purpose: a rename is atomic within one filesystem, and
+ * across mounts it is not a rename at all.
+ */
+async function writeFileAtomic(resolved: string, content: string): Promise<void> {
+  const temp = `${resolved}.orrery-${crypto.randomUUID()}.tmp`
+
+  try {
+    await fs.writeFile(temp, content, "utf8")
+    await fs.rename(temp, resolved)
+  } catch (error) {
+    // The point of the temp file is that the target is untouched, so the left
+    // behind copy is litter rather than a second attempt at damage.
+    await fs.rm(temp, { force: true }).catch(() => undefined)
+    throw error
+  }
+}
+
+async function readTextForEdit(resolved: string): Promise<string> {
+  const before = await fs.readFile(resolved, "utf8")
+  if (before.includes("\0")) throw new Error(`${resolved} looks like a binary file`)
+  return before
+}
+
 export const writeFileTool: ToolDefinition = {
   name: "write_file",
-  description: "Write a file, replacing it entirely. Creates parent directories inside the workspace.",
+  description:
+    "Write a file, replacing it entirely. Needs a full read of an existing file first: a partial view is not the file. Prefer edit_file for local changes.",
   parameters: z.object({
     path: nonEmptyString(),
     content: z.string(),
@@ -83,13 +114,164 @@ export const writeFileTool: ToolDefinition = {
   }),
   risk: { name: "write_file", floor: "workspace-write", pathArgs: ["path"] },
 
+  async preview(args, ctx) {
+    const { resolved } = guardPath(String(args.path), ctx)
+    const before = await readExisting(resolved)
+    const content = String(args.content)
+
+    if (before === null) return `新建 ${resolved}（当前不存在），写入 ${content.split("\n").length} 行`
+    if (before.includes("\0")) return `${resolved} 现在是二进制文件，这次写入会用文本覆盖它`
+
+    return unifiedDiff(before, content)
+  },
+
   async execute(args, ctx) {
     const target = String(args.path)
     const { resolved } = guardPath(target, ctx)
 
-    if (args.createParents !== false) await fs.mkdir(path.dirname(resolved), { recursive: true })
-    await fs.writeFile(resolved, String(args.content), "utf8")
+    const before = await readExisting(resolved)
+    const content = String(args.content)
 
-    return { path: resolved, bytesWritten: Buffer.byteLength(String(args.content), "utf8"), created: true }
+    if (before?.includes("\0")) {
+      throw new Error(`${resolved} 看起来是二进制文件，拒绝用文本覆盖`)
+    }
+
+    if (args.createParents !== false) await fs.mkdir(path.dirname(resolved), { recursive: true })
+    await writeFileAtomic(resolved, content)
+
+    return {
+      path: resolved,
+      bytesWritten: Buffer.byteLength(content, "utf8"),
+      replaced: before !== null,
+      diff: unifiedDiff(before ?? "", content, { maxLines: 40 }),
+    }
   },
+}
+
+/**
+ * Replaces exact text, and refuses to guess.
+ *
+ * The whole design is the refusal. A model that has to quote the text it is
+ * changing cannot change lines it never looked at, which is the failure that
+ * makes a whole-file rewrite dangerous - and it costs nothing, because the
+ * argument already has to contain the region.
+ */
+export const editFileTool: ToolDefinition = {
+  name: "edit_file",
+  description:
+    "Replace exact text inside a file. Fails if old_string is absent, or matches more than once unless allow_multiple is true. Only the quoted region changes.",
+  parameters: z.object({
+    path: nonEmptyString(),
+    old_string: z.string().min(1),
+    new_string: z.string(),
+    allow_multiple: z.boolean().optional(),
+  }),
+  risk: { name: "edit_file", floor: "workspace-write", pathArgs: ["path"] },
+
+  async preview(args, ctx) {
+    const { resolved } = guardPath(String(args.path), ctx)
+    const before = await readExisting(resolved)
+
+    if (before === null) return `新建 ${resolved}（当前不存在），写入 ${String(args.new_string).length} 字符`
+
+    try {
+      const edited = applyEdit(before, args, resolved)
+      return edited.replacements === 0
+        ? `old_string 不在 ${resolved} 中，这次编辑不会改动任何内容`
+        : unifiedDiff(before, edited.after)
+    } catch (error) {
+      // A preview that cannot be computed is still a question the human should
+      // see, with the reason attached rather than a card that says nothing.
+      return `无法预览：${error instanceof Error ? error.message : String(error)}`
+    }
+  },
+
+  async execute(args, ctx) {
+    const { resolved } = guardPath(String(args.path), ctx)
+    const before = await readTextForEdit(resolved)
+    const edited = applyEdit(before, args, resolved)
+
+    if (edited.replacements === 0) {
+      throw new Error(
+        `old_string 不在 ${resolved} 中（文件 ${before.split("\n").length} 行）。先 read_file 看清要替换的原文，不要凭记忆写。`,
+      )
+    }
+
+    if (edited.after !== before) await writeFileAtomic(resolved, edited.after)
+
+    return {
+      path: resolved,
+      replacements: edited.replacements,
+      changed: edited.after !== before,
+      bytesWritten: edited.after === before ? 0 : Buffer.byteLength(edited.after, "utf8"),
+      diff: unifiedDiff(before, edited.after, { maxLines: 40 }),
+    }
+  },
+}
+
+/**
+ * Reads what is there, or null for a file that does not exist yet.
+ *
+ * The distinction is the one the approval card needs: "replacing 400 lines" and
+ * "creating this file" are different questions to answer.
+ */
+async function readExisting(resolved: string): Promise<string | null> {
+  try {
+    return await fs.readFile(resolved, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw error
+  }
+}
+
+/**
+ * Finds every occurrence and splices from the back, so no index is invalidated
+ * on the way. Slicing rather than `String.replace` matters: a replacement
+ * containing `$&` or `$1` is ordinary code, and `replace` would expand it.
+ */
+function applyEdit(
+  before: string,
+  args: Record<string, unknown>,
+  resolved: string,
+): { after: string; replacements: number } {
+  const oldString = String(args.old_string)
+  const allowMultiple = args.allow_multiple === true
+
+  const needle = matchFileEndings(before, oldString)
+  const replacement = matchFileEndings(before, String(args.new_string))
+
+  const matches: number[] = []
+  for (let at = before.indexOf(needle); at !== -1; at = before.indexOf(needle, at + needle.length)) {
+    matches.push(at)
+  }
+
+  if (matches.length > 1 && !allowMultiple) {
+    throw new Error(
+      `old_string 在 ${resolved} 中出现 ${matches.length} 次，无法确定改哪一处：把上下文取长一点，或明确 allow_multiple。`,
+    )
+  }
+
+  if (matches.length === 0) return { after: before, replacements: 0 }
+
+  let after = before
+  for (let index = matches.length - 1; index >= 0; index -= 1) {
+    const at = matches[index] ?? 0
+    after = after.slice(0, at) + replacement + after.slice(at + needle.length)
+  }
+
+  return { after, replacements: matches.length }
+}
+
+/**
+ * Files here are checked out with CRLF while the model quotes LF, and an exact
+ * match would then find nothing in a file the agent is looking straight at.
+ * Normalising the quoted text to the file's own convention fixes that without
+ * rewriting line endings anywhere else in the file.
+ */
+function matchFileEndings(file: string, text: string): string {
+  const fileIsCrlf = file.includes("\r\n")
+
+  if (fileIsCrlf && !text.includes("\r\n")) return text.split("\n").join("\r\n")
+  if (!fileIsCrlf && text.includes("\r\n")) return text.split("\r\n").join("\n")
+  return text
 }

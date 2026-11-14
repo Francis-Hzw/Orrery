@@ -38,8 +38,12 @@ export type LeadRuntime = (request: LeadRequest) => AsyncIterable<ModelEvent>
 const SYSTEM_PROMPT = `You are Orrery, a coding agent running on the user's machine.
 
 You work through tools, and you read before you write. When you need to know
-what a file contains, read it; do not guess. Prefer small, targeted edits over
-rewriting whole files.
+what a file contains, read it; do not guess. To change part of a file use
+edit_file with the exact text you read: it refuses a quote that is absent or
+matches more than once, so a wrong recollection fails loudly instead of quietly
+rewriting the file. write_file replaces the whole file, and for a file that
+already exists it needs a read of the whole file first - use it for new files
+and for genuine rewrites, not as a way around edit_file.
 
 Tool results are text. Read the marker, because they mean different things:
 - NEEDS_APPROVAL: the action was NOT performed and a person has to be asked.

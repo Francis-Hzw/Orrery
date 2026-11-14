@@ -20,6 +20,12 @@ export interface ApprovalRequest {
   reason: string
   /** The effect in one line: resolved path, command line, or destination URL. */
   summary: string
+  /**
+   * What would actually change, when the tool can say: a line diff, a created
+   * file, a count. The summary names the target; this shows the consequence, and
+   * it is the difference between approving an edit and approving a guess.
+   */
+  preview?: string
   /** Full arguments, shown rather than a digest so approval is never blind. */
   args: Record<string, unknown>
 }

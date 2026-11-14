@@ -95,6 +95,39 @@ body,
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
+/* The consequence, not the argument list: what lines this call would change. */
+.approval-diff {
+  margin: 0 0 0.7rem;
+  padding: 0.5rem 0.6rem;
+  max-height: 15rem;
+  overflow: auto;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  border-radius: 0.4rem;
+  border-left: 3px solid color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-diff-line {
+  display: block;
+}
+
+/* The +/- and @@ prefixes are already in the text, so colour is a shortcut here
+   and never the only signal. */
+.approval-diff-add {
+  background: color-mix(in srgb, #2f7d32 20%, transparent);
+}
+
+.approval-diff-remove {
+  background: color-mix(in srgb, #c23b22 18%, transparent);
+}
+
+.approval-diff-hunk {
+  opacity: 0.6;
+}
+
 .approval-card footer {
   display: flex;
   gap: 0.5rem;

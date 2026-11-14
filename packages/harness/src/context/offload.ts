@@ -371,7 +371,7 @@ function identify(
   args: Record<string, unknown>,
   cwd: string,
 ): { resourceKey: string; subject: string; isView: boolean } {
-  if (tool === "read_file" || tool === "write_file") {
+  if (tool === "read_file" || tool === "write_file" || tool === "edit_file") {
     const target = String(args.path ?? "")
     // Canonicalised the same way the permission model does, so `src/../src/a.ts`
     // and a symlink do not look like two different files.
@@ -382,10 +382,18 @@ function identify(
       const window = `${args.offset ?? 0}-${args.limit ?? "all"}`
       return { resourceKey: `${file}:${window}`, subject: file, isView: true }
     }
-    // A write is its own observation, keyed by what was written, but it shares
-    // the file as its subject: after writing a file the agent does hold it.
+    // A write or an edit is its own observation, keyed by what it changed, but
+    // shares the file as its subject: afterwards the agent does hold that file -
+    // a write because it authored every byte, an edit because it quoted the
+    // region it changed. Neither is a *view*, or the receipt a mutation leaves
+    // behind would count as protection for content the agent never looked at.
+    const changed =
+      tool === "write_file"
+        ? String(args.content ?? "")
+        : `${String(args.old_string ?? "")}\u0000${String(args.new_string ?? "")}`
+
     return {
-      resourceKey: `write:${resolved}:${contentHash(String(args.content ?? ""))}`,
+      resourceKey: `${tool}:${resolved}:${contentHash(changed)}`,
       subject: file,
       isView: false,
     }

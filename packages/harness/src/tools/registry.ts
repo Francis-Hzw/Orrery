@@ -59,6 +59,13 @@ export interface ToolDefinition {
   parameters: z.ZodType
   risk: ToolRiskSpec
   /**
+   * What the call would do, in the form a person can read: a diff, a destination,
+   * a count. Only asked when the gate is `ask`, and only to put the answer on the
+   * card - it never runs the effect, and a tool that cannot describe itself is
+   * approved on its summary alone.
+   */
+  preview?: (args: Record<string, unknown>, ctx: ToolContext) => Promise<string>
+  /**
    * Runs only after `invokeTool` has produced a decision that permits it. The
    * decision is passed in so a tool can use `execArgv` rather than re-deriving
    * what it is allowed to do.
@@ -92,6 +99,23 @@ export interface ToolCall {
   callId: string
   name: string
   args: Record<string, unknown>
+}
+
+/**
+ * A preview that fails is not a reason to withhold the question. The card says
+ * what went wrong, so a tool's own bug cannot pass for an approval with nothing
+ * to approve.
+ */
+async function describe(
+  definition: ToolDefinition,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<string> {
+  try {
+    return (await definition.preview?.(args, ctx)) ?? "(这个工具没有提供预览)"
+  } catch (error) {
+    return `无法预览：${error instanceof Error ? error.message : String(error)}`
+  }
 }
 
 /**
@@ -146,6 +170,9 @@ export async function invokeTool(
           reason: decision.reason,
           summary: decision.summary,
           args: call.args,
+          ...(definition.preview
+            ? { preview: await describe(definition, parsed.data as Record<string, unknown>, ctx) }
+            : {}),
         },
       }
     }

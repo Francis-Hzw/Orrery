@@ -1,11 +1,14 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Manager};
 
 use crate::boot::BootInfo;
 use crate::settings::Settings;
@@ -257,4 +260,191 @@ struct HandshakeLine {
 pub fn shutdown(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Keeps a sidecar alive for as long as the application is open.
+///
+/// Without this, one crash inside the harness means the window sits there
+/// looking healthy while every request it makes fails, and the only thing the
+/// user can do is work out that the process behind it is gone.
+pub struct Supervisor {
+    stopping: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
+}
+
+/// How long between two looks at the child. Long enough that a live sidecar
+/// costs nothing, short enough that a stop is not noticed.
+const POLL: Duration = Duration::from_millis(100);
+
+/// Waits between the first, second and third restart. A machine that is out of
+/// disk or a bundle that cannot start will fail fast and forever, so the retries
+/// are finite and the third one says so in the log.
+const BACKOFF: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(9)];
+
+/// A sidecar that stayed up this long earns a fresh budget, so one crash after
+/// three hours of work does not spend the retries a crash loop would need.
+const RESET_AFTER: Duration = Duration::from_secs(60);
+
+impl Supervisor {
+    /// Spawns the first attempt on the calling thread, because the window must
+    /// not exist before there is an endpoint to talk to, and hands the watching
+    /// to a worker.
+    pub fn launch(
+        app: &AppHandle,
+        resources: PathBuf,
+        settings: Settings,
+        log_path: PathBuf,
+    ) -> Result<(Self, BootInfo), String> {
+        let Sidecar { info, child } = start(&resources, &settings, &log_path)?;
+
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::new(AtomicBool::new(false));
+
+        thread::spawn({
+            let (stopping, stopped, app) = (Arc::clone(&stopping), Arc::clone(&stopped), app.clone());
+            move || watch(child, resources, settings, log_path, stopping, stopped, app)
+        });
+
+        Ok((Self { stopping, stopped }, info))
+    }
+
+    /// Stops the sidecar and waits until it is confirmed gone.
+    ///
+    /// The wait is the point. Returning while the worker still has to kill the
+    /// child lets the process table win the race: the desktop binary exits, and
+    /// an `orrery-harness.exe` is left holding a port and a database that the
+    /// next launch can neither see nor stop.
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+
+        for _ in 0..100 {
+            if self.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+fn watch(
+    mut child: Child,
+    resources: PathBuf,
+    settings: Settings,
+    log_path: PathBuf,
+    stopping: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
+    app: AppHandle,
+) {
+    let mut failures = 0usize;
+
+    loop {
+        let started = Instant::now();
+        let Some(status) = wait_for_exit(&mut child, &stopping, &stopped) else {
+            return;
+        };
+
+        if stopping.load(Ordering::SeqCst) {
+            stopped.store(true, Ordering::SeqCst);
+            return;
+        }
+
+        // A sidecar that ran for a while before dying is a fresh problem, not a
+        // continuation of the last crash loop, so it gets the budget back.
+        if started.elapsed() >= RESET_AFTER {
+            failures = 0;
+        }
+
+        let mut reason = format!("the sidecar exited ({})", describe(&status));
+
+        loop {
+            let Some(delay) = BACKOFF.get(failures).copied() else {
+                note(&log_path, &format!("{reason}; giving up after {failures} restart attempts"));
+                stopped.store(true, Ordering::SeqCst);
+                return;
+            };
+
+            note(&log_path, &format!("{reason}; restarting in {}s", delay.as_secs()));
+            thread::sleep(delay);
+
+            if stopping.load(Ordering::SeqCst) {
+                stopped.store(true, Ordering::SeqCst);
+                return;
+            }
+
+            match start(&resources, &settings, &log_path) {
+                Ok(Sidecar { info, child: next }) => {
+                    // The new endpoint and token have to be readable before the
+                    // page reloads, or the reload asks the old port for the new
+                    // conversation and the restart looks like the crash.
+                    if let Some(state) = app.try_state::<Mutex<BootInfo>>() {
+                        if let Ok(mut guard) = state.lock() {
+                            *guard = info;
+                        }
+                    }
+                    child = next;
+                    reload(&app);
+                    break;
+                }
+                Err(failure) => {
+                    failures += 1;
+                    // Replaced rather than added to: the next line has to say why
+                    // the restart is being tried again, and "the sidecar exited"
+                    // would describe a process that never reached a listener.
+                    reason = format!("restart failed: {failure}");
+                }
+            }
+        }
+    }
+}
+
+/// Some until the child exits, `None` when the application asked it to stop.
+fn wait_for_exit(child: &mut Child, stopping: &AtomicBool, stopped: &AtomicBool) -> Option<ExitStatus> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {
+                if stopping.load(Ordering::SeqCst) {
+                    shutdown(child);
+                    stopped.store(true, Ordering::SeqCst);
+                    return None;
+                }
+                thread::sleep(POLL);
+            }
+            // Nothing can be learned about a process this handle cannot query.
+            // Continuing to restart would be guessing, and the app is leaving.
+            Err(_) => {
+                stopped.store(true, Ordering::SeqCst);
+                return None;
+            }
+        }
+    }
+}
+
+fn describe(status: &ExitStatus) -> String {
+    match status.code() {
+        Some(code) => format!("exit code {code}"),
+        None => "killed by a signal".to_string(),
+    }
+}
+
+/// Reloads the page so it re-reads the endpoint through `boot_info`.
+///
+/// On the main thread, because that is where the webview lives; this is called
+/// from the worker, and a cross-thread webview call is exactly the kind of thing
+/// that works on one platform and faults on another.
+fn reload(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window("main") {
+            let _ = window.reload();
+        }
+    });
+}
+
+/// A line from the shell in the sidecar's own log, so the one file a user is
+/// sent to contains both halves of the story.
+fn note(log_path: &Path, message: &str) {
+    if let Ok(log) = open_log(log_path) {
+        log_line(&log, &format!("[shell] {message}"));
+    }
 }

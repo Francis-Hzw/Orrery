@@ -5,19 +5,25 @@ mod settings;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
-use std::process::Child;
 use std::sync::Mutex;
 
 use boot::BootInfo;
-use harness::Sidecar;
+use harness::Supervisor;
 use settings::Settings;
 use tauri::path::BaseDirectory;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// The endpoint the webview talks to, decided by the sidecar's handshake.
+///
+/// Read rather than remembered: after a restart the port and the token are both
+/// new, and a page that kept the old pair would fail in a way that looks like
+/// the harness being broken rather than like it having been replaced.
 #[tauri::command]
-fn boot_info(state: State<'_, BootInfo>) -> BootInfo {
-    state.inner().clone()
+fn boot_info(state: State<'_, Mutex<BootInfo>>) -> Result<BootInfo, String> {
+    state
+        .lock()
+        .map(|guard| guard.clone())
+        .map_err(|_| "the endpoint state is poisoned".to_string())
 }
 
 pub fn run() {
@@ -40,22 +46,27 @@ pub fn run() {
                 Err(reason) => return Err(report(&app_data, &reason).into()),
             };
 
-            let resources = app
+            let resources = match app
                 .path()
                 .resolve("harness", BaseDirectory::Resource)
-                .map_err(|error| format!("cannot locate the bundled harness: {error}"))?;
+                .map_err(|error| format!("cannot locate the bundled harness: {error}"))
+            {
+                Ok(resolved) => resolved,
+                Err(reason) => return Err(report(&app_data, &reason).into()),
+            };
 
-            let Sidecar { info, child } = match harness::start(
-                &resources,
-                &settings,
-                &harness::log_path(&app_data),
+            let (supervisor, info) = match Supervisor::launch(
+                &app.handle().clone(),
+                resources,
+                settings,
+                harness::log_path(&app_data),
             ) {
                 Ok(booted) => booted,
                 Err(reason) => return Err(report(&app_data, &reason).into()),
             };
 
-            app.manage(info);
-            app.manage(Mutex::new(Some(child)));
+            app.manage(Mutex::new(info));
+            app.manage(supervisor);
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Orrery")
@@ -71,12 +82,8 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::ExitRequested { .. } = event {
-            if let Some(state) = app_handle.try_state::<Mutex<Option<Child>>>() {
-                if let Ok(mut guard) = state.lock() {
-                    if let Some(child) = guard.as_mut() {
-                        harness::shutdown(child);
-                    }
-                }
+            if let Some(supervisor) = app_handle.try_state::<Supervisor>() {
+                supervisor.stop();
             }
         }
     });

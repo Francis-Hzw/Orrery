@@ -9,6 +9,7 @@ import type {
   ThreadSummary,
 } from "@orrery/shared"
 import { ContextStore } from "../context/store"
+import { CoverageLedger } from "../context/coverage"
 import { createDistiller } from "../context/distiller"
 import { log } from "../logger"
 import { resolveDataDir, readOffloadConfig, type HarnessConfig } from "../config"
@@ -227,8 +228,15 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     const lineup = readMoaLineup()
     const panel = lineup ? createMoaPanel(lineup) : undefined
     const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}) })
+
+    // One ledger, shared by the view that fills it and the tool that reads it.
+    // Two objects would guarantee the two halves disagree about what the model
+    // can see, which is the answer the write guard is built on.
+    const coverage = new CoverageLedger()
+
     const tools = adaptTools(registry, ({ signal, threadId, writer }) => ({
       cwd,
+      coverage,
       policy: defaultPolicy(config.workspaceRoots),
       requestApproval: askHuman,
       ...(signal ? { signal } : {}),
@@ -253,7 +261,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         model,
         tools,
         checkpointer,
-        context: { store, cwd, ...(distiller ? { distiller } : {}), ...offload },
+        context: { store, cwd, coverage, ...(distiller ? { distiller } : {}), ...offload },
       }),
       listThreads,
       durable,

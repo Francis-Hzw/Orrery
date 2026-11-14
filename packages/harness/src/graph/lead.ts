@@ -8,6 +8,7 @@ import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
 import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } from "@orrery/shared"
 import { renderForModel } from "../context/offload"
+import type { CoverageLedger } from "../context/coverage"
 import { DISTILLER_TAG, type Distiller } from "../context/distiller"
 import type { ContextStore } from "../context/store"
 import { log } from "../logger"
@@ -90,6 +91,12 @@ export interface LeadContext {
    * broken run.
    */
   distiller?: Distiller
+  /**
+   * Receives what each render left in front of the model, so `write_file` can
+   * refuse a whole-file overwrite built from a partial view. Optional because a
+   * harness without one has no guard there rather than a wrong one.
+   */
+  coverage?: CoverageLedger
 }
 
 export function createLeadRuntime(deps: {
@@ -125,6 +132,12 @@ export function createLeadRuntime(deps: {
         // The view has no business calling a model, so it names what needs
         // judgement and this - the thing that owns the run - decides to spend it.
         context.distiller?.enqueue(threadId, report.distillPending)
+
+        // Published every render, not only a render that offloaded something:
+        // the write guard asks "what was this model shown last time", and an
+        // answer that lags a turn behind the prompt is an answer about a
+        // conversation the agent is not in.
+        context.coverage?.publish(threadId, report.coverage)
 
         // Only when something actually moved: this runs before every model
         // call, and a line per call for a conversation that needs no offload

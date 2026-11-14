@@ -2,9 +2,10 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { z } from "zod"
 import { checkContainment, matchesDeniedBasename } from "../permissions/paths"
+import { fileSubject } from "../context/coverage"
 import type { PermissionPolicy } from "../permissions/risk"
 import { unifiedDiff } from "./diff"
-import type { ToolDefinition } from "./registry"
+import type { ToolContext, ToolDefinition } from "./registry"
 
 export class PermissionViolation extends Error {}
 
@@ -122,7 +123,9 @@ export const writeFileTool: ToolDefinition = {
     if (before === null) return `新建 ${resolved}（当前不存在），写入 ${content.split("\n").length} 行`
     if (before.includes("\0")) return `${resolved} 现在是二进制文件，这次写入会用文本覆盖它`
 
-    return unifiedDiff(before, content)
+    const warning = partialViewWarning(ctx, resolved, before)
+    const diff = unifiedDiff(before, content)
+    return warning === null ? diff : `${warning}\n\n${diff}`
   },
 
   async execute(args, ctx) {
@@ -136,6 +139,9 @@ export const writeFileTool: ToolDefinition = {
       throw new Error(`${resolved} 看起来是二进制文件，拒绝用文本覆盖`)
     }
 
+    const warning = partialViewWarning(ctx, resolved, before)
+    if (warning !== null) throw new Error(warning)
+
     if (args.createParents !== false) await fs.mkdir(path.dirname(resolved), { recursive: true })
     await writeFileAtomic(resolved, content)
 
@@ -146,6 +152,35 @@ export const writeFileTool: ToolDefinition = {
       diff: unifiedDiff(before ?? "", content, { maxLines: 40 }),
     }
   },
+}
+
+/**
+ * Refuses to replace a file the agent has only looked at in part, and returns
+ * null when the write is justified.
+ *
+ * `write_file` sends every byte of the new file, so anything outside the region
+ * the model can currently see is dropped on the floor - and arriving with a
+ * partial view is the normal case, because nobody re-reads a nine hundred line
+ * file to change one line of it. `edit_file` exists for exactly that case, so
+ * the refusal carries the alternative rather than only the complaint.
+ *
+ * Silence is deliberate when the ledger has nothing for this thread: after a
+ * restart the agent really does hold what it read in the previous process, and
+ * refusing every write until it re-reads everything would be a worse failure
+ * than the overwrite this guards.
+ */
+function partialViewWarning(ctx: ToolContext, resolved: string, before: string | null): string | null {
+  if (before === null) return null
+
+  const seen = ctx.coverage?.peek(ctx.threadId, fileSubject(resolved))
+  if (seen === undefined || seen.whole) return null
+
+  const windows = seen.windows.length > 0 ? seen.windows.join("、") : "（没有仍在手上的片段）"
+
+  return (
+    `${resolved} 有 ${before.split("\n").length} 行，而它手上只有其中这些片段：${windows}。` +
+    "整文件覆盖会删掉它没看过的行：改一处就用 edit_file，确实要重写整个文件就先 read_file 不带 limit 读一遍。"
+  )
 }
 
 /**

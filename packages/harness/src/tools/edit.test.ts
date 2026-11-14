@@ -4,6 +4,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { z } from "zod"
 import { defaultPolicy } from "../permissions/defaults"
+import { CoverageLedger, fileSubject } from "../context/coverage"
 import { editFileTool, readFileTool, writeFileTool } from "./fs"
 import { invokeTool, ToolRegistry, type ToolContext, type ToolDefinition } from "./registry"
 
@@ -358,5 +359,117 @@ describe("approval previews", () => {
     expect((outcome.data as { diff: string }).diff).toContain("-one")
     expect((outcome.data as { diff: string }).diff).toContain("+three")
     expect(listed(path.dirname(target()))).toEqual([])
+  })
+})
+
+describe("the whole-file write guard", () => {
+  const ledger = new CoverageLedger()
+  const subject = () => fileSubject(path.join(workspace, "src", "a.ts"))
+
+  /** `null` threadId means the call arrived without one, which is its own case. */
+  function guarded(other: CoverageLedger = ledger, threadId: string | null = "t-guard"): ToolContext {
+    return {
+      cwd: workspace,
+      ...(threadId === null ? {} : { threadId }),
+      policy: defaultPolicy([workspace], path.join(tmpRoot, "home")),
+      coverage: other,
+    }
+  }
+
+  it("refuses an overwrite built from a window", async () => {
+    seed("l1\nl2\nl3\nl4\nl5\n")
+    ledger.publish("t-guard", new Map([[subject(), { whole: false, windows: ["2-3"] }]]))
+
+    const outcome = await invokeTool(
+      registry,
+      call("write_file", { path: "src/a.ts", content: "only what I saw\n" }),
+      guarded(),
+    )
+
+    expect(outcome.status).toBe("error")
+    if (outcome.status !== "error") return
+    // The message has to name what is missing and what to do instead, or the
+    // agent retries the same call with a shrug.
+    expect(outcome.message).toContain("2-3")
+    expect(outcome.message).toContain("edit_file")
+    expect(fs.readFileSync(target(), "utf8")).toBe("l1\nl2\nl3\nl4\nl5\n")
+  })
+
+  it("allows the same write once the whole file has been read", async () => {
+    seed("l1\nl2\n")
+    ledger.publish("t-guard", new Map([[subject(), { whole: true, windows: ["1-2"] }]]))
+
+    const outcome = await invokeTool(
+      registry,
+      call("write_file", { path: "src/a.ts", content: "rewritten\n" }),
+      guarded(),
+    )
+
+    expect(outcome.status).toBe("ok")
+    expect(fs.readFileSync(target(), "utf8")).toBe("rewritten\n")
+  })
+
+  it("stays out of the way when this process has built no prompt for the thread", async () => {
+    // After a restart the ledger is empty while the agent's memory is not - it
+    // reads it straight out of the checkpoint. Refusing every write until it
+    // re-reads everything would be the worse failure.
+    seed("l1\n")
+
+    const outcome = await invokeTool(
+      registry,
+      call("write_file", { path: "src/a.ts", content: "rewritten\n" }),
+      guarded(new CoverageLedger()),
+    )
+
+    expect(outcome.status).toBe("ok")
+  })
+
+  it("does not guard a file that is not there to overwrite", async () => {
+    // Read it, then have it disappear: there is no content left to lose, and a
+    // guard that fires here refuses the very write it exists to make safe.
+    fs.rmSync(target(), { force: true })
+    ledger.publish("t-guard", new Map([[subject(), { whole: false, windows: ["1-2"] }]]))
+
+    const outcome = await invokeTool(
+      registry,
+      call("write_file", { path: "src/a.ts", content: "brand new\n" }),
+      guarded(),
+    )
+
+    expect(outcome.status).toBe("ok")
+    expect(fs.existsSync(target())).toBe(true)
+  })
+
+  it("says so on the approval card, before a person is asked to approve it", async () => {
+    seed("l1\n", path.join(outside, "g.ts"))
+    ledger.publish(
+      "t-guard",
+      new Map([[fileSubject(path.join(outside, "g.ts")), { whole: false, windows: ["1-1"] }]]),
+    )
+
+    const outcome = await invokeTool(
+      registry,
+      call("write_file", { path: path.join(outside, "g.ts"), content: "new\n" }),
+      guarded(),
+    )
+
+    expect(outcome.status).toBe("needs-approval")
+    if (outcome.status !== "needs-approval") return
+    // Approving and then watching it fail is the worst shape of a guard: the
+    // human said yes to something that was never going to run.
+    expect(outcome.request.preview).toContain("它手上只有")
+  })
+
+  it("does not guess a thread when the call has no thread id", async () => {
+    seed("l1\nl2\n")
+    ledger.publish("t-guard", new Map([[subject(), { whole: false, windows: ["1-1"] }]]))
+
+    const outcome = await invokeTool(
+      registry,
+      call("write_file", { path: "src/a.ts", content: "x\n" }),
+      guarded(ledger, null),
+    )
+
+    expect(outcome.status).toBe("ok")
   })
 })

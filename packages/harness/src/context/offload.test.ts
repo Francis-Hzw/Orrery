@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import { renderForModel } from "./offload"
+import { fileSubject } from "./coverage"
 import { ContextStore } from "./store"
 
 let tmpRoot: string
@@ -425,5 +426,126 @@ describe("renderForModel", () => {
 
     expect(report.dereferences).toBe(1)
     expect(store.stats("thread-test").dereferences).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe("the coverage handed to the write guard", () => {
+  const subject = (rel: string) => fileSubject(path.join(cwd, rel))
+
+  /** Exactly what read_file returns, because the guard reads that account. */
+  const envelope = (rel: string, fromLine: number, toLine: number, totalLines: number, content: string) =>
+    JSON.stringify({
+      path: path.join(cwd, rel),
+      content,
+      fromLine,
+      toLine,
+      totalLines,
+      truncated: toLine < totalLines,
+    })
+
+  /** Nothing offloaded, so these tests are about coverage and not about the marker. */
+  const shown = (messages: BaseMessage[]) => render(messages, { thresholdTokens: 100_000 })
+
+  it("reports a read that returned every line as whole", () => {
+    const report = shown([...turn("read_file", { path: "src/full.ts" }, envelope("src/full.ts", 1, 5, 5, SMALL))])
+
+    expect(report.coverage.get(subject("src/full.ts"))).toMatchObject({ whole: true, windows: ["1-5"] })
+  })
+
+  it("does not report a window as whole, and keeps the window it saw", () => {
+    const report = shown(
+      [...turn("read_file", { path: "src/part.ts", offset: 1, limit: 2 }, envelope("src/part.ts", 2, 3, 9, "l2\nl3"))],
+    )
+
+    expect(report.coverage.get(subject("src/part.ts"))).toMatchObject({ whole: false, windows: ["2-3"] })
+  })
+
+  it("trusts the result rather than the arguments", () => {
+    // The dangerous shape is the one with nothing to see in the arguments: a
+    // plain read of a 9000 line file asks for no limit, gets the default 2000,
+    // and says `truncated: true`. Judged from the arguments that is a whole file
+    // and the overwrite is allowed; judged from the result it is two ninths.
+    const report = shown(
+      [...turn("read_file", { path: "src/long.ts" }, envelope("src/long.ts", 1, 2000, 9000, SMALL))],
+    )
+
+    expect(report.coverage.get(subject("src/long.ts"))?.whole).toBe(false)
+    expect(report.coverage.get(subject("src/long.ts"))?.windows).toEqual(["1-2000"])
+  })
+
+  it("keeps two windows of one file and still not as the whole file", () => {
+    const report = shown([
+      ...turn(
+        "read_file",
+        { path: "src/halves.ts", offset: 0, limit: 50 },
+        envelope("src/halves.ts", 1, 50, 100, SMALL),
+      ),
+      ...turn(
+        "read_file",
+        { path: "src/halves.ts", offset: 50, limit: 50 },
+        envelope("src/halves.ts", 51, 100, 100, SMALL),
+      ),
+    ])
+
+    expect(report.coverage.get(subject("src/halves.ts"))).toMatchObject({
+      whole: false,
+      windows: ["1-50", "51-100"],
+    })
+  })
+
+  it("restores whole coverage when an offloaded read is reopened", () => {
+    /*
+     * The answer can only come from the dereference here: the original read is
+     * dropped from this view on purpose. A guard that counted only read_file
+     * results would refuse a write the agent has every right to make, having
+     * just paid a round trip to get the bytes back.
+     */
+    const body = envelope("src/dropped.ts", 1, 900, 900, BIG)
+    const stored = store.upsert({
+      threadId: "thread-test",
+      kind: "tool-result",
+      title: "read_file src/dropped.ts",
+      summary: "900 行",
+      body,
+      tool: "read_file",
+      resourceKey: `${subject("src/dropped.ts")}:0-all`,
+      subject: subject("src/dropped.ts"),
+      contentHash: "dropped-hash",
+      tokensBody: 900,
+    })
+
+    const report = render(
+      [
+        ...turn("read_file", { path: "src/dropped.ts" }, body),
+        ...turn(
+          "read_conclusion",
+          { id: stored.id },
+          JSON.stringify({ id: stored.id, producedBy: "read_file", body, tokensBody: 900 }),
+        ),
+      ],
+      { protectNewestPerSubject: false, liveWindow: 1 },
+    )
+
+    expect(report.replaced).toBe(1)
+    expect(report.coverage.get(subject("src/dropped.ts"))).toMatchObject({ whole: true, windows: ["1-900"] })
+  })
+
+  it("says nothing about a file the view never saw", () => {
+    // Silence is the right answer, not whole: false. After a restart the ledger
+    // is empty, and refusing every write until the agent re-reads everything
+    // would be a worse failure than the overwrite being guarded.
+    const report = shown([...turn("read_file", { path: "src/seen.ts" }, SMALL)])
+
+    expect(report.coverage.has(subject("src/unseen.ts"))).toBe(false)
+  })
+
+  it("does not treat a write receipt as a view of the file", () => {
+    // The receipt of a write the agent has not made yet cannot be evidence that
+    // it saw anything.
+    const report = shown([
+      ...turn("write_file", { path: "src/authored.ts", content: "brand new\n" }, JSON.stringify({ path: "x" })),
+    ])
+
+    expect(report.coverage.has(subject("src/authored.ts"))).toBe(false)
   })
 })

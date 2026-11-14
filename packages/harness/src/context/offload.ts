@@ -1,6 +1,7 @@
 import { AIMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import { checkContainment } from "../permissions/paths"
+import { fileSubject, type FileCoverage } from "./coverage"
 import type { ContextStore } from "./store"
 import { contentHash, estimateTokens } from "./tokens"
 
@@ -61,6 +62,11 @@ export interface OffloadReport {
    * so it names them and the runtime decides whether to spend the call.
    */
   distillPending: string[]
+  /**
+   * Per file, whether every line is still in front of the model. Produced here
+   * because only this pass knows what it just replaced; consumed by `write_file`.
+   */
+  coverage: Map<string, FileCoverage>
 }
 
 const DEFAULT_THRESHOLD = 1_500
@@ -135,6 +141,7 @@ export function renderForModel(
     blindWrites: 0,
     dereferences: 0,
     distillPending: [],
+    coverage: new Map(),
   }
 
   // Dereferences are counted here rather than inside the tool: the view already
@@ -270,6 +277,15 @@ export function renderForModel(
   //    observation of it, because the only one it had was just offloaded away.
   report.blindWrites = countBlindWrites(messages, callsById, observations, replaced, options, store)
 
+  /*
+   * 3. what the model is being shown about each file, published to the write
+   *    guard instead of being recomputed there. The answer depends on this
+   *    render: an observation that was just replaced by a handle is not
+   *    something the agent can rewrite a whole file from, however recently it
+   *    read it, and a guard that looked only at the message list would miss that.
+   */
+  report.coverage = fileCoverage(observations, replaced)
+
   if (replaced.size === 0) return report
 
   const next = messages.map((message, index) => {
@@ -376,7 +392,7 @@ function identify(
     // Canonicalised the same way the permission model does, so `src/../src/a.ts`
     // and a symlink do not look like two different files.
     const resolved = checkContainment(target, [cwd], cwd).resolved
-    const file = `file:${resolved}`
+    const file = fileSubject(resolved)
 
     if (tool === "read_file") {
       const window = `${args.offset ?? 0}-${args.limit ?? "all"}`
@@ -407,6 +423,82 @@ function identify(
   // mutating tool has to opt out here the way write_file does, otherwise its
   // receipt would count as protection for the file it just changed.
   return { resourceKey: `${tool}:${contentHash(JSON.stringify(args))}`, subject: `tool:${tool}`, isView: true }
+}
+
+/**
+ * Per file, what is still in front of the model.
+ *
+ * Only views count, and only ones this render kept: the question the guard asks
+ * is "could the agent write this file from what it can read right now", and a
+ * receipt for a write it has not made yet answers nothing.
+ */
+function fileCoverage(observations: Observation[], replaced: Map<number, string>): Map<string, FileCoverage> {
+  const coverage = new Map<string, FileCoverage>()
+
+  for (const observation of observations) {
+    if (!observation.isView || !observation.subject.startsWith("file:")) continue
+    if (replaced.has(observation.index)) continue
+
+    const entry = coverage.get(observation.subject) ?? { whole: false, windows: [] }
+    const envelope = readEnvelope(observation)
+
+    if (envelope !== null) {
+      // `fromLine` 1 with nothing truncated after it is every line of the file.
+      // Asked of the result rather than the arguments: a plain read of a 9000
+      // line file passes no limit at all and gets the default 2000, and the
+      // arguments cannot tell that case from a full one.
+      if (envelope.fromLine === 1 && !envelope.truncated) entry.whole = true
+
+      const window = `${envelope.fromLine}-${envelope.toLine}`
+      if (!entry.windows.includes(window)) entry.windows.push(window)
+    }
+
+    coverage.set(observation.subject, entry)
+  }
+
+  return coverage
+}
+
+interface ReadEnvelope {
+  fromLine: number
+  toLine: number
+  truncated: boolean
+}
+
+/**
+ * The read result's own account of what it returned.
+ *
+ * A dereference carries the same envelope one level down, as the stored body
+ * inside the tool's answer, so it is unwrapped rather than treated as a new
+ * kind of observation: reopening a handle is how the agent gets its whole file
+ * back after an offload, and coverage that ignored it would refuse a write the
+ * agent has every right to make.
+ */
+function readEnvelope(observation: Observation): ReadEnvelope | null {
+  if (observation.tool !== "read_file" && observation.tool !== "read_conclusion") return null
+
+  const outer = parseObject(observation.body)
+  if (outer === null) return null
+
+  const envelope =
+    observation.tool === "read_file" ? outer : parseObject(typeof outer.body === "string" ? outer.body : undefined)
+  if (envelope === null || typeof envelope.fromLine !== "number") return null
+
+  return {
+    fromLine: envelope.fromLine,
+    toLine: Number(envelope.toLine ?? envelope.fromLine),
+    truncated: envelope.truncated === true,
+  }
+}
+
+function parseObject(text: string | undefined): Record<string, unknown> | null {
+  if (text === undefined) return null
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
 }
 
 function countBlindWrites(

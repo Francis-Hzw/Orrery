@@ -1,5 +1,6 @@
 import type { z } from "zod"
 import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
+import type { CoverageLedger } from "../context/coverage"
 import { assess, type PermissionPolicy, type RiskDecision, type ToolRiskSpec } from "../permissions/risk"
 
 export interface ToolContext {
@@ -18,6 +19,13 @@ export interface ToolContext {
    * without it says so rather than quietly returning everything.
    */
   threadId?: string
+  /**
+   * What the model was shown about each file when the prompt for this call was
+   * built. `write_file` needs it to refuse replacing a file the agent only read
+   * in part, and it has to come from the view rather than be re-derived here -
+   * two answers to "what can it see" is how one of them ends up wrong.
+   */
+  coverage?: CoverageLedger
   /**
    * Aborting must actually stop the process tree, not just stop reading its
    * output: the run is being cancelled by a user who pressed stop.

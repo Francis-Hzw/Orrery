@@ -27,9 +27,9 @@ type State =
  */
 export function ThreadSidebar({ boot }: { boot: BootInfo }) {
   const chat = useCopilotChatConfiguration()
-  // Bumped when a run ends, and forwarded to the two panels below. Not applied
-  // to this component's own list: that effect also collapses an open delete
-  // confirmation, so a run finishing mid-click would take the question away.
+  // Bumped when a run ends. A conversation's message count, its first checkpoint
+  // and its place at the top of the list are all things the run changed, so a
+  // list that only updates when asked shows a conversation that is not there.
   const runNonce = useRunNonce()
   const [state, setState] = useState<State>({ kind: "loading" })
   const [reload, setReload] = useState(0)
@@ -45,8 +45,11 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    setState({ kind: "loading" })
-    setConfirming(null)
+    // Only the first load puts the panel back through `loading`. A refresh that
+    // did it every time would blank the list on every run - and unmount the row
+    // that is asking whether to delete itself, which is exactly the coupling that
+    // made an automatic refresh feel like it had to stay manual.
+    setState((current) => (current.kind === "ready" ? current : { kind: "loading" }))
 
     fetchThreads(boot, controller.signal).then(
       (list) => setState({ kind: "ready", threads: list.threads, durable: list.durable }),
@@ -58,7 +61,7 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
     )
 
     return () => controller.abort()
-  }, [boot, reload])
+  }, [boot, reload, runNonce])
 
   /**
    * Deleting the conversation on screen also has to leave a blank one behind.
@@ -73,6 +76,10 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
 
     try {
       const result = await deleteThread(boot, threadId)
+
+      // Owned by the click that opened it, not by the fetch: a refresh that
+      // cleared this would close the question because something else happened.
+      setConfirming(null)
 
       if (result.runsAborted > 0) {
         setNotice(

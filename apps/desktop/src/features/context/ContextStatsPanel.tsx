@@ -33,7 +33,10 @@ export function ContextStatsPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    setState({ kind: "loading" })
+    // Same rule as the timeline: keep the last real numbers on screen while a
+    // refresh is in flight, so an automatic re-read does not read as the panel
+    // emptying itself.
+    setState((current) => (current.kind === "ready" && current.stats.threadId === threadId ? current : { kind: "loading" }))
 
     fetchContextStats(boot, threadId, controller.signal).then(
       (stats) => setState({ kind: "ready", stats }),

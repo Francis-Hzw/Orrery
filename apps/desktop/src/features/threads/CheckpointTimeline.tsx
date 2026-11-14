@@ -30,12 +30,20 @@ export function CheckpointTimeline({
   const [refusal, setRefusal] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
 
+  // A different conversation is a different set of steps, so everything derived
+  // from the old one has to go with it. A refresh of the *same* conversation does
+  // not: the checkpoint that is expanded is still there, and blanking the list
+  // each time a run ends is a flicker, not information.
+  useEffect(() => {
+    setSteps(null)
+    setOpenId(null)
+    setState(null)
+    setRefusal(null)
+  }, [threadId])
+
   useEffect(() => {
     const controller = new AbortController()
-    setSteps(null)
     setFailure(null)
-    setOpenId(null)
-    setRefusal(null)
 
     // Both in one shot: the list without the armed point would render a banner
     // that disagrees with the button states next to it.

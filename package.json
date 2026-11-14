@@ -12,6 +12,8 @@
     "dev:harness": "pnpm --filter @orrery/harness dev",
     "dev:desktop": "pnpm --filter @orrery/desktop dev",
     "build": "pnpm -r build",
+    "stage": "node scripts/stage-harness.mjs",
+    "package": "pnpm -r build && node scripts/stage-harness.mjs && pnpm --filter @orrery/desktop exec tauri build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
   }

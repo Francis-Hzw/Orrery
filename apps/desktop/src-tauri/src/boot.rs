@@ -1,37 +1,16 @@
-use std::env;
+use serde::Serialize;
 
-#[derive(Clone, serde::Serialize)]
+/// Where the webview finds the harness, and the token it has to present.
+///
+/// In development the webview reads both from Vite's environment and this
+/// struct is never asked for. In a packaged build it comes from the single
+/// `ORRERY_HANDSHAKE` line the sidecar prints, so the port is whatever the
+/// operating system gave it and the token is one this process minted - there is
+/// no packaged path that falls back to the development token, and that is the
+/// point of the ephemeral pair rather than a detail of it.
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootInfo {
     pub url: String,
     pub token: String,
-}
-
-impl BootInfo {
-    /// Debug runs read the dev endpoint from the environment, matching what
-    /// `scripts/dev.mjs` starts.
-    ///
-    /// Phase 3 replaces this entirely: spawn the bundled `orrery-harness`
-    /// externalBin on an ephemeral port, parse the
-    /// `ORRERY_HANDSHAKE {"port":..,"token":..}` line off its stdout, and restart
-    /// it with backoff if it dies. Packaged builds deliberately refuse to fall
-    /// back to the dev token.
-    pub fn resolve() -> Result<Self, String> {
-        let port = env::var("ORRERY_PORT").unwrap_or_else(|_| "4000".to_string());
-        let url = format!("http://127.0.0.1:{port}");
-
-        let token = env::var("ORRERY_TOKEN")
-            .ok()
-            .filter(|value| !value.is_empty())
-            .or_else(|| {
-                if cfg!(debug_assertions) {
-                    Some("dev-only-insecure-token".to_string())
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| "ORRERY_TOKEN must come from the sidecar handshake in packaged builds".to_string())?;
-
-        Ok(Self { url, token })
-    }
 }

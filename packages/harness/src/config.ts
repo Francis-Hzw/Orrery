@@ -19,8 +19,20 @@ function findWorkspaceRoot(): string | undefined {
   return undefined
 }
 
-/** Loads the repo-root .env if present. Absent file is the normal case for CI and packaged runs. */
-export function loadDotEnv(): void {
+/**
+ * Loads the repo-root .env if present. Absent file is the normal case for CI
+ * and for a packaged run.
+ *
+ * Skipped when the shell supervises this process. In that case the shell owns
+ * the configuration and hands it over explicitly, and a developer's .env sitting
+ * above an installed binary would otherwise become that machine's credentials -
+ * the app looking healthy and nothing saying where the key came from. Found by
+ * staging the sidecar inside this very repository, where it picked the key up
+ * and reported the lead agent enabled.
+ */
+export function loadDotEnv(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.ORRERY_SERVED_BY_TAURI === "1") return
+
   const root = findWorkspaceRoot()
   if (!root) return
   const file = join(root, ".env")

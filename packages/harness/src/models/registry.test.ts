@@ -8,6 +8,13 @@ describe("readModelConfig", () => {
     expect(() => readModelConfig({ DEEPSEEK_API_KEY: "   " })).toThrow(MissingProviderKey)
   })
 
+  it("names the settings file when the shell runs it, and .env when it does not", () => {
+    // A packaged user has no repository and no .env.example. Sending them to
+    // copy a file that does not exist turns a missing key into a search.
+    expect(() => readModelConfig({ ORRERY_SERVED_BY_TAURI: "1" })).toThrow(/settings\.json/)
+    expect(() => readModelConfig({})).toThrow(/\.env\.example/)
+  })
+
   it("defaults to the model that advertises tool calling", () => {
     expect(readModelConfig({ DEEPSEEK_API_KEY: "k" }).model).toBe("deepseek-v4-flash")
   })

@@ -27,8 +27,13 @@ export class MissingProviderKey extends Error {}
 export function readModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
   const apiKey = env.DEEPSEEK_API_KEY?.trim()
   if (!apiKey) {
+    // Two runs, two files that do not exist in the other one. A packaged app has
+    // no repository to copy an .env from, so telling someone to create one sends
+    // them looking for a directory that is not there.
     throw new MissingProviderKey(
-      "DEEPSEEK_API_KEY is not set. Copy .env.example to .env and add your key.",
+      env.ORRERY_SERVED_BY_TAURI === "1"
+        ? "DEEPSEEK_API_KEY is not set. Add it to the env object in settings.json, in the application data directory."
+        : "DEEPSEEK_API_KEY is not set. Copy .env.example to .env and add your key.",
     )
   }
 

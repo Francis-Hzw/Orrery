@@ -17,5 +17,9 @@ apps/desktop/src-tauri/gen/schemas/
 *.sqlite-wal
 *.sqlite-shm
 
+# Staged sidecar: a copied Node runtime plus the harness bundle, rebuilt by
+# scripts/stage-harness.mjs. Never commit the 80 MB binary.
+apps/desktop/src-tauri/harness/
+
 .DS_Store
 Thumbs.db

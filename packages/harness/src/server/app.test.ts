@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -8,6 +8,27 @@ import { ContextStore } from "../context/store"
 import { NodeSqliteSaver } from "../persistence/checkpointer"
 import { ERROR_CODES } from "@orrery/shared"
 import type { HarnessConfig } from "../config"
+
+/**
+ * The sweep below cannot clean up after itself: the app it creates still holds
+ * both databases open, and Windows refuses to delete a file with an open handle.
+ * Rather than pretend, the leftovers are handed to the next run - and only the
+ * ones older than an hour, so a second `pnpm test` running in parallel never
+ * deletes a fixture the first is still using.
+ */
+function sweepStaleFixtures(): void {
+  const cutoff = Date.now() - 60 * 60 * 1000
+
+  for (const name of readdirSync(tmpdir())) {
+    if (!name.startsWith("orrery-delete-")) continue
+    const path = join(tmpdir(), name)
+    try {
+      if (statSync(path).mtimeMs < cutoff) rmSync(path, { recursive: true, force: true })
+    } catch {
+      // A directory that will not delete is somebody else's in-flight fixture.
+    }
+  }
+}
 
 const TOKEN = "test-token-abcdef"
 const RUN_PATH = "/copilotkit/agent/default/run"
@@ -342,6 +363,7 @@ describe("deleting a conversation", () => {
   })
 
   it("sweeps the checkpoints and the offloaded bodies together", async () => {
+    sweepStaleFixtures()
     const dir = mkdtempSync(join(tmpdir(), "orrery-delete-"))
     const thread = "t-delete-me"
 
@@ -393,7 +415,28 @@ describe("deleting a conversation", () => {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     } catch {
       // `target` never closes its handles, so Windows can keep the directory
-      // alive. Temp garbage is a cheaper outcome than a flaky suite.
+      // alive. Temp garbage is a cheaper outcome than a flaky suite, and the
+      // next run sweeps it once it is old enough to be certainly abandoned.
     }
+  })
+
+  it("sweeps only fixtures that are certainly abandoned", () => {
+    const young = mkdtempSync(join(tmpdir(), "orrery-delete-"))
+    const old = mkdtempSync(join(tmpdir(), "orrery-delete-"))
+    writeFileSync(join(young, "keep.txt"), "still in use")
+    writeFileSync(join(old, "gone.txt"), "abandoned")
+
+    const when = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    utimesSync(old, when, when)
+
+    sweepStaleFixtures()
+
+    // A second `pnpm test` in parallel is the case that has to survive: deleting
+    // its fresh fixture would fail a run that did nothing wrong.
+    expect(existsSync(join(young, "keep.txt"))).toBe(true)
+    expect(existsSync(join(old, "gone.txt"))).toBe(false)
+
+    rmSync(young, { recursive: true, force: true })
+    rmSync(old, { recursive: true, force: true })
   })
 })

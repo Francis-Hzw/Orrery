@@ -3,11 +3,12 @@ import { createHash } from "node:crypto"
 /**
  * Token estimation.
  *
- * This is an estimate, deliberately: it decides *eligibility* (is this body
- * big enough to be worth a round trip to get back). The authoritative counts
- * come from the model's own `usage_metadata.input_tokens`, recorded separately.
- * Tuning a threshold against the estimate while reporting against the real
- * number is the only honest combination.
+ * This is an estimate, deliberately: it decides *eligibility* (is this body big
+ * enough to be worth a round trip to get back), and it is what the context panel
+ * reports as an estimate. Nothing in this harness records the model's own
+ * `usage_metadata.input_tokens`, so there is no authoritative number to compare
+ * against yet - which is exactly why a threshold tuned on this estimate must
+ * never be quoted in the model's units.
  *
  * chars/4 badly undercounts CJK, which this project's own text is full of, so
  * CJK ranges are counted as one token each and everything else by length.

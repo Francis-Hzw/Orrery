@@ -6,6 +6,7 @@ import type {
   ApprovalRequest,
   CheckpointState,
   CheckpointSummary,
+  ContextStats,
   ThreadSummary,
 } from "@orrery/shared"
 import { ContextStore } from "../context/store"
@@ -115,6 +116,12 @@ export interface HarnessServices {
    * question about the permission to call a model.
    */
   removeThread: ((threadId: string) => Promise<ConversationDeletion>) | null
+  /**
+   * What the external context manager did for one conversation. Null when the
+   * store would not open, and the panel says so: an all-zero report would read
+   * as "this conversation wasted nothing", which is a different claim.
+   */
+  contextStats: ((threadId: string) => ContextStats) | null
 }
 
 /**
@@ -197,6 +204,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
           return { threadId, removed: had || conclusions > 0, conclusions }
         }
       : null
+  const contextStats = store ? (threadId: string): ContextStats => store.stats(threadId) : null
 
   let modelConfig: ModelConfig
   try {
@@ -207,7 +215,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     } else {
       log.error("lead agent disabled", { detail: String(error) })
     }
-    return { lead: null, listThreads, durable, checkpoints, removeThread }
+    return { lead: null, listThreads, durable, checkpoints, removeThread, contextStats }
   }
 
   if (!store) {
@@ -215,7 +223,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     // names `search_conclusions`, so an agent running without the store would
     // point the user at an index that cannot exist.
     log.error("lead agent disabled: context store unavailable")
-    return { lead: null, listThreads, durable, checkpoints, removeThread }
+    return { lead: null, listThreads, durable, checkpoints, removeThread, contextStats }
   }
 
   try {
@@ -267,9 +275,10 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       durable,
       checkpoints,
       removeThread,
+      contextStats,
     }
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
-    return { lead: null, listThreads, durable, checkpoints, removeThread }
+    return { lead: null, listThreads, durable, checkpoints, removeThread, contextStats }
   }
 }

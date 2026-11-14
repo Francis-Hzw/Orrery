@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import type { ContextStats } from "@orrery/shared"
 
 export type ConclusionKind = "tool-result" | "agent-conclusion" | "moa-reference"
 
@@ -70,22 +71,6 @@ interface SearchRow {
 /** `%` and `_` are LIKE's own syntax; `"` and `\` would break the escape clause. */
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`)
-}
-
-export interface ContextStats {
-  threadId: string
-  offloaded: number
-  tokensSaved: number
-  duplicateObservations: number
-  dereferences: number
-  blindWrites: number
-  stored: number
-  /**
-   * Also the cost side of the distiller: one model call per distilled entry,
-   * counted from the column rather than an event, because the row is what
-   * asserts its own provenance.
-   */
-  distilled: number
 }
 
 /**

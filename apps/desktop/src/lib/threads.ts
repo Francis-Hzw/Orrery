@@ -3,6 +3,8 @@ import type {
   CheckpointListResponse,
   CheckpointState,
   CheckpointStateResponse,
+  ContextStats,
+  ContextStatsResponse,
   ResumePointResponse,
   ThreadDeleteResponse,
   ThreadListResponse,
@@ -56,6 +58,31 @@ export async function deleteThread(boot: BootInfo, threadId: string): Promise<Th
   if (body === undefined) throw new Error(`删除请求没有返回内容：HTTP ${response.status}`)
 
   return body
+}
+
+/**
+ * What the context manager did for one conversation.
+ *
+ * The server's reason is surfaced rather than a bare status because a store
+ * that would not open and a conversation that wasted nothing both look like
+ * empty numbers, and only one of them is news.
+ */
+export async function fetchContextStats(
+  boot: BootInfo,
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ContextStats> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/threads/${encodeURIComponent(threadId)}/context`, {
+    headers: { Authorization: `Bearer ${boot.token}` },
+    ...(signal ? { signal } : {}),
+  })
+
+  const body = (await response.json().catch(() => undefined)) as (ContextStatsResponse & { error?: string }) | undefined
+
+  if (!response.ok) throw new Error(body?.error ?? `上下文统计读取失败：HTTP ${response.status}`)
+  if (body === undefined) throw new Error(`上下文统计没有返回内容：HTTP ${response.status}`)
+
+  return body.stats
 }
 
 /** The steps of one thread. Cheap on the side: metadata only, no message blobs. */

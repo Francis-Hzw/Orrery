@@ -333,6 +333,83 @@ body,
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
+.context-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.context-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.context-panel-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
+.context-panel-head button {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+  border-radius: 0.35rem;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.context-headline {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.context-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.context-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 0.1rem 0.4rem;
+  font-size: 0.75rem;
+}
+
+.context-headline strong,
+.context-row-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.context-row-hint {
+  grid-column: 1 / -1;
+  font-size: 0.68rem;
+  opacity: 0.55;
+}
+
+/* The one number here that should never move, marked by more than colour. */
+.context-row-flag {
+  padding-left: 0.4rem;
+  border-left: 3px solid #c23b22;
+}
+
+.context-row-flag .context-row-value {
+  color: #c23b22;
+  font-weight: 600;
+}
+
 .timeline {
   display: flex;
   flex-direction: column;

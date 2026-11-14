@@ -212,6 +212,47 @@ describe("checkpoint timeline", () => {
   })
 })
 
+describe("context stats endpoint", () => {
+  const auth = { authorization: `Bearer ${TOKEN}` }
+
+  it("is guarded: the numbers describe what this machine read", async () => {
+    expect((await app.request("/api/threads/t-x/context")).status).toBe(401)
+  })
+
+  it("refuses an id that is not an id", async () => {
+    expect((await app.request("/api/threads/%20../context", { headers: auth })).status).toBe(400)
+  })
+
+  it("answers with every field, including the cost side", async () => {
+    const response = await app.request("/api/threads/t-stats/context", { headers: auth })
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({
+      stats: {
+        threadId: "t-stats",
+        offloaded: expect.any(Number),
+        tokensSaved: expect.any(Number),
+        duplicateObservations: expect.any(Number),
+        dereferences: expect.any(Number),
+        blindWrites: expect.any(Number),
+        stored: expect.any(Number),
+        distilled: expect.any(Number),
+      },
+    })
+  })
+
+  it("says it has nothing to report rather than reporting zeroes", async () => {
+    // A store that would not open and a conversation that wasted nothing are
+    // different facts, and an all-zero body would let the first pass for the
+    // second - which is exactly the claim this panel is built to make.
+    const blocker = createApp(config({ dataDir: process.execPath }))
+    const response = await blocker.request("/api/threads/t-x/context", { headers: auth })
+
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("unavailable") })
+  })
+})
+
 describe("thread listing endpoint", () => {
   // These titles are the user's own first messages, so this response is
   // content-bearing and must never be treated like /health.

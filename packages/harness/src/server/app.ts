@@ -23,7 +23,8 @@ export function createApp(config: HarnessConfig): Hono {
     default: new EchoAgent(),
   }
 
-  const { lead: leadRuntime, listThreads, removeThread, durable, checkpoints } = tryCreateHarness(config)
+  const { lead: leadRuntime, listThreads, removeThread, contextStats, durable, checkpoints } =
+    tryCreateHarness(config)
   const resumePoints = new ResumePoints()
   const liveRuns = new LiveRuns()
   if (leadRuntime) agents.lead = new LeadAgent(leadRuntime, resumePoints, liveRuns)
@@ -120,6 +121,22 @@ export function createApp(config: HarnessConfig): Hono {
     }
 
     return c.json(report)
+  })
+
+  /*
+   * The context manager's own books, per conversation. Per thread on purpose:
+   * every number in here is a claim about one conversation, and a global total
+   * would let a long session hide what the one on screen cost.
+   */
+  app.get(`${API_BASE_PATH}/threads/:threadId/context`, (c) => {
+    const threadId = c.req.param("threadId")
+    if (!isIdentifier(threadId)) return c.json({ error: "thread id is not well formed" }, 400)
+
+    if (!contextStats) {
+      return c.json({ error: "the context store is unavailable, so there is nothing to report" }, 503)
+    }
+
+    return c.json({ stats: contextStats(threadId) })
   })
 
   /*

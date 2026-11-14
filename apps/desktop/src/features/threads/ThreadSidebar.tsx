@@ -3,6 +3,7 @@ import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import type { ThreadSummary } from "@orrery/shared"
 import { deleteThread, fetchThreads } from "../../lib/threads"
 import { when } from "../../lib/format"
+import { ContextStatsPanel } from "../context/ContextStatsPanel"
 import { CheckpointTimeline } from "./CheckpointTimeline"
 import type { BootInfo } from "../../lib/boot"
 
@@ -187,6 +188,7 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
           的本地运行时没有历史读取接口，而图里的状态一直都在。
         </p>
       )}
+      {chat?.threadId !== undefined && <ContextStatsPanel boot={boot} threadId={chat.threadId} />}
       {chat?.threadId !== undefined && <CheckpointTimeline boot={boot} threadId={chat.threadId} />}
     </aside>
   )

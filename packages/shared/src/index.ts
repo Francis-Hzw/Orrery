@@ -1,4 +1,5 @@
 export * from "./errors"
 export * from "./permissions"
+export * from "./moa"
 export * from "./protocol"
 export * from "./threads"

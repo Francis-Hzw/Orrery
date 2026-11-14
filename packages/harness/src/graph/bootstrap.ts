@@ -163,12 +163,13 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     const lineup = readMoaLineup()
     const panel = lineup ? createMoaPanel(lineup) : undefined
     const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}) })
-    const tools = adaptTools(registry, (signal, callId, threadId) => ({
+    const tools = adaptTools(registry, ({ signal, threadId, writer }) => ({
       cwd,
       policy: defaultPolicy(config.workspaceRoots),
       requestApproval: askHuman,
       ...(signal ? { signal } : {}),
       ...(threadId ? { threadId } : {}),
+      ...(writer ? { writer } : {}),
     }))
 
     // A model call per index entry is a real spend, so it is the one part of the

@@ -348,3 +348,47 @@ body,
   color: inherit;
   cursor: pointer;
 }
+
+.moa-branch {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0.15rem 0;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.78rem;
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.moa-branch-dot {
+  flex: 0 0 0.45rem;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.moa-branch-running .moa-branch-dot {
+  background: #b8860b;
+}
+
+.moa-branch-done .moa-branch-dot {
+  background: #2f6f4f;
+}
+
+.moa-branch-failed {
+  border-left: 3px solid #c23b22;
+}
+
+.moa-branch-failed .moa-branch-dot {
+  background: #c23b22;
+}
+
+.moa-branch-name {
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  opacity: 0.8;
+}
+
+.moa-branch-state {
+  opacity: 0.65;
+}

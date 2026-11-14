@@ -17,6 +17,16 @@ export type ModelEvent =
    * error.
    */
   | { kind: "interrupt"; interrupt: Interrupt }
+  /**
+   * Side-channel progress that is not the answer: one MoA branch, say. It is an
+   * event rather than part of the text stream because the text stream is the
+   * user's answer, and interleaving progress into it is the failure mode this
+   * whole feature has had to be taught about twice.
+   *
+   * `messageId` is stable per branch, so the client folds updates into one row
+   * instead of appending a new one per report.
+   */
+  | { kind: "activity"; messageId: string; activityType: string; content: Record<string, unknown> }
 
 export interface RunIds {
   threadId: string
@@ -61,6 +71,20 @@ export async function* toAguiEvents(
           yield { type: EventType.TEXT_MESSAGE_START, messageId: openText, role: "assistant" }
         }
         yield { type: EventType.TEXT_MESSAGE_CONTENT, messageId: openText, delta: event.delta }
+        continue
+      }
+
+      if (event.kind === "activity") {
+        // No closeText() here: an activity message has its own id and does not
+        // compete with the streaming answer. Progress that interrupts the text
+        // message it shares a run with is the bug, not the requirement.
+        yield {
+          type: EventType.ACTIVITY_SNAPSHOT,
+          messageId: event.messageId,
+          activityType: event.activityType,
+          content: event.content,
+          replace: true,
+        }
         continue
       }
 

@@ -6,6 +6,7 @@ import type { RunnableConfig } from "@langchain/core/runnables"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
+import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } from "@orrery/shared"
 import { renderForModel } from "../context/offload"
 import { DISTILLER_TAG, type Distiller } from "../context/distiller"
 import type { ContextStore } from "../context/store"
@@ -151,7 +152,9 @@ export function createLeadRuntime(deps: {
 
   return async function* runLead(request) {
     const config = {
-      streamMode: "messages" as const,
+      // "custom" is what carries per-branch panel progress out of the tool; the
+      // branch model calls themselves are detached from this stream on purpose.
+      streamMode: ["messages", "custom"] as ("messages" | "custom")[],
       recursionLimit: deps.recursionLimit ?? 30,
       configurable: {
         thread_id: request.threadId,
@@ -178,7 +181,28 @@ export function createLeadRuntime(deps: {
     const argsByCallId = new Map<string, string>()
     const nameByCallId = new Map<string, string>()
 
-    for await (const [chunk, origin] of stream as AsyncIterable<[unknown, { tags?: string[] }]>) {
+    for await (const yielded of stream as AsyncIterable<unknown>) {
+      const item = interpretStreamItem(yielded)
+
+      if (item.kind === "progress") {
+        // Validated rather than trusted: a malformed progress report is dropped
+        // here instead of being handed to a renderer that could only show it as
+        // a broken row.
+        const progress = branchProgress(item.payload)
+        if (progress !== undefined) {
+          yield {
+            kind: "activity",
+            messageId: progress.branchId,
+            activityType: MOA_BRANCH_ACTIVITY,
+            content: progress,
+          }
+        }
+        continue
+      }
+
+      if (item.kind !== "message") continue
+      const { chunk, origin } = item
+
       // Backstop for the distiller's detached config: its replies are index
       // bookkeeping, and a fragment of one appearing in the user's answer is a
       // corruption bug, not a cosmetic one.
@@ -213,6 +237,7 @@ export function createLeadRuntime(deps: {
           args: argsByCallId.get(callId) ?? "{}",
           result: textOf(chunk.content),
         }
+        continue
       }
     }
 
@@ -230,6 +255,55 @@ export function createLeadRuntime(deps: {
  * id comes from the checkpoint rather than being generated here, because the
  * resume has to name the same interrupt the client was shown.
  */
+/**
+ * What one item of a multi-mode LangGraph stream actually is.
+ *
+ * The shape depends on how `streamMode` was given, and getting it wrong fails
+ * silently rather than loudly: asking for `["messages","custom"]` makes the
+ * graph yield `[mode, payload]`, while a single string yields the payload
+ * directly. Destructuring the array form as if it were the string form puts the
+ * literal string "messages" in the place a message chunk belongs, every
+ * `instanceof` test then fails, and the run completes having streamed nothing
+ * at all - which is exactly the regression this function exists to prevent.
+ *
+ * Kept separate from the loop so the shapes can be asserted without a model.
+ */
+export type StreamItem =
+  | { kind: "message"; chunk: unknown; origin: { tags?: string[] } }
+  | { kind: "progress"; payload: unknown }
+  | { kind: "other"; mode: string }
+
+export function interpretStreamItem(yielded: unknown): StreamItem {
+  if (!Array.isArray(yielded) || yielded.length !== 2) return { kind: "other", mode: "malformed" }
+
+  const [mode, payload] = yielded as [unknown, unknown]
+
+  if (mode === "custom") return { kind: "progress", payload }
+
+  if (mode === "messages") {
+    // The messages handler pushes the `[chunk, metadata]` pair it is given.
+    const pair = payload as [unknown, { tags?: string[] }] | undefined
+    if (!Array.isArray(pair) || pair.length < 2) return { kind: "other", mode: "messages" }
+    return { kind: "message", chunk: pair[0], origin: pair[1] }
+  }
+
+  return { kind: "other", mode: typeof mode === "string" ? mode : "unknown" }
+}
+
+/**
+ * Reads a dispatched MoA branch report out of whatever envelope the graph
+ * streamed it in. Returns undefined for anything that is not one, so an
+ * unrelated custom event cannot be rendered as panel progress.
+ */
+function branchProgress(chunk: unknown): MoaBranchContent | undefined {
+  const wrapped = chunk as { name?: unknown; payload?: unknown } | null
+  const data =
+    wrapped !== null && typeof wrapped === "object" && "payload" in wrapped ? wrapped.payload : chunk
+
+  const parsed = moaBranchContentSchema.safeParse(data)
+  return parsed.success ? parsed.data : undefined
+}
+
 function toAguiInterrupt(entry: Interrupt): AguiInterrupt {
   const value = (entry.value ?? {}) as {
     reason?: string

@@ -1,5 +1,6 @@
 import { HumanMessage, SystemMessage } from "@langchain/core/messages"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
+import type { MoaBranchContent } from "@orrery/shared"
 import { log } from "../logger"
 import { createAnswerModel, type MoaLineup, type MoaRoleConfig } from "../models/registry"
 import { textContent } from "../context/offload"
@@ -43,9 +44,24 @@ export interface PanelResult {
   usable: number
 }
 
+/**
+ * One branch's state, published every time it changes. The shape is the wire
+ * contract in `@orrery/shared`, because the webview renders it directly.
+ */
+export type BranchProgress = (content: MoaBranchContent) => void
+
 export interface MoaPanel {
-  run(question: string): Promise<PanelResult>
+  run(question: string, onProgress?: BranchProgress): Promise<PanelResult>
+  /** How many seats the panel has, so a caller can label progress honestly. */
+  seats: number
 }
+
+/**
+ * Chars between two progress reports. A branch streams hundreds of chunks and
+ * each report is an event the client has to fold into a message; counting
+ * characters rather than tokens keeps this independent of the provider.
+ */
+const PROGRESS_EVERY_CHARS = 200
 
 export function createMoaPanel(
   lineup: MoaLineup,
@@ -56,25 +72,71 @@ export function createMoaPanel(
   const aggregator = { role: lineup.aggregator, model: build(lineup.aggregator) }
 
   return {
-    async run(question) {
-      const asked = question.slice(0, MAX_QUESTION_CHARS)
+    seats: references.length,
 
-      // allSettled, not all: a panellist timing out must cost one opinion, not
-      // the whole panel, and the aggregator has to be told the seat was empty.
+    async run(question, onProgress) {
+      const asked = question.slice(0, MAX_QUESTION_CHARS)
+      // One id per consultation: the activity message id has to be stable for a
+      // branch across every update to it, and unique enough that two
+      // consultations in a row do not overwrite each other's rows.
+      const panelId = crypto.randomUUID().slice(0, 8)
+
+      const publish = (content: MoaBranchContent): void => {
+        onProgress?.(content)
+      }
+
       const settled = await Promise.allSettled(
-        references.map(async ({ role, model }) => {
+        references.map(async ({ role, model }, index) => {
+          const branchId = `${panelId}-r${index}`
           const started = Date.now()
-          const reply = await answerOnce(model, role.persona, asked)
-          return { role, output: reply, ms: Date.now() - started }
+
+          publish({ branchId, profileId: role.profileId, role: "reference", index, status: "running", chars: 0 })
+
+          let reported = 0
+          try {
+            const output = await answerOnce(model, role.persona, asked, (chars) => {
+              if (chars - reported < PROGRESS_EVERY_CHARS) return
+              reported = chars
+              publish({ branchId, profileId: role.profileId, role: "reference", index, status: "running", chars })
+            })
+
+            // Reported here, the moment this seat finishes. Publishing it in the
+            // pass over the settled results would make a fast model sit on
+            // "输出中" behind a slow one - observed in the browser, where a
+            // branch that had clearly stopped growing still read as running.
+            publish({
+              branchId,
+              profileId: role.profileId,
+              role: "reference",
+              index,
+              status: "done",
+              chars: output.length,
+              ms: Date.now() - started,
+            })
+            return { role, output, ms: Date.now() - started, branchId, index }
+          } catch (error) {
+            publish({
+              branchId,
+              profileId: role.profileId,
+              role: "reference",
+              index,
+              status: "failed",
+              chars: 0,
+              error: messageOf(error),
+            })
+            throw error
+          }
         }),
       )
 
       const branches: BranchOutcome[] = settled.map((entry, index) => {
         const profileId = references[index]?.role.profileId ?? "unknown"
+
         if (entry.status === "rejected") {
           log.warn("moa branch failed", { profileId, detail: String(entry.reason) })
           return { profileId, ok: false, error: messageOf(entry.reason), outputChars: 0, ms: 0 }
         }
+
         return {
           profileId,
           ok: true,
@@ -87,29 +149,80 @@ export function createMoaPanel(
       const usable = branches.filter((branch) => branch.ok && (branch.output ?? "").length > 0)
 
       if (usable.length === 0) {
-        return {
-          answer: "",
-          branches,
-          usable: 0,
-        }
+        return { answer: "", branches, usable: 0 }
       }
 
-      const merged = await answerOnce(aggregator.model, aggregator.role.persona, composeAggregatePrompt(asked, usable))
-      return { answer: merged, branches, usable: usable.length }
+      const aggregateIndex = references.length
+      const aggregateId = `${panelId}-agg`
+      const aggregateStarted = Date.now()
+      publish({
+        branchId: aggregateId,
+        profileId: aggregator.role.profileId,
+        role: "aggregator",
+        index: aggregateIndex,
+        status: "running",
+        chars: 0,
+      })
+
+      let aggregateReported = 0
+      const answer = await answerOnce(aggregator.model, aggregator.role.persona, composeAggregatePrompt(asked, usable), (chars) => {
+        if (chars - aggregateReported < PROGRESS_EVERY_CHARS) return
+        aggregateReported = chars
+        publish({
+          branchId: aggregateId,
+          profileId: aggregator.role.profileId,
+          role: "aggregator",
+          index: aggregateIndex,
+          status: "running",
+          chars,
+        })
+      })
+
+      publish({
+        branchId: aggregateId,
+        profileId: aggregator.role.profileId,
+        role: "aggregator",
+        index: aggregateIndex,
+        status: "done",
+        chars: answer.length,
+        ms: Date.now() - aggregateStarted,
+      })
+
+      return { answer, branches, usable: usable.length }
     },
   }
 }
 
-async function answerOnce(model: BaseChatModel, persona: string, question: string): Promise<string> {
-  // callbacks:[] is load-bearing. Without it the ambient config is inherited
-  // from AsyncLocalStorage, these replies join the lead run's message stream,
-  // and the user reads two models' output interleaved in one bubble.
-  const reply = await model.invoke([new SystemMessage(persona), new HumanMessage(question)], {
+/**
+ * Streams one answer, reporting characters as they arrive.
+ *
+ * Streaming is not a nicety: with `invoke` every progress report would land at
+ * the end, which is the exact silence this feature exists to remove.
+ */
+async function answerOnce(
+  model: BaseChatModel,
+  persona: string,
+  question: string,
+  onChars?: (chars: number) => void,
+): Promise<string> {
+  /*
+   * `callbacks: []` is load-bearing. Without it the ambient config is inherited
+   * from AsyncLocalStorage, these replies join the lead run's message stream,
+   * and the user reads two models' output interleaved in one bubble - observed,
+   * not theorised. The tag is the backstop lead.ts filters on.
+   */
+  const stream = await model.stream([new SystemMessage(persona), new HumanMessage(question)], {
     callbacks: [],
     tags: [MOA_TAG],
   })
 
-  return textContent(reply.content).trim()
+  let text = ""
+  for await (const chunk of stream) {
+    text += textContent(chunk.content)
+    onChars?.(text.length)
+  }
+
+  return text.trim()
 }
 
 function composeAggregatePrompt(question: string, branches: BranchOutcome[]): string {

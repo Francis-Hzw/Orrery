@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { MoaBranchContent } from "@orrery/shared"
 import type { MoaPanel } from "../moa/panel"
 import type { ToolDefinition } from "./registry"
 
@@ -41,7 +42,21 @@ export function createConsultPanelTool(panel: MoaPanel): ToolDefinition {
       const question = String(args.question ?? "")
       if (ctx.signal?.aborted) return { error: "the run was cancelled before the panel was asked" }
 
-      const result = await panel.run(question)
+      /*
+       * Progress goes onto the graph's custom stream via the writer LangGraph
+       * gives the tool, which lead.ts turns into an AG-UI activity message.
+       * `dispatchCustomEvent` was tried first and is a dead end in this
+       * version: it resolves without error and streams nothing, because it ends
+       * in an optional call to a handler langgraph never installs.
+       *
+       * Absent writer means the run did not ask for the custom mode, which is
+       * normal - the consultation still works, it just reports nothing.
+       */
+      const onProgress = (content: MoaBranchContent): void => {
+        ctx.writer?.(content)
+      }
+
+      const result = await panel.run(question, onProgress)
 
       if (result.usable === 0) {
         return {

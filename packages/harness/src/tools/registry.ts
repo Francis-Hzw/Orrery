@@ -24,6 +24,16 @@ export interface ToolContext {
    */
   signal?: AbortSignal
   /**
+   * Pushes onto the graph's custom stream, so a long tool can report progress
+   * while it runs instead of going silent until it returns.
+   *
+   * This is the writer LangGraph hands the tool runtime. `dispatchCustomEvent`
+   * is the documented alternative and does not work here: it ends in
+   * `callbackManager.handleCustomEvent?.()`, and nothing in langgraph installs
+   * that handler, so the call resolves happily and streams nothing at all.
+   */
+  writer?: (chunk: unknown) => void
+  /**
    * Asks a human about a call the gates rated `ask`. Absent means nobody can
    * answer, and the call is reported back to the model as pending rather than
    * run. The decision returned here goes back through `invokeTool`, so

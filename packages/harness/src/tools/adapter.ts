@@ -36,22 +36,43 @@ export function renderOutcome(outcome: ToolOutcome): string {
  * nothing about permissions: every call still goes through `invokeTool`, so
  * giving the model a tool does not give it a capability.
  */
+/**
+ * What the harness needs to know about the call in order to build a
+ * `ToolContext`. Passed as one object: four positional parameters would let a
+ * caller swap two of them and still typecheck.
+ */
+export interface CallScope {
+  signal?: AbortSignal
+  callId?: string
+  threadId?: string
+  writer?: (chunk: unknown) => void
+}
+
 export function adaptTools(
   registry: ToolRegistry,
-  contextFor: (signal?: AbortSignal, callId?: string, threadId?: string) => ToolContext,
+  contextFor: (scope: CallScope) => ToolContext,
 ) {
   return registry.list().map((definition) =>
     tool(
       async (
         input: Record<string, unknown>,
-        runtime?: { toolCallId?: string; signal?: AbortSignal; configurable?: Record<string, unknown> },
+        runtime?: {
+          toolCallId?: string
+          signal?: AbortSignal
+          configurable?: Record<string, unknown>
+          writer?: ((chunk: unknown) => void) | null
+        },
       ) => {
         const threadId = runtime?.configurable?.thread_id
-        const ctx = contextFor(
-          runtime?.signal,
-          runtime?.toolCallId,
-          typeof threadId === "string" && threadId.length > 0 ? threadId : undefined,
-        )
+        const scope: CallScope = {
+          ...(runtime?.signal ? { signal: runtime.signal } : {}),
+          ...(runtime?.toolCallId ? { callId: runtime.toolCallId } : {}),
+          ...(typeof threadId === "string" && threadId.length > 0 ? { threadId } : {}),
+          // LangGraph hands the custom stream to the tool as `runtime.writer`;
+          // it is null when the run did not ask for the custom mode.
+          ...(typeof runtime?.writer === "function" ? { writer: runtime.writer } : {}),
+        }
+        const ctx = contextFor(scope)
         const call = {
           callId: runtime?.toolCallId ?? crypto.randomUUID(),
           name: definition.name,

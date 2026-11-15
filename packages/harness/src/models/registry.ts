@@ -1,60 +1,40 @@
 import process from "node:process"
-import { ChatDeepSeek } from "@langchain/deepseek"
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
+import { assertUsableModel, resolveProvider, type ModelConfig } from "./providers"
 
-/**
- * The model IDs DeepSeek retired on 2026-07-24. They still resolve in the
- * adapter's profile table, which is exactly why a stale default is dangerous:
- * it will not fail to construct, it will fail at request time.
- */
-const RETIRED_MODELS = ["deepseek-chat", "deepseek-reasoner"]
+export type { ModelCapabilities, ModelConfig, ProviderProfile } from "./providers"
+export { assertUsableModel, providerIds, registerProvider, resolveProvider, UnknownProvider } from "./providers"
 
-export interface ModelConfig {
-  apiKey: string
-  model: string
-  baseURL?: string
-  maxTokens?: number
-  /**
-   * Per-request ceiling. Without one the SDK sat on an unreachable host for
-   * ~80s retrying with backoff while the UI showed a spinner and no error -
-   * which is worse than failing, because nothing tells the user why.
-   */
-  timeoutMs: number
-  maxRetries: number
-}
-
+/** Thrown when the configured provider has no credential. A configuration state, not a crash. */
 export class MissingProviderKey extends Error {}
 
 export function readModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
-  const apiKey = env.DEEPSEEK_API_KEY?.trim()
+  const provider = resolveProvider(env.ORRERY_PROVIDER)
+  const apiKey = env[provider.keyEnv]?.trim()
+
   if (!apiKey) {
     // Two runs, two files that do not exist in the other one. A packaged app has
     // no repository to copy an .env from, so telling someone to create one sends
     // them looking for a directory that is not there.
     throw new MissingProviderKey(
       env.ORRERY_SERVED_BY_TAURI === "1"
-        ? "DEEPSEEK_API_KEY is not set. Add it to the env object in settings.json, in the application data directory."
-        : "DEEPSEEK_API_KEY is not set. Copy .env.example to .env and add your key.",
+        ? `${provider.keyEnv} is not set. Add it to the env object in settings.json, in the application data directory.`
+        : `${provider.keyEnv} is not set. Copy .env.example to .env and add your key.`,
     )
   }
 
-  const model = env.ORRERY_MODEL?.trim() || "deepseek-v4-flash"
-  assertModelId(model, "ORRERY_MODEL")
+  const model = env.ORRERY_MODEL?.trim() || provider.defaultModel
+  assertUsableModel(provider, model, "ORRERY_MODEL")
+
+  const baseURL = (provider.baseUrlEnv ? env[provider.baseUrlEnv]?.trim() : undefined) || provider.defaultBaseUrl
 
   return {
+    provider: provider.id,
     apiKey,
     model,
-    baseURL: env.DEEPSEEK_BASE_URL?.trim() || undefined,
+    ...(baseURL ? { baseURL } : {}),
     timeoutMs: positiveInt(env.ORRERY_MODEL_TIMEOUT_MS, 30_000),
     maxRetries: positiveInt(env.ORRERY_MODEL_MAX_RETRIES, 2),
-  }
-}
-
-/** Nothing may become an env-selected model id without going through this. */
-function assertModelId(model: string, source: string): void {
-  if (RETIRED_MODELS.includes(model)) {
-    throw new Error(
-      `${source}="${model}" was retired by DeepSeek on 2026-07-24; use deepseek-v4-flash or deepseek-v4-pro`,
-    )
   }
 }
 
@@ -64,13 +44,20 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
-export function createChatModel(config: ModelConfig): ChatDeepSeek {
+/**
+ * The lead's model: a vendor that can call tools, or nothing.
+ *
+ * Returning `BaseChatModel` instead of a vendor class is the point of the
+ * registry. The graph, the distiller and the panel each took the concrete type -
+ * and the panel took it as a *parameter default*, which is how adding a second
+ * provider used to break silently instead of loudly.
+ */
+export function createChatModel(config: ModelConfig): BaseChatModel {
   const model = buildModel(config)
 
-  // The adapter publishes what each id can actually do. Asking before the
-  // first turn turns a silent tool-less answer into a startup error.
-  const profile = model.profile
-  if (profile?.toolCalling !== true) {
+  // Asked of the built instance, so the answer comes from the adapter that will
+  // serve the request rather than from a table someone forgot to update.
+  if (!resolveProvider(config.provider).capabilities(model).toolCalling) {
     throw new Error(`model ${config.model} does not advertise tool calling`)
   }
 
@@ -84,20 +71,12 @@ export function createChatModel(config: ModelConfig): ChatDeepSeek {
  * reference model that cannot call tools is still a usable second opinion, and
  * rejecting it would shrink the panel for no safety gain.
  */
-export function createAnswerModel(config: ModelConfig): ChatDeepSeek {
+export function createAnswerModel(config: ModelConfig): BaseChatModel {
   return buildModel(config)
 }
 
-function buildModel(config: ModelConfig): ChatDeepSeek {
-  return new ChatDeepSeek({
-    model: config.model,
-    apiKey: config.apiKey,
-    ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
-    ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
-    timeout: config.timeoutMs,
-    maxRetries: config.maxRetries,
-    streaming: true,
-  })
+function buildModel(config: ModelConfig): BaseChatModel {
+  return resolveProvider(config.provider).build(config)
 }
 
 /**
@@ -116,23 +95,26 @@ export interface MoaLineup {
   aggregator: MoaRoleConfig
 }
 
-const DEFAULT_REFERENCES = ["deepseek-v4-flash", "deepseek-v4-pro"]
-
 /**
- * The default panel stays inside one provider on purpose. Adding a second
- * vendor would send the same conversation text somewhere new, which is a wider
- * data flow than the user agreed to by configuring a key - so that has to be an
- * explicit `ORRERY_MOA_REFERENCES`, never a default.
+ * The panel stays inside one provider on purpose: adding a second vendor would
+ * send the same conversation text somewhere new, which is a wider data flow than
+ * the single key the user configured agreed to. So the provider comes from
+ * `ORRERY_PROVIDER` and its own credential, and these lists choose models inside
+ * it - never a destination. That is also why `consult_panel` may keep a `read`
+ * risk floor: no value in this file can point the panel at a new one.
  */
 export function readMoaLineup(env: NodeJS.ProcessEnv = process.env): MoaLineup | undefined {
   if (env.ORRERY_MOA?.trim() === "0") return undefined
 
   const base = readModelConfig(env)
+  const provider = resolveProvider(base.provider)
   const configured = splitList(env.ORRERY_MOA_REFERENCES)
-  const references = (configured.length > 0 ? configured : DEFAULT_REFERENCES).map((model, index) => {
+  const models = configured.length > 0 ? configured : provider.defaultReferences
+
+  const references = models.map((model, index) => {
     // A retired id in the panel would not fail at startup, it would fail when
     // the lead first asks for a second opinion - the trap this check exists for.
-    assertModelId(model, "ORRERY_MOA_REFERENCES")
+    assertUsableModel(provider, model, "ORRERY_MOA_REFERENCES")
     return {
       profileId: model,
       config: { ...base, model },
@@ -140,8 +122,8 @@ export function readMoaLineup(env: NodeJS.ProcessEnv = process.env): MoaLineup |
     }
   })
 
-  const aggregatorModel = env.ORRERY_MOA_AGGREGATOR?.trim() || "deepseek-v4-pro"
-  assertModelId(aggregatorModel, "ORRERY_MOA_AGGREGATOR")
+  const aggregatorModel = env.ORRERY_MOA_AGGREGATOR?.trim() || provider.defaultAggregator
+  assertUsableModel(provider, aggregatorModel, "ORRERY_MOA_AGGREGATOR")
 
   return {
     references,

@@ -27,6 +27,8 @@ import type { HarnessConfig } from "../config"
 const SETUP_MESSAGES: Record<LeadUnavailability, string> = {
   "no-provider-key":
     "还没有配置模型 key，所以我无法回答。请在左侧「配置」里填入 DeepSeek API key 并保存，保存后 harness 会自动重启。",
+  "unknown-provider":
+    "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。可用的供应商名写在 logs/sidecar.log 里。",
   "no-context-store":
     "外置上下文存储没能打开，所以我无法回答。这通常是应用数据目录不可写或被其它进程占用，请检查后重启应用。",
   "startup-failed":

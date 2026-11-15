@@ -54,8 +54,12 @@ describe("readModelConfig", () => {
 
 describe("createChatModel", () => {
   it("builds a streaming chat model for the configured id", () => {
-    const model = createChatModel(readModelConfig({ DEEPSEEK_API_KEY: "test-key" }))
+    const config = readModelConfig({ DEEPSEEK_API_KEY: "test-key" })
+    // Cast, not a signature: the neutral return is the point of the registry, so
+    // only a provider's own test may reach for a vendor class.
+    const model = createChatModel(config) as ChatDeepSeek
 
+    expect(config.provider).toBe("deepseek")
     expect(model).toBeInstanceOf(ChatDeepSeek)
     expect(model.model).toBe("deepseek-v4-flash")
   })

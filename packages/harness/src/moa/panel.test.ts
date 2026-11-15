@@ -52,12 +52,12 @@ function recordedModel(
 
 const lineup = {
   references: [
-    { profileId: "ref-a", config: { apiKey: "k", model: "ref-a", timeoutMs: 1, maxRetries: 0 }, persona: "PERSONA-A" },
-    { profileId: "ref-b", config: { apiKey: "k", model: "ref-b", timeoutMs: 1, maxRetries: 0 }, persona: "PERSONA-B" },
+    { profileId: "ref-a", config: { provider: "deepseek", apiKey: "k", model: "ref-a", timeoutMs: 1, maxRetries: 0 }, persona: "PERSONA-A" },
+    { profileId: "ref-b", config: { provider: "deepseek", apiKey: "k", model: "ref-b", timeoutMs: 1, maxRetries: 0 }, persona: "PERSONA-B" },
   ],
   aggregator: {
     profileId: "agg",
-    config: { apiKey: "k", model: "agg", timeoutMs: 1, maxRetries: 0 },
+    config: { provider: "deepseek", apiKey: "k", model: "agg", timeoutMs: 1, maxRetries: 0 },
     persona: "AGGREGATE",
   },
 }

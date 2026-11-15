@@ -19,8 +19,10 @@ import { defaultPolicy } from "../permissions/defaults"
 import {
   createChatModel,
   MissingProviderKey,
+  providerIds,
   readModelConfig,
   readMoaLineup,
+  UnknownProvider,
   type ModelConfig,
 } from "../models/registry"
 import { createMoaPanel } from "../moa/panel"
@@ -85,7 +87,7 @@ function askHuman(request: ApprovalRequest): ApprovalDecision {
  * The server turns this into what the user reads, so the wording lives in one
  * place and the cause stays comparable across logs, tests and languages.
  */
-export type LeadUnavailability = "no-provider-key" | "no-context-store" | "startup-failed"
+export type LeadUnavailability = "no-provider-key" | "unknown-provider" | "no-context-store" | "startup-failed"
 
 export interface HarnessServices {
   lead: LeadRuntime | null
@@ -239,6 +241,21 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       }
     }
 
+    if (error instanceof UnknownProvider) {
+      // A name that is not registered is a typo in a configuration file, not a
+      // broken build, and the list of what *is* registered is the whole answer.
+      log.warn("lead agent disabled: unknown provider", { detail: error.message, known: providerIds() })
+      return {
+        lead: null,
+        leadUnavailable: "unknown-provider",
+        listThreads,
+        durable,
+        checkpoints,
+        removeThread,
+        contextStats,
+      }
+    }
+
     log.error("lead agent disabled", { detail: String(error) })
     return {
       lead: null,
@@ -299,6 +316,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
 
     log.info("lead agent enabled", {
       model: modelConfig.model,
+      provider: modelConfig.provider,
       tools: registry.list().map((tool) => tool.name),
       workspaceRoots: config.workspaceRoots,
       contextStore: { database: contextDatabase, cwd, distiller: Boolean(distiller), ...offload },

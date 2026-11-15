@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { emptyCheckpoint } from "@langchain/langgraph"
 import { createApp } from "./app"
 import { ContextStore } from "../context/store"
@@ -319,6 +319,29 @@ describe("thread listing endpoint", () => {
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toMatchObject({ threads: [], durable: false })
+  })
+})
+
+describe("the lead agent when the harness has no key", () => {
+  it("names what is missing instead of leaving the page blank", async () => {
+    // Stubbed rather than assumed: a machine with DEEPSEEK_API_KEY exported
+    // would otherwise take the configured path, and the failure this guards -
+    // an unregistered agent name, a React mount that throws, a white window -
+    // is exactly what a fresh install hits.
+    vi.stubEnv("DEEPSEEK_API_KEY", "")
+    const noKey = createApp(config())
+    vi.unstubAllEnvs()
+
+    const response = await noKey.request("/copilotkit/agent/lead/run", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: runBody("你好"),
+    })
+
+    expect(response.status).toBe(200)
+    const stream = await response.text()
+    expect(stream).toContain("TEXT_MESSAGE_CONTENT")
+    expect(stream).toContain("还没有配置模型 key")
   })
 })
 

@@ -8,12 +8,47 @@ import type { Context } from "hono"
 import { EchoAgent } from "../agents/echo"
 import { LeadAgent } from "../agents/lead-agent"
 import { tryCreateHarness } from "../graph/bootstrap"
+import type { LeadUnavailability } from "../graph/bootstrap"
+import type { LeadRuntime } from "../graph/lead"
 import { ResumePoints } from "./resume-points"
 import { LiveRuns } from "./live-runs"
 import { API_BASE_PATH, COPILOT_BASE_PATH, ERROR_CODES, PROTOCOL_VERSION, SERVICE_NAME } from "@orrery/shared"
 import type { ThreadDeleteResponse } from "@orrery/shared"
 import type { AbstractAgent } from "@ag-ui/client"
 import type { HarnessConfig } from "../config"
+
+/**
+ * What the user reads when the harness has no agent to answer with.
+ *
+ * Kept as one map from the cause code rather than prose at the throw site, so a
+ * missing key, an unwritable data directory and a failed startup are not
+ * collapsed into one unhelpful "agent unavailable".
+ */
+const SETUP_MESSAGES: Record<LeadUnavailability, string> = {
+  "no-provider-key":
+    "还没有配置模型 key，所以我无法回答。请在左侧「配置」里填入 DeepSeek API key 并保存，保存后 harness 会自动重启。",
+  "no-context-store":
+    "外置上下文存储没能打开，所以我无法回答。这通常是应用数据目录不可写或被其它进程占用，请检查后重启应用。",
+  "startup-failed":
+    "harness 没能完成启动，所以我无法回答。原因写在应用数据目录下的 logs/sidecar.log 里。",
+}
+
+/**
+ * A lead agent that cannot answer anything, but still answers.
+ *
+ * The alternative is an unregistered agent name, and that is a blank window:
+ * the failure is invisible, the sidebar never mounts, and the one screen that
+ * could fix it is unreachable. Streaming a sentence that names the missing part
+ * keeps every other feature of the app - history, checkpoints, the settings
+ * panel - on screen while it is being fixed.
+ */
+function unavailableRuntime(reason: LeadUnavailability): LeadRuntime {
+  const message = SETUP_MESSAGES[reason]
+
+  return async function* () {
+    yield { kind: "text", delta: message }
+  }
+}
 
 export function createApp(config: HarnessConfig): Hono {
   const agents: Record<string, AbstractAgent> = {
@@ -23,11 +58,26 @@ export function createApp(config: HarnessConfig): Hono {
     default: new EchoAgent(),
   }
 
-  const { lead: leadRuntime, listThreads, removeThread, contextStats, durable, checkpoints } =
-    tryCreateHarness(config)
+  const {
+    lead: leadRuntime,
+    leadUnavailable,
+    listThreads,
+    removeThread,
+    contextStats,
+    durable,
+    checkpoints,
+  } = tryCreateHarness(config)
   const resumePoints = new ResumePoints()
   const liveRuns = new LiveRuns()
-  if (leadRuntime) agents.lead = new LeadAgent(leadRuntime, resumePoints, liveRuns)
+  // Registered even when the harness could not build an agent. The webview binds
+  // to `lead` by name, and CopilotKit throws during mount when that name is
+  // missing - which a fresh install hit as a blank window, because the panel for
+  // entering the missing key lives inside the page that could not render.
+  agents.lead = new LeadAgent(
+    leadRuntime ?? unavailableRuntime(leadUnavailable ?? "startup-failed"),
+    resumePoints,
+    liveRuns,
+  )
 
   const runtime = new CopilotRuntime({
     agents,

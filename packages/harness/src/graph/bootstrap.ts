@@ -79,8 +79,24 @@ function askHuman(request: ApprovalRequest): ApprovalDecision {
  * missing key is a configuration state, not a crash. The echo agent stays
  * registered either way.
  */
+/**
+ * Why the lead agent could not be built, as a code rather than a sentence.
+ *
+ * The server turns this into what the user reads, so the wording lives in one
+ * place and the cause stays comparable across logs, tests and languages.
+ */
+export type LeadUnavailability = "no-provider-key" | "no-context-store" | "startup-failed"
+
 export interface HarnessServices {
   lead: LeadRuntime | null
+  /**
+   * Why the lead agent is absent, or null when it exists.
+   *
+   * The server needs this and the log line does not: a webview bound to an agent
+   * that was never registered throws on mount and shows a blank window, so the
+   * absence has to be answered with something the user can read and act on.
+   */
+  leadUnavailable: LeadUnavailability | null
   /**
    * Reads what is already stored, which needs no permission to call a model - so
    * this works with no key at all. Empty when the checkpoint database would not
@@ -212,10 +228,27 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   } catch (error) {
     if (error instanceof MissingProviderKey) {
       log.warn("lead agent disabled: no provider key", { detail: error.message })
-    } else {
-      log.error("lead agent disabled", { detail: String(error) })
+      return {
+        lead: null,
+        leadUnavailable: "no-provider-key",
+        listThreads,
+        durable,
+        checkpoints,
+        removeThread,
+        contextStats,
+      }
     }
-    return { lead: null, listThreads, durable, checkpoints, removeThread, contextStats }
+
+    log.error("lead agent disabled", { detail: String(error) })
+    return {
+      lead: null,
+      leadUnavailable: "startup-failed",
+      listThreads,
+      durable,
+      checkpoints,
+      removeThread,
+      contextStats,
+    }
   }
 
   if (!store) {
@@ -223,7 +256,15 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     // names `search_conclusions`, so an agent running without the store would
     // point the user at an index that cannot exist.
     log.error("lead agent disabled: context store unavailable")
-    return { lead: null, listThreads, durable, checkpoints, removeThread, contextStats }
+    return {
+      lead: null,
+      leadUnavailable: "no-context-store",
+      listThreads,
+      durable,
+      checkpoints,
+      removeThread,
+      contextStats,
+    }
   }
 
   try {
@@ -271,6 +312,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         checkpointer,
         context: { store, cwd, coverage, ...(distiller ? { distiller } : {}), ...offload },
       }),
+      leadUnavailable: null,
       listThreads,
       durable,
       checkpoints,
@@ -279,6 +321,14 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     }
   } catch (error) {
     log.error("lead agent disabled", { detail: String(error) })
-    return { lead: null, listThreads, durable, checkpoints, removeThread, contextStats }
+    return {
+      lead: null,
+      leadUnavailable: "startup-failed",
+      listThreads,
+      durable,
+      checkpoints,
+      removeThread,
+      contextStats,
+    }
   }
 }

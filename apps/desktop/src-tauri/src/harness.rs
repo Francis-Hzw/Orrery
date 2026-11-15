@@ -58,7 +58,12 @@ pub struct Sidecar {
 /// exists. That is not tidiness: a pipe nobody reads fills, and the writer
 /// blocks - so a sidecar that logs more than a few kilobytes before the
 /// handshake would hang with a healthy-looking process and no window.
-pub fn start(resources: &Path, settings: &Settings, log_path: &Path) -> Result<Sidecar, String> {
+///
+/// The settings are read here, on every attempt, rather than handed in: the
+/// panel writes them at runtime, and a supervisor holding a copy would restart a
+/// configuration the user has already changed.
+pub fn start(resources: &Path, app_data: &Path, log_path: &Path) -> Result<Sidecar, String> {
+    let settings = Settings::load(app_data)?;
     let resources = windows_usable(resources.to_path_buf());
     let exe = resources.join("orrery-harness.exe");
     let script = resources.join("server.mjs");
@@ -270,6 +275,7 @@ pub fn shutdown(child: &mut Child) {
 pub struct Supervisor {
     stopping: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
+    restart_requested: Arc<AtomicBool>,
 }
 
 /// How long between two looks at the child. Long enough that a live sidecar
@@ -292,20 +298,37 @@ impl Supervisor {
     pub fn launch(
         app: &AppHandle,
         resources: PathBuf,
-        settings: Settings,
+        app_data: PathBuf,
         log_path: PathBuf,
     ) -> Result<(Self, BootInfo), String> {
-        let Sidecar { info, child } = start(&resources, &settings, &log_path)?;
+        let Sidecar { info, child } = start(&resources, &app_data, &log_path)?;
 
         let stopping = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
+        let restart_requested = Arc::new(AtomicBool::new(false));
 
         thread::spawn({
-            let (stopping, stopped, app) = (Arc::clone(&stopping), Arc::clone(&stopped), app.clone());
-            move || watch(child, resources, settings, log_path, stopping, stopped, app)
+            let (stopping, stopped, restart_requested, app) = (
+                Arc::clone(&stopping),
+                Arc::clone(&stopped),
+                Arc::clone(&restart_requested),
+                app.clone(),
+            );
+            move || watch(child, resources, app_data, log_path, stopping, stopped, restart_requested, app)
         });
 
-        Ok((Self { stopping, stopped }, info))
+        Ok((Self { stopping, stopped, restart_requested }, info))
+    }
+
+    /// Brings the sidecar back with whatever is on disk now.
+    ///
+    /// The panel cannot apply a changed workspace or key by itself: those enter
+    /// the child's environment at spawn, and the graph holds the model it was
+    /// built with for the life of the process. So saving means restarting, and
+    /// saying so is better than a settings file that takes effect at some
+    /// undefined later point.
+    pub fn restart(&self) {
+        self.restart_requested.store(true, Ordering::SeqCst);
     }
 
     /// Stops the sidecar and waits until it is confirmed gone.
@@ -326,52 +349,65 @@ impl Supervisor {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn watch(
     mut child: Child,
     resources: PathBuf,
-    settings: Settings,
+    app_data: PathBuf,
     log_path: PathBuf,
     stopping: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
+    restart_requested: Arc<AtomicBool>,
     app: AppHandle,
 ) {
     let mut failures = 0usize;
 
     loop {
         let started = Instant::now();
-        let Some(status) = wait_for_exit(&mut child, &stopping, &stopped) else {
-            return;
+
+        let (intentional, mut reason) = match wait_for_exit(&mut child, &stopping, &stopped, &restart_requested) {
+            Waited::Closing => return,
+            // Asked for, so not a failure: it happens immediately and does not
+            // spend the crash budget. If the new configuration then fails to come
+            // up, the attempts after it are crashes like any other and back off.
+            Waited::Restarting => (true, "the settings changed".to_string()),
+            Waited::Exited(status) => (false, format!("the sidecar exited ({})", describe(&status))),
         };
 
-        if stopping.load(Ordering::SeqCst) {
-            stopped.store(true, Ordering::SeqCst);
-            return;
-        }
+        let mut immediate = intentional;
 
-        // A sidecar that ran for a while before dying is a fresh problem, not a
-        // continuation of the last crash loop, so it gets the budget back.
-        if started.elapsed() >= RESET_AFTER {
+        if intentional || started.elapsed() >= RESET_AFTER {
             failures = 0;
         }
 
-        let mut reason = format!("the sidecar exited ({})", describe(&status));
-
         loop {
-            let Some(delay) = BACKOFF.get(failures).copied() else {
-                note(&log_path, &format!("{reason}; giving up after {failures} restart attempts"));
-                stopped.store(true, Ordering::SeqCst);
-                return;
+            let delay = if immediate {
+                immediate = false;
+                Duration::ZERO
+            } else {
+                match BACKOFF.get(failures).copied() {
+                    Some(delay) => delay,
+                    None => {
+                        note(&log_path, &format!("{reason}; giving up after {failures} restart attempts"));
+                        stopped.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                }
             };
 
-            note(&log_path, &format!("{reason}; restarting in {}s", delay.as_secs()));
-            thread::sleep(delay);
+            if delay.is_zero() {
+                note(&log_path, &format!("{reason}; restarting now"));
+            } else {
+                note(&log_path, &format!("{reason}; restarting in {}s", delay.as_secs()));
+                thread::sleep(delay);
+            }
 
             if stopping.load(Ordering::SeqCst) {
                 stopped.store(true, Ordering::SeqCst);
                 return;
             }
 
-            match start(&resources, &settings, &log_path) {
+            match start(&resources, &app_data, &log_path) {
                 Ok(Sidecar { info, child: next }) => {
                     // The new endpoint and token have to be readable before the
                     // page reloads, or the reload asks the old port for the new
@@ -397,24 +433,42 @@ fn watch(
     }
 }
 
-/// Some until the child exits, `None` when the application asked it to stop.
-fn wait_for_exit(child: &mut Child, stopping: &AtomicBool, stopped: &AtomicBool) -> Option<ExitStatus> {
+/// Why the wait ended.
+enum Waited {
+    /// The process ended on its own.
+    Exited(ExitStatus),
+    /// The panel changed the settings, so this one was stopped deliberately.
+    Restarting,
+    /// The application is closing, and nothing follows.
+    Closing,
+}
+
+fn wait_for_exit(
+    child: &mut Child,
+    stopping: &AtomicBool,
+    stopped: &AtomicBool,
+    restart_requested: &AtomicBool,
+) -> Waited {
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
+            Ok(Some(status)) => return Waited::Exited(status),
             Ok(None) => {
                 if stopping.load(Ordering::SeqCst) {
                     shutdown(child);
                     stopped.store(true, Ordering::SeqCst);
-                    return None;
+                    return Waited::Closing;
+                }
+                if restart_requested.swap(false, Ordering::SeqCst) {
+                    shutdown(child);
+                    return Waited::Restarting;
                 }
                 thread::sleep(POLL);
             }
             // Nothing can be learned about a process this handle cannot query.
-            // Continuing to restart would be guessing, and the app is leaving.
+            // Continuing to restart would be guessing, so the app stops with it.
             Err(_) => {
                 stopped.store(true, Ordering::SeqCst);
-                return None;
+                return Waited::Closing;
             }
         }
     }

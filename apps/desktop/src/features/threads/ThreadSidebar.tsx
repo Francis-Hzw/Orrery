@@ -5,6 +5,7 @@ import { fetchThreads, deleteThread } from "../../lib/threads"
 import { useRunNonce } from "../../lib/useRunNonce"
 import { when } from "../../lib/format"
 import { ContextStatsPanel } from "../context/ContextStatsPanel"
+import { SettingsPanel } from "../settings/SettingsPanel"
 import { CheckpointTimeline } from "./CheckpointTimeline"
 import type { BootInfo } from "../../lib/boot"
 
@@ -100,6 +101,11 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
 
   return (
     <aside className="thread-panel">
+      {/* Above the conversation list, not below it: on a fresh install this is
+          the only part of the app that works, and a setup step at the bottom of
+          a scrolling column is a setup step nobody finds. */}
+      <SettingsPanel />
+
       <div className="thread-panel-head">
         <span className="thread-panel-title">会话</span>
         <div className="thread-panel-actions">

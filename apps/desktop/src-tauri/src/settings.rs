@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 /// Variables the shell sets itself, and drops from the settings file if it finds
 /// them there.
@@ -20,6 +21,9 @@ const RESERVED: &[&str] = &[
     "ORRERY_ALLOWED_ORIGINS",
 ];
 
+/// The one environment variable this app treats as a credential.
+const API_KEY: &str = "DEEPSEEK_API_KEY";
+
 /// Everything the packaged run needs that is not compiled in.
 pub struct Settings {
     /// Where the two databases live. Not inside the install directory: that is
@@ -31,6 +35,22 @@ pub struct Settings {
     /// directory the executable happens to sit in.
     pub workspace: PathBuf,
     pub extra_env: Vec<(String, String)>,
+}
+
+/// What the settings panel is allowed to know.
+///
+/// `has_key` rather than the key: putting the stored credential in a form field
+/// puts it in the DOM, in the webview's memory, and in the next screenshot, so
+/// that someone can read again something they never needed to read twice. The
+/// panel can set a key and forget one; it cannot show one.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    pub workspace: String,
+    pub has_key: bool,
+    /// Whether the file exists at all, which is what makes a first run
+    /// distinguishable from a configured app that happens to have no key.
+    pub configured: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -84,4 +104,88 @@ impl Settings {
             extra_env,
         })
     }
+}
+
+/// What the panel shows, without creating anything on the way.
+pub fn read_view(app_data: &Path) -> Result<SettingsView, String> {
+    let file = app_data.join("settings.json");
+    let exists = file.is_file();
+
+    let settings = Settings::load(app_data)?;
+    let has_key = settings
+        .extra_env
+        .iter()
+        .any(|(name, value)| name == API_KEY && !value.trim().is_empty());
+
+    Ok(SettingsView {
+        workspace: settings.workspace.to_string_lossy().to_string(),
+        has_key,
+        configured: exists,
+    })
+}
+
+/// Writes `<app data>/settings.json`.
+///
+/// `key` as `None` means "leave the stored one alone", not "remove it". The
+/// panel changes the workspace every time someone points the agent at another
+/// project, and making them retype the credential for that is how people end up
+/// keeping it in a note. An explicitly blank value is the one way to forget it.
+///
+/// Anything else in the file is preserved: it is the operator's file, and this
+/// function is not entitled to rewrite what it does not understand.
+pub fn write(
+    app_data: &Path,
+    workspace: Option<&str>,
+    key: Option<&str>,
+) -> Result<SettingsView, String> {
+    let file = app_data.join("settings.json");
+
+    let mut document: Value = match fs::read_to_string(&file) {
+        Ok(text) => serde_json::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(error) => return Err(format!("{}: {error}", file.display())),
+    };
+
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| format!("{} is not a JSON object", file.display()))?;
+
+    if let Some(path) = workspace.map(str::trim).filter(|path| !path.is_empty()) {
+        // A typo here would otherwise be silent: the directory gets created on
+        // the next start, and the agent spends its turn finding nothing in a
+        // project that was never chosen.
+        if !Path::new(path).is_dir() {
+            return Err(format!("that workspace is not a folder: {path}"));
+        }
+
+        root.insert("workspace".to_string(), json!(path));
+    }
+
+    if let Some(value) = key {
+        let value = value.trim();
+        let env = root
+            .entry("env")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| "settings.json has an env that is not an object".to_string())?;
+
+        if value.is_empty() {
+            env.remove(API_KEY);
+        } else {
+            env.insert(API_KEY.to_string(), json!(value));
+        }
+    }
+
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+
+    // Written through a temp file like everything else the app owns: this one
+    // holds the credential, and a half-written settings.json reads as "no key".
+    let temp = format!("{}.tmp", file.display());
+    let text = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
+    fs::write(&temp, text).map_err(|error| format!("{temp}: {error}"))?;
+    fs::rename(&temp, &file).map_err(|error| format!("{}: {error}", file.display()))?;
+
+    read_view(app_data)
 }

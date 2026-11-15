@@ -333,6 +333,97 @@ body,
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
+/* The setup block. Deliberately at the top of the column and never collapsed:
+   on a fresh install this is the only thing that makes the app usable. */
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.settings-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.settings-panel-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
+.settings-panel button {
+  padding: 0.15rem 0.5rem;
+  font: inherit;
+  font-size: 0.75rem;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.35rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.settings-line {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.settings-label {
+  flex: 0 0 auto;
+  opacity: 0.6;
+}
+
+/* Wrapped rather than ellipsised: a path cut at the end loses the project name,
+   which is the only part worth reading. */
+.settings-value {
+  overflow-wrap: anywhere;
+}
+
+.settings-line-warn .settings-value {
+  color: #c23b22;
+  font-weight: 600;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.settings-field input {
+  width: 100%;
+  padding: 0.3rem 0.4rem;
+  font: inherit;
+  font-size: 0.75rem;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.35rem;
+  background: transparent;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.settings-save {
+  font-weight: 600;
+}
+
 .context-panel {
   display: flex;
   flex-direction: column;

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the main Orrery window. Agent traffic goes over HTTP to the sidecar, not IPC, so this stays minimal.",
+  "description": "Permissions for the main Orrery window. Agent traffic goes over HTTP to the sidecar, not IPC, so this stays minimal: the one dialog is the folder picker that chooses the workspace.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:allow-open"]
 }

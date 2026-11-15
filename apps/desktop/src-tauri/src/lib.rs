@@ -4,14 +4,19 @@ mod settings;
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use boot::BootInfo;
 use harness::Supervisor;
-use settings::Settings;
+use settings::SettingsView;
 use tauri::path::BaseDirectory;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+/// Where the operator's settings live, so the two commands do not each work out
+/// the application data directory again.
+#[derive(Clone)]
+struct AppData(PathBuf);
 
 /// The endpoint the webview talks to, decided by the sidecar's handshake.
 ///
@@ -26,8 +31,35 @@ fn boot_info(state: State<'_, Mutex<BootInfo>>) -> Result<BootInfo, String> {
         .map_err(|_| "the endpoint state is poisoned".to_string())
 }
 
+/// What the settings panel shows. Never the key - see `SettingsView`.
+#[tauri::command]
+fn get_settings(state: State<'_, AppData>) -> Result<SettingsView, String> {
+    settings::read_view(&state.0)
+}
+
+/// Saves the settings and brings the sidecar back with them.
+///
+/// The restart is part of the command rather than something the panel asks for
+/// separately, because a saved-but-not-applied configuration is the state where
+/// people conclude the field they changed is broken.
+#[tauri::command]
+fn set_settings(
+    state: State<'_, AppData>,
+    supervisor: State<'_, Supervisor>,
+    workspace: Option<String>,
+    api_key: Option<String>,
+) -> Result<SettingsView, String> {
+    let view = settings::write(&state.0, workspace.as_deref(), api_key.as_deref())?;
+    supervisor.restart();
+    Ok(view)
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
+        // The folder picker is the only native dialog this app has, and it is
+        // here because "point the agent at a project" is not a question anyone
+        // should answer by typing an absolute path from memory.
+        .plugin(tauri_plugin_dialog::init())
         // The window is created here rather than in the config, and only after
         // the sidecar has reported its port. A window that opens first renders
         // against an endpoint that does not exist yet, and the user watches it
@@ -41,11 +73,6 @@ pub fn run() {
             std::fs::create_dir_all(&app_data)
                 .map_err(|error| format!("{}: {error}", app_data.display()))?;
 
-            let settings = match Settings::load(&app_data) {
-                Ok(loaded) => loaded,
-                Err(reason) => return Err(report(&app_data, &reason).into()),
-            };
-
             let resources = match app
                 .path()
                 .resolve("harness", BaseDirectory::Resource)
@@ -58,13 +85,14 @@ pub fn run() {
             let (supervisor, info) = match Supervisor::launch(
                 &app.handle().clone(),
                 resources,
-                settings,
+                app_data.clone(),
                 harness::log_path(&app_data),
             ) {
                 Ok(booted) => booted,
                 Err(reason) => return Err(report(&app_data, &reason).into()),
             };
 
+            app.manage(AppData(app_data));
             app.manage(Mutex::new(info));
             app.manage(supervisor);
 
@@ -76,7 +104,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![boot_info])
+        .invoke_handler(tauri::generate_handler![boot_info, get_settings, set_settings])
         .build(tauri::generate_context!())
         .expect("Orrery failed to start");
 

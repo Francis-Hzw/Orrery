@@ -85,11 +85,6 @@ body {
   letter-spacing: 0.02em;
 }
 
-.app-note {
-  font-size: var(--text-meta);
-  color: var(--ink-muted);
-}
-
 .app-body {
   display: grid;
   grid-template-columns: 18fr 62fr 20fr;

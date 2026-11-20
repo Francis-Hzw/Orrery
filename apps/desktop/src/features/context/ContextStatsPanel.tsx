@@ -69,29 +69,24 @@ function Stats({ stats }: { stats: ContextStats }) {
     stats.offloaded === 0 && stats.stored === 0 && stats.duplicateObservations === 0 && stats.dereferences === 0
 
   if (untouched) {
+    // No sentence here on purpose. A row of zeros is the fact; why it is zero -
+    // nothing large enough, or everything large still the newest view of its
+    // file and kept verbatim by protection - is not something this panel can
+    // tell apart, and an explanation of a cause it cannot see is worse than the
+    // bare number.
     return (
-      <>
-        <p className="stat-headline">
-          窗口里少放了 <strong>0</strong> token
-        </p>
-        <p className="note">
-          {/* Not "nothing was big enough to move out". Zeros also happen when every
-              large body is still the newest view of its file, and protection keeps
-              it verbatim - a different fact, and one this panel cannot tell apart
-              from the first. A status that explains a cause it cannot see is worse
-              than a status that reports the number. */}
-          这个会话还没有把正文搬出过窗口。
-        </p>
-      </>
+      <p className="stat-headline">
+        少放 <strong>0</strong> token
+      </p>
     )
   }
 
   return (
     <>
       <p className="stat-headline">
-        窗口里少放了约 <strong>{stats.tokensSaved.toLocaleString("zh-CN")}</strong> token
+        少放约 <strong>{stats.tokensSaved.toLocaleString("zh-CN")}</strong> token
       </p>
-      <p className="note">按字符估算，不是模型返回的计数。</p>
+      <p className="note">按字符估算</p>
 
       <dl className="kv">
         <dt>搬出正文</dt>
@@ -113,8 +108,6 @@ function Stats({ stats }: { stats: ContextStats }) {
         <dt>盲写</dt>
         <dd className={stats.blindWrites > 0 ? "kv-num is-warn" : "kv-num"}>{stats.blindWrites.toLocaleString("zh-CN")}</dd>
       </dl>
-
-      <p className="note">取回与摘要都算代价，不从节省里扣。</p>
     </>
   )
 }

@@ -67,8 +67,8 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
       if (result.runsAborted > 0) {
         setNotice(
           result.runsUnsettled > 0
-            ? `已请求停下 ${result.runsAborted} 个正在运行的 turn，但它没有在规定时间内确认退出，可能还会把这个会话写回列表。`
-            : `同时停下了 ${result.runsAborted} 个正在运行的 turn。`,
+            ? `已请求停下 ${result.runsAborted} 个 run，但它没确认退出，这个会话可能回到列表。`
+            : `同时停下了 ${result.runsAborted} 个 run。`,
         )
       }
 
@@ -91,15 +91,16 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
       open
     >
       <div className="thread-list">
-        {state.kind === "loading" ? <p className="empty">正在读取本地会话…</p> : null}
+        {state.kind === "loading" ? <p className="empty">正在读取…</p> : null}
+
         {state.kind === "error" ? <p className="warn">{state.message}</p> : null}
 
         {state.kind === "ready" && !state.durable ? (
-          <p className="warn">检查点数据库没能打开，历史无法读取。当前对话仍可继续，但关掉进程就不会留下记录。</p>
+          <p className="warn">检查点数据库打不开，历史不可读。</p>
         ) : null}
 
         {state.kind === "ready" && state.threads.length === 0 && state.durable ? (
-          <p className="empty">还没有留下记录的会话。</p>
+          <p className="empty">还没有会话。</p>
         ) : null}
 
         {failure ? <p className="warn">删除失败：{failure}</p> : null}
@@ -110,7 +111,7 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
             {confirming === thread.threadId ? (
               <div className="thread-confirm">
                 <span className="thread-confirm-text">删除这个会话？</span>
-                <span className="note">会一并清掉它的检查点与外置上下文里缓存的文件正文，关掉进程也找不回来。</span>
+                <span className="note">会清掉检查点与缓存正文，不可恢复。</span>
                 <div className="thread-confirm-actions">
                   <button
                     type="button"

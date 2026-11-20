@@ -25,8 +25,8 @@ export function ApprovalHost() {
             </span>
           </header>
 
-          <p className="approval-effect">{request?.summary ?? interrupt?.message ?? "(no effect described)"}</p>
-          <p className="approval-reason">{request?.reason ?? "the gates rated this call as needing a person"}</p>
+          <p className="approval-effect">{request?.summary ?? interrupt?.message ?? "（未描述影响）"}</p>
+          <p className="approval-reason">{request?.reason ?? "闸门判定这次调用需要人来看"}</p>
 
           {request?.preview ? (
             <pre className="approval-diff">

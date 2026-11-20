@@ -33,7 +33,6 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
       <div className="app-shell">
         <header className="app-header">
           <span className="app-title">Orrery</span>
-          <span className="app-note">会话已持久化 · 左侧时间线可回溯到任一步</span>
         </header>
         <div className="app-body">
           <LeftRail boot={boot} />

@@ -18,7 +18,7 @@ export function SubagentBoard() {
   return (
     <Disclosure title="子代理" count={panel?.seats.length ?? null} open>
       {panel === null ? (
-        <p className="empty">这次对话还没有用过评审小组。</p>
+        <p className="empty">还没有用过。</p>
       ) : (
         panel.seats.map((seat) => <Seat key={seat.branchId} seat={seat} />)
       )}

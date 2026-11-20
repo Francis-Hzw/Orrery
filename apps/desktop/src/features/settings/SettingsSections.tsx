@@ -24,7 +24,7 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
   if (!settings.supported) {
     return (
       <section className="panel">
-        <p className="note">浏览器开发模式下这些配置来自仓库的 .env，这里读不到也写不了。</p>
+        <p className="note">开发模式下配置来自仓库 .env，此处不可写。</p>
       </section>
     )
   }
@@ -32,7 +32,7 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
   if (settings.loading || !settings.view || !settings.providers) {
     return (
       <section className="panel">
-        <p className="empty">正在读取配置…</p>
+        <p className="empty">正在读取…</p>
       </section>
     )
   }
@@ -97,10 +97,10 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
             <dt>模型</dt>
             <dd>{providers.model}</dd>
             <dt>接口</dt>
-            <dd>{providers.toolCallingDeclared ? "已声明支持工具调用" : "按适配器发布的能力"}</dd>
+            <dd>{providers.toolCallingDeclared ? "已声明" : "未声明"}</dd>
           </dl>
           {active && !view.envKeys.includes(active.keyEnv) ? (
-            <p className="warn">这个供应商还没有 key，agent 不会回答。</p>
+            <p className="warn">该供应商还没有 key。</p>
           ) : null}
         </section>
       )}
@@ -257,7 +257,7 @@ function ModelSection({
               type="password"
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
-              placeholder={keyStored ? "已保存，留空表示不修改" : "粘贴 key"}
+              placeholder={keyStored ? "留空不修改" : "粘贴 key"}
               spellCheck={false}
               autoComplete="off"
             />
@@ -275,7 +275,7 @@ function ModelSection({
                 type="text"
                 value={baseUrl}
                 onChange={(event) => setBaseUrl(event.target.value)}
-                placeholder="留空表示不修改；网关常需指定"
+                placeholder="留空不修改"
                 spellCheck={false}
               />
               <span className="field-env">{draft.baseUrlEnv}</span>
@@ -283,7 +283,7 @@ function ModelSection({
           ) : null}
         </>
       ) : (
-        <p className="warn">这个供应商名没有注册，key 无处可写；请改回列表里的一个。</p>
+        <p className="warn">该供应商未注册，无法写 key。</p>
       )}
 
       <div className="field">
@@ -304,10 +304,10 @@ function ModelSection({
 
       <label className="check">
         <input type="checkbox" checked={toolCalling} onChange={(event) => setToolCalling(event.target.checked)} />
-        <span>该接口支持工具调用（适配器不认识的模型需要勾上）</span>
+        <span>该接口支持工具调用</span>
       </label>
 
-      <p className="note">保存会重启 harness，聊天窗会重置；已记录的会话仍在，点开即可继续。</p>
+      <p className="note">保存会重启 harness。</p>
 
       <div className="actions">
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>

@@ -118,7 +118,7 @@ export function CheckpointTimeline({
 
         {armed !== null ? (
           <p className="note">
-            下一条消息将从 <strong>#{stepOf(steps, armed)}</strong> 继续，之后的步骤仍保留可回。
+            下一条消息从 <strong>#{stepOf(steps, armed)}</strong> 继续
             <button type="button" className="btn btn-ghost" onClick={() => void clear()}>
               取消
             </button>
@@ -127,7 +127,7 @@ export function CheckpointTimeline({
 
         {refusal !== null ? <p className="warn">{refusal}</p> : null}
 
-        {steps !== null && steps.length === 0 ? <p className="empty">这个会话还没有记录到检查点。</p> : null}
+        {steps !== null && steps.length === 0 ? <p className="empty">还没有检查点。</p> : null}
 
         {steps !== null && steps.length > 0 ? (
           <ol className="steps">

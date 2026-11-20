@@ -24,14 +24,19 @@ import type { HarnessConfig } from "../config"
  * Kept as one map from the cause code rather than prose at the throw site, so a
  * missing key, an unwritable data directory and a failed startup are not
  * collapsed into one unhelpful "agent unavailable".
+ *
+ * The section names here are the ones the left rail actually shows. They used to
+ * send someone to 「配置」, which the redesign renamed - and a message pointing at
+ * a control that is not there is worse than no message, because it teaches the
+ * user that the app lies.
  */
 const SETUP_MESSAGES: Record<LeadUnavailability, string> = {
   "no-provider-key":
-    "还没有配置模型 key，所以我无法回答。请在左侧「配置」里填入 DeepSeek API key 并保存，保存后 harness 会自动重启。",
+    "还没有配置模型 key，所以我无法回答。请在左侧「管理模型」里填上该供应商的 API key 并保存，保存后 harness 会自动重启。",
   "unknown-provider":
-    "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。可用的供应商名写在 logs/sidecar.log 里。",
+    "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。请在左侧「管理模型」里改回可用的一个；名单也写在 logs/sidecar.log 里。",
   "model-cannot-drive-tools":
-    "当前选的模型不能驱动工具（或它的 endpoint 没有公开能力信息），所以我无法回答。换一个模型，或在确认它支持工具调用后设 ORRERY_MODEL_TOOL_CALLING=1。",
+    "当前选的模型不能驱动工具（或它的 endpoint 没有公开能力信息），所以我无法回答。请在左侧「管理模型」里勾上「该接口支持工具调用」（ORRERY_MODEL_TOOL_CALLING=1），或换一个模型。",
   "no-context-store":
     "外置上下文存储没能打开，所以我无法回答。这通常是应用数据目录不可写或被其它进程占用，请检查后重启应用。",
   "startup-failed":

@@ -2,10 +2,19 @@ import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2"
 import "@copilotkit/react-core/v2/styles.css"
 import { COPILOT_BASE_PATH } from "@orrery/shared"
 import { ApprovalHost } from "../approvals/ApprovalHost"
-import { ThreadSidebar } from "../threads/ThreadSidebar"
+import { LeftRail } from "../shell/LeftRail"
+import { RightRail } from "../shell/RightRail"
 import { moaBranchRenderer } from "../moa/BranchActivityRow"
 import type { BootInfo } from "../../lib/boot"
 
+/**
+ * Three columns: what to do and where, the conversation, and what is running.
+ *
+ * The header used to claim "DeepSeek lead agent". That was a string, not a
+ * state - after the provider registry it could sit there saying DeepSeek while
+ * a gateway answered. What is in effect is now read from the harness and shown
+ * where it is configured, and the header keeps only what is always true.
+ */
 export function ChatShell({ boot }: { boot: BootInfo }) {
   return (
     <CopilotKit
@@ -24,14 +33,15 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
       <div className="app-shell">
         <header className="app-header">
           <span className="app-title">Orrery</span>
-          <span className="app-note">DeepSeek lead agent · 会话已持久化 · 左侧时间线可回溯到任一步</span>
+          <span className="app-note">会话已持久化 · 左侧时间线可回溯到任一步</span>
         </header>
         <div className="app-body">
-          <ThreadSidebar boot={boot} />
-          <main className="app-chat">
+          <LeftRail boot={boot} />
+          <main className="stage">
             <CopilotChat />
             <ApprovalHost />
           </main>
+          <RightRail boot={boot} />
         </div>
       </div>
     </CopilotKit>

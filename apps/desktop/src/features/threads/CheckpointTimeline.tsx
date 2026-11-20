@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import type { CheckpointState, CheckpointSummary } from "@orrery/shared"
 import { fetchCheckpointState, fetchCheckpoints, fetchResumePoint, setResumePoint } from "../../lib/threads"
 import { when } from "../../lib/format"
+import { Disclosure } from "../shell/Disclosure"
 import type { BootInfo } from "../../lib/boot"
 
 /**
@@ -10,7 +11,9 @@ import type { BootInfo } from "../../lib/boot"
  * Continuing from a step is not a rewind: the next message runs against that
  * checkpoint and the graph writes children of it, so the steps after the chosen
  * one stay in the file and remain reachable. The banner therefore says where
- * the *next message* goes, not where the conversation "is".
+ * the *next message* goes, not where the conversation "is" - and 取消 next to
+ * it is the escape hatch, because an armed fork that cannot be un-armed is a
+ * trap the user set by clicking once.
  */
 export function CheckpointTimeline({
   boot,
@@ -47,7 +50,10 @@ export function CheckpointTimeline({
 
     // Both in one shot: the list without the armed point would render a banner
     // that disagrees with the button states next to it.
-    Promise.all([fetchCheckpoints(boot, threadId, controller.signal), fetchResumePoint(boot, threadId, controller.signal)])
+    Promise.all([
+      fetchCheckpoints(boot, threadId, controller.signal),
+      fetchResumePoint(boot, threadId, controller.signal),
+    ])
       .then(([list, point]) => {
         setSteps(list.checkpoints)
         setArmed(point)
@@ -102,80 +108,84 @@ export function CheckpointTimeline({
   const onPath = steps === null ? emptyPath : currentPath(steps)
 
   return (
-    <section className="timeline">
-      <div className="thread-panel-head">
-        <span className="thread-panel-title">时间线</span>
-        <button type="button" onClick={() => setReload((value) => value + 1)}>
-          刷新
-        </button>
-      </div>
+    <Disclosure
+      title="时间线"
+      count={steps?.length ?? null}
+      onRefresh={() => setReload((value) => value + 1)}
+    >
+      {failure !== null ? <p className="warn">{failure}</p> : null}
+      {steps === null && failure === null ? <p className="empty">正在读取…</p> : null}
 
-      {failure !== null && <p className="thread-error">{failure}</p>}
-      {steps === null && failure === null && <p className="thread-note">正在读取检查点…</p>}
+        {armed !== null ? (
+          <p className="note">
+            下一条消息将从 <strong>#{stepOf(steps, armed)}</strong> 继续，之后的步骤仍保留可回。
+            <button type="button" className="btn btn-ghost" onClick={() => void clear()}>
+              取消
+            </button>
+          </p>
+        ) : null}
 
-      {armed !== null && (
-        <p className="timeline-armed">
-          下一条消息将从 <strong>#{stepOf(steps, armed)}</strong> 继续，之后的步骤仍保留可回。
-          <button type="button" onClick={() => void clear()}>
-            取消
-          </button>
-        </p>
-      )}
+        {refusal !== null ? <p className="warn">{refusal}</p> : null}
 
-      {refusal !== null && <p className="thread-error">{refusal}</p>}
+        {steps !== null && steps.length === 0 ? <p className="empty">这个会话还没有记录到检查点。</p> : null}
 
-      {steps !== null && steps.length === 0 && <p className="thread-note">这个会话还没有记录到检查点。</p>}
+        {steps !== null && steps.length > 0 ? (
+          <ol className="steps">
+            {steps.map((step) => (
+              <li key={step.checkpointId}>
+                <button
+                  type="button"
+                  className={stepClasses(step, onPath, armed)}
+                  onClick={() => setOpenId(openId === step.checkpointId ? null : step.checkpointId)}
+                >
+                  <span className="step-main">
+                    #{step.step} · {step.source} · …{step.checkpointId.slice(-5)}
+                  </span>
+                  <span className="step-meta">
+                    {when(step.ts)}
+                    {step.ts.length > 0 ? " · " : ""}
+                    {step.writes > 0 ? `${step.writes} 项写入` : ""}
+                    {!onPath.has(step.checkpointId) ? " · 其他分支" : ""}
+                    {step.checkpointId === armed ? " · ← 从这里继续" : ""}
+                  </span>
+                </button>
 
-      {steps !== null && steps.length > 0 && (
-        <ol className="timeline-list">
-          {steps.map((step) => (
-            <li key={step.checkpointId}>
-              <button type="button" className="timeline-row" onClick={() => setOpenId(openId === step.checkpointId ? null : step.checkpointId)}>
-                <span className="timeline-row-main">
-                  #{step.step} · {step.source} · …{step.checkpointId.slice(-5)}
-                </span>
-                <span className="timeline-row-meta">
-                  {when(step.ts)} {step.ts.length > 0 && "· "}
-                  {step.writes > 0 && `${step.writes} 项写入`}
-                  {!onPath.has(step.checkpointId) && " · 其他分支"}
-                  {step.checkpointId === armed && " · ← 从这里继续"}
-                </span>
-              </button>
-
-              {openId === step.checkpointId && (
-                <div className="timeline-detail">
-                  {state === null ? (
-                    <p className="thread-note">读取中…</p>
-                  ) : (
-                    <>
-                      <p className="thread-note">
-                        {state.messageCount} 条消息 · {when(state.ts)}
-                      </p>
-                      <ul className="timeline-messages">
-                        {state.messages.map((message, index) => (
-                          <li key={`${step.checkpointId}-${index}`}>
-                            <span className="timeline-msg-kind">{message.kind}</span>
-                            <span className="timeline-msg-text">
-                              {message.text || "（空）"}
-                              {message.toolCalls.length > 0 && ` → ${message.toolCalls.join(", ")}`}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      {step.checkpointId !== armed && (
-                        <button type="button" className="timeline-fork" onClick={() => void arm(step.checkpointId)}>
-                          从这里继续
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
+                {openId === step.checkpointId ? (
+                  <div className="step-detail">
+                    {state === null ? (
+                      <p className="empty">读取中…</p>
+                    ) : (
+                      <>
+                        <p className="note">
+                          {state.messageCount} 条消息 · {when(state.ts)}
+                        </p>
+                        <ul className="step-messages">
+                          {state.messages.map((message, index) => (
+                            <li className="step-msg" key={`${step.checkpointId}-${index}`}>
+                              <span className="step-msg-kind">{message.kind}</span>
+                              <span className="step-msg-text">
+                                {message.text || "（空）"}
+                                {message.toolCalls.length > 0 ? ` → ${message.toolCalls.join(", ")}` : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {step.checkpointId !== armed ? (
+                          <div className="actions">
+                            <button type="button" className="btn btn-primary" onClick={() => void arm(step.checkpointId)}>
+                              从这里继续
+                            </button>
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        ) : null}
+    </Disclosure>
   )
 }
 
@@ -189,7 +199,8 @@ export function CheckpointTimeline({
  */
 const emptyPath = new Set<string>()
 
-function currentPath(steps: CheckpointSummary[]): Set<string> {  const byId = new Map(steps.map((step) => [step.checkpointId, step]))
+function currentPath(steps: CheckpointSummary[]): Set<string> {
+  const byId = new Map(steps.map((step) => [step.checkpointId, step]))
   const path = new Set<string>()
 
   let cursor = steps[0]
@@ -199,6 +210,14 @@ function currentPath(steps: CheckpointSummary[]): Set<string> {  const byId = ne
   }
 
   return path
+}
+
+/** Off-path and armed are carried by class as well as text, never by colour. */
+function stepClasses(step: CheckpointSummary, onPath: Set<string>, armed: string | null): string {
+  const classes = ["step-row"]
+  if (!onPath.has(step.checkpointId)) classes.push("step-offpath")
+  if (step.checkpointId === armed) classes.push("step-armed")
+  return classes.join(" ")
 }
 
 function stepOf(steps: CheckpointSummary[] | null, checkpointId: string): string {

@@ -6,6 +6,10 @@ import type { ApprovalRequest } from "@orrery/shared"
  * happen. `metadata` carries the harness `ApprovalRequest`, whose `summary` is
  * the resolved path or command line rather than the model's paraphrase of it,
  * and whose `preview` is the line diff the tool computed before anything ran.
+ *
+ * Both buttons are one click and neither is the default: the card is not a
+ * dialog that Enter dismisses, because approving a write should take an
+ * intention rather than a reflex.
  */
 export function ApprovalHost() {
   useInterrupt({
@@ -13,8 +17,8 @@ export function ApprovalHost() {
       const request = interrupt?.metadata as unknown as ApprovalRequest | undefined
 
       return (
-        <div className="approval-card" role="alertdialog" aria-label="需要你的确认">
-          <header>
+        <div className="approval" role="alertdialog" aria-label="需要你的确认">
+          <header className="approval-head">
             <span className="approval-tool">{request?.toolName ?? interrupt?.reason ?? "工具调用"}</span>
             <span className={`approval-level approval-level-${request?.level ?? "unknown"}`}>
               {request?.level ?? "unknown"}
@@ -36,11 +40,11 @@ export function ApprovalHost() {
 
           {request?.args ? <pre className="approval-args">{JSON.stringify(request.args, null, 2)}</pre> : null}
 
-          <footer>
-            <button className="approval-deny" onClick={() => void resolve({ outcome: "deny", note: "denied in the app" })}>
+          <footer className="approval-foot">
+            <button className="btn" onClick={() => void resolve({ outcome: "deny", note: "denied in the app" })}>
               拒绝
             </button>
-            <button className="approval-allow" onClick={() => void resolve({ outcome: "allow" })}>
+            <button className="btn btn-primary" onClick={() => void resolve({ outcome: "allow" })}>
               允许这一次
             </button>
           </footer>

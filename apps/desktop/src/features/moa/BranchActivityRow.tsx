@@ -1,5 +1,8 @@
+import { useEffect } from "react"
 import type { ReactActivityMessageRenderer } from "@copilotkit/react-core/v2"
 import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } from "@orrery/shared"
+import { counted, seconds } from "../../lib/format"
+import { recordBranch } from "./activityStore"
 
 /**
  * One row per MoA seat, updated in place as that branch streams.
@@ -8,9 +11,17 @@ import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } fr
  * failed is named as failed rather than disappearing: an aggregator that quietly
  * merged two opinions instead of three is a difference the user is entitled to
  * see while it happens, not only in the result.
+ *
+ * The same report is mirrored into the seat board on the right. That is a
+ * duplicate of the *value*, never of the decision about how to say it - both
+ * surfaces call the same formatters, so they cannot drift.
  */
 export function BranchActivityRow({ content }: { content: MoaBranchContent }): React.ReactElement {
   const label = content.role === "aggregator" ? "汇总" : content.profileId
+
+  useEffect(() => {
+    recordBranch(content)
+  }, [content])
 
   return (
     <div className={`moa-branch moa-branch-${content.status}`}>
@@ -23,14 +34,6 @@ export function BranchActivityRow({ content }: { content: MoaBranchContent }): R
       </span>
     </div>
   )
-}
-
-function counted(chars: number): string {
-  return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`
-}
-
-function seconds(ms: number | undefined): string {
-  return ms === undefined ? "" : ` · ${(ms / 1000).toFixed(1)}s`
 }
 
 /**

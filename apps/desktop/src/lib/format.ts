@@ -9,3 +9,16 @@ export function when(iso: string): string {
     ? at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
     : at.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" })
 }
+
+/**
+ * Characters the harness actually counted for one MoA seat. Shared because the
+ * transcript row and the seat board show the same number, and two formatters
+ * would be two ways for it to start looking different.
+ */
+export function counted(chars: number): string {
+  return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`
+}
+
+export function seconds(ms: number | undefined): string {
+  return ms === undefined ? "" : ` · ${(ms / 1000).toFixed(1)}s`
+}

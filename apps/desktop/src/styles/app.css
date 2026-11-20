@@ -1,6 +1,42 @@
+/* ---------------------------------------------------------------------------
+   Orrery - design tokens
+
+   One palette, one radius, three type sizes, one accent. The accent is spent
+   only on things that are interactive or currently in effect, because a
+   minimalist UI that uses colour for decoration stops being able to use it for
+   state - and state is the thing this app has to show (which model is live,
+   which conversation is open, which seat is still running).
+
+   Nothing here is colour-only: active rows also change weight, warnings also
+   change text, and every status dot sits next to a word.
+--------------------------------------------------------------------------- */
+
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --bg: #f5f5f5;
+  --panel: #fcfcfb;
+  --panel-inset: #f0f0ee;
+  --line: #e3e3e0;
+  --line-strong: #d2d2ce;
+  --ink: #2b2b28;
+  --ink-muted: #6e6e68;
+  --ink-faint: #9a9a93;
+  --accent: #3860a8;
+  --danger: #b03a24;
+  --ok: #2f7d32;
+
+  --radius: 6px;
+  --pad: 10px;
+  --gap: 8px;
+
+  --text: 13px;
+  --text-meta: 12px;
+  --text-hint: 11px;
+
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
 }
 
 html,
@@ -10,12 +46,22 @@ body,
   margin: 0;
 }
 
-.boot-status {
-  display: grid;
-  place-content: center;
-  height: 100%;
-  opacity: 0.7;
+body {
+  font-family: system-ui, "Segoe UI", "Noto Sans SC", sans-serif;
+  font-size: var(--text);
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
 }
+
+/* ---------------------------------------------------------------------------
+   Shell: header over a three-column grid.
+
+   The columns are a grid rather than flex percentages so their top edges,
+   gutters and scroll behaviour are defined once. 1fr for the stage keeps the
+   conversation the widest thing on screen without a magic number that stops
+   being right when the window is resized.
+--------------------------------------------------------------------------- */
 
 .app-shell {
   display: flex;
@@ -26,673 +72,904 @@ body,
 .app-header {
   display: flex;
   align-items: baseline;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .app-title {
+  font-size: 15px;
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .app-note {
-  font-size: 0.8rem;
-  opacity: 0.6;
+  font-size: var(--text-meta);
+  color: var(--ink-muted);
 }
 
-.app-chat {
+.app-body {
+  display: grid;
+  grid-template-columns: 18fr 62fr 20fr;
+  gap: var(--gap);
   flex: 1;
   min-height: 0;
+  padding: var(--gap);
 }
 
-.approval-card {
-  margin: 0 auto 1rem;
-  max-width: 42rem;
-  padding: 0.9rem 1rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.6rem;
-  background: color-mix(in srgb, currentColor 4%, transparent);
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+  overflow: auto;
 }
 
-.approval-card header {
+.stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--pad);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* ---------------------------------------------------------------------------
+   Panels - the only container in the app.
+
+   A panel is a title, an optional action, and content. Sections are separated
+   by the page background showing through the gap, not by a rule per section:
+   one hairline under the header is enough, and the rest is left to whitespace.
+--------------------------------------------------------------------------- */
+
+.panel {
+  padding: var(--pad);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.panel-head {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 0.5rem;
+  justify-content: space-between;
+  gap: var(--gap);
+  margin-bottom: 8px;
+}
+
+.panel-title {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  text-transform: none;
+}
+
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ---------------------------------------------------------------------------
+   Buttons - one size, one shape, three weights.
+
+   `primary` is used once per group at most, so the eye can find the action
+   without reading the labels.
+--------------------------------------------------------------------------- */
+
+.btn {
+  padding: 5px 10px;
+  font: inherit;
+  font-size: var(--text-meta);
+  color: var(--ink);
+  text-align: left;
+  background: var(--panel-inset);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn:hover {
+  background: var(--line);
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.btn:disabled {
+  color: var(--ink-faint);
+  cursor: default;
+  background: var(--panel);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #fbfbfb;
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  background: #2d4f8f;
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--line-strong);
+}
+
+.btn-ghost:hover {
+  background: var(--panel-inset);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---------------------------------------------------------------------------
+   Nav - the left rail's entry points.
+
+   The selected one carries a left bar and heavier text, so "you are looking at
+   this section" survives a grayscale screen and does not depend on the accent
+   being distinguishable.
+--------------------------------------------------------------------------- */
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: var(--text);
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.nav-item:hover {
+  background: var(--panel-inset);
+}
+
+.nav-item[aria-current="true"] {
+  background: var(--panel-inset);
+  border-left-color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   Disclosure - the template's <details> pattern, kept as a real element so
+   keyboard and screen-reader behaviour comes free.
+
+   The chevron is drawn, not an emoji, and rotates: open/closed is legible
+   before the text is.
+--------------------------------------------------------------------------- */
+
+.disclosure {
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px var(--pad);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--ink-muted);
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius);
+}
+
+.disclosure > summary:hover {
+  background: var(--panel-inset);
+  color: var(--ink);
+}
+
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure > summary::before {
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid currentColor;
+  content: "";
+  transition: transform 0.15s ease;
+}
+
+.disclosure[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.disclosure-count {
+  margin-left: auto;
+  font-size: var(--text-hint);
+  font-weight: 400;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sits at the far right of the summary row. When a count is present it takes
+   the auto margin instead, so the two never fight for the same space. */
+.disclosure-refresh {
+  padding: 1px 7px;
+  font: inherit;
+  font-size: var(--text-hint);
+  color: var(--ink-muted);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.disclosure-count + .disclosure-refresh {
+  margin-left: 6px;
+}
+
+.disclosure-refresh:hover {
+  color: var(--ink);
+  background: var(--line);
+}
+
+.disclosure-refresh:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px var(--pad) var(--pad);
+  animation: reveal 0.18s ease-out;
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Key/value lines - labels and values in two grid columns.
+
+   This replaces the flex rows that used to sit here: with a fixed label column
+   the values line up down the panel, which is what makes a status block
+   scannable rather than a paragraph.
+--------------------------------------------------------------------------- */
+
+.kv {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, auto) 1fr;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: var(--text-meta);
+}
+
+.kv dt {
+  color: var(--ink-muted);
+}
+
+.kv dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A filesystem path is the one value that must not be allowed to wrap into a
+   paragraph: in a 220px column an app-data path ran to six lines and pushed
+   every other row out of sight. The tail is the meaningful part, so the clamp
+   keeps two lines and the full text stays available on hover. */
+.kv-path {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: var(--text-hint);
+  line-height: 1.35;
+}
+
+.kv-num {
+  text-align: right;
+}
+
+.kv .is-warn {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.kv .is-ok {
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------------------------------
+   Fields
+--------------------------------------------------------------------------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.field-label {
+  font-size: var(--text-meta);
+  color: var(--ink-muted);
+}
+
+.field-input {
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: var(--text-meta);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.field-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+/* The variable a value will be written into. Shown because it is the only way
+   to notice you are configuring the wrong vendor, and it is not a secret. */
+.field-env {
+  font-family: var(--mono);
+  font-size: var(--text-hint);
+  color: var(--ink-faint);
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: var(--text-meta);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.check input {
+  margin: 2px 0 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Notices - three kinds, and they never share a colour with a status value.
+--------------------------------------------------------------------------- */
+
+.note {
+  margin: 0;
+  font-size: var(--text-hint);
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.warn {
+  margin: 0;
+  padding: 7px 9px;
+  font-size: var(--text-meta);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
+  border-radius: var(--radius);
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--ink-faint);
+}
+
+/* The two states App.tsx can show before the shell exists. Naming the failure
+   beats a blank window: a dead sidecar and a dead React tree look identical
+   otherwise. */
+.boot-status {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  padding: 2rem;
+  font-size: var(--text);
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------------------
+   Conversations
+--------------------------------------------------------------------------- */
+
+.thread {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.thread-row {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.thread-row:hover {
+  background: var(--panel-inset);
+}
+
+.thread-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--text);
+}
+
+.thread-meta {
+  font-size: var(--text-hint);
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.thread-active {
+  background: var(--panel-inset);
+  border-color: var(--line-strong);
+}
+
+.thread-active .thread-title {
+  font-weight: 600;
+}
+
+/* The delete affordance is a 24px square, not the word "删除", so a column of
+   conversations stays readable. Its title attribute and focus ring carry the
+   meaning; the confirm step spells the whole thing out in text. */
+.thread-kill {
+  flex: 0 0 auto;
+  width: 24px;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ink-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.thread-kill:hover {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--panel));
+}
+
+.thread-confirm {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  background: var(--panel-inset);
+  border-radius: var(--radius);
+}
+
+.thread-confirm-text {
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+
+.thread-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-danger {
+  color: #fbfbfb;
+  background: var(--danger);
+  font-weight: 600;
+}
+
+.btn-danger:hover {
+  background: #96301d;
+}
+
+/* ---------------------------------------------------------------------------
+   Timeline
+--------------------------------------------------------------------------- */
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 5px 7px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.step-row:hover {
+  background: var(--panel-inset);
+}
+
+.step-main {
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.step-meta {
+  font-size: var(--text-hint);
+  color: var(--ink-faint);
+}
+
+.step-offpath .step-main {
+  color: var(--ink-muted);
+}
+
+.step-armed {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+
+.step-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  margin: 2px 0 4px;
+  background: var(--panel-inset);
+  border-radius: var(--radius);
+}
+
+.step-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.step-msg {
+  display: flex;
+  gap: 6px;
+  font-size: var(--text-hint);
+}
+
+.step-msg-kind {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  color: var(--ink-faint);
+}
+
+.step-msg-text {
+  overflow-wrap: anywhere;
+  color: var(--ink-muted);
+}
+
+/* ---------------------------------------------------------------------------
+   Model state and sub-agent seats
+--------------------------------------------------------------------------- */
+
+.dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+
+.dot-running {
+  background: var(--accent);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.dot-done {
+  background: var(--ok);
+}
+
+.dot-failed {
+  background: var(--danger);
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-running {
+    animation: none;
+  }
+  .disclosure-body {
+    animation: none;
+  }
+}
+
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  font-size: var(--text-meta);
+  background: var(--panel-inset);
+  border-radius: var(--radius);
+}
+
+.seat-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seat-state {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.seat-failed .seat-state {
+  color: var(--danger);
+}
+
+/* The same seat row, in the transcript, where it is part of the record rather
+   than live status. Same markup, so the two never drift apart visually. */
+.moa-branch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 7px;
+  font-size: var(--text-meta);
+  background: var(--panel-inset);
+  border-radius: var(--radius);
+}
+
+.moa-branch-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+
+.moa-branch-running .moa-branch-dot {
+  background: var(--accent);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.moa-branch-done .moa-branch-dot {
+  background: var(--ok);
+}
+
+.moa-branch-failed .moa-branch-dot {
+  background: var(--danger);
+}
+
+.moa-branch-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.moa-branch-state {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.moa-branch-failed .moa-branch-state {
+  color: var(--danger);
+}
+
+/* ---------------------------------------------------------------------------
+   Approval card
+--------------------------------------------------------------------------- */
+
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin: 8px 0;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.approval-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap);
 }
 
 .approval-tool {
+  font-family: var(--mono);
+  font-size: var(--text-meta);
   font-weight: 600;
 }
 
 .approval-level {
-  font-size: 0.72rem;
-  padding: 0.1rem 0.45rem;
+  padding: 1px 7px;
+  font-size: var(--text-hint);
+  color: var(--ink-muted);
+  background: var(--panel-inset);
   border-radius: 999px;
-  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.approval-level-outside-write,
+.approval-level-execute,
+.approval-level-egress {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
 }
 
 .approval-effect {
-  margin: 0 0 0.3rem;
-  font-family: ui-monospace, "Cascadia Mono", monospace;
-  font-size: 0.85rem;
-  word-break: break-all;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
 }
 
 .approval-reason {
-  margin: 0 0 0.6rem;
-  font-size: 0.8rem;
-  opacity: 0.7;
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--ink-muted);
 }
 
-.approval-args {
-  margin: 0 0 0.7rem;
-  padding: 0.5rem 0.6rem;
-  max-height: 10rem;
-  overflow: auto;
-  font-size: 0.75rem;
-  border-radius: 0.4rem;
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-
-/* The consequence, not the argument list: what lines this call would change. */
 .approval-diff {
-  margin: 0 0 0.7rem;
-  padding: 0.5rem 0.6rem;
   max-height: 15rem;
+  padding: 7px 9px;
+  margin: 0;
   overflow: auto;
-  font-size: 0.75rem;
+  font-family: var(--mono);
+  font-size: var(--text-hint);
   line-height: 1.45;
-  border-radius: 0.4rem;
-  border-left: 3px solid color-mix(in srgb, currentColor 35%, transparent);
-  background: color-mix(in srgb, currentColor 8%, transparent);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  background: var(--panel-inset);
+  border-radius: var(--radius);
 }
 
 .approval-diff-line {
   display: block;
 }
 
-/* The +/- and @@ prefixes are already in the text, so colour is a shortcut here
-   and never the only signal. */
+/* The +/- prefixes are already in the text, so colour is a shortcut here and
+   never the only signal. */
 .approval-diff-add {
-  background: color-mix(in srgb, #2f7d32 20%, transparent);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 
 .approval-diff-remove {
-  background: color-mix(in srgb, #c23b22 18%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
 .approval-diff-hunk {
-  opacity: 0.6;
+  color: var(--ink-faint);
 }
 
-.approval-card footer {
+.approval-args {
+  max-height: 9rem;
+  padding: 7px 9px;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: var(--text-hint);
+  background: var(--panel-inset);
+  border-radius: var(--radius);
+}
+
+.approval-foot {
   display: flex;
-  gap: 0.5rem;
+  gap: 8px;
   justify-content: flex-end;
 }
 
-.approval-card button {
-  padding: 0.35rem 0.8rem;
-  border-radius: 0.4rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  background: transparent;
-  cursor: pointer;
-}
+/* ---------------------------------------------------------------------------
+   Context stats
+--------------------------------------------------------------------------- */
 
-.approval-allow {
-  font-weight: 600;
-}
-
-.app-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-.thread-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  width: 15.5rem;
-  padding: 0.7rem 0.6rem;
-  overflow: auto;
-  border-right: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-  background: color-mix(in srgb, currentColor 3%, transparent);
-}
-
-.thread-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.thread-panel-title {
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  opacity: 0.7;
-}
-
-.thread-panel-actions {
-  display: flex;
-  gap: 0.35rem;
-}
-
-.thread-panel-actions button {
-  padding: 0.15rem 0.5rem;
-  font-size: 0.75rem;
-  border-radius: 0.35rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.thread-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
+.stat-headline {
   margin: 0;
-  padding: 0;
-  list-style: none;
+  font-size: var(--text);
 }
 
-.thread-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.15rem;
-  width: 100%;
-  padding: 0.4rem 0.5rem;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  border: 1px solid transparent;
-  border-radius: 0.4rem;
-  background: transparent;
-  cursor: pointer;
-}
-
-.thread-row:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-
-/* The active thread is marked by more than colour, so it survives a
-   colour-blind or grayscale webview. */
-.thread-row-active {
-  border-color: color-mix(in srgb, currentColor 30%, transparent);
-  background: color-mix(in srgb, currentColor 10%, transparent);
+.stat-headline strong {
+  font-size: 16px;
   font-weight: 600;
-}
-
-.thread-row-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  font-size: 0.83rem;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-
-.thread-row-meta {
-  font-size: 0.7rem;
-  opacity: 0.55;
-}
-
-/* A row is a shell, not one button: opening a conversation and deleting it sit
-   side by side, because a button cannot contain a button. */
-.thread-row-shell {
-  display: flex;
-  align-items: stretch;
-  gap: 0.25rem;
-}
-
-.thread-row-shell .thread-row {
-  flex: 1 1 0;
-  width: auto;
-  min-width: 0;
-}
-
-.thread-delete,
-.thread-delete-confirm button {
-  flex: 0 0 auto;
-  padding: 0.15rem 0.4rem;
-  font: inherit;
-  font-size: 0.72rem;
-  color: inherit;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.35rem;
-  background: transparent;
-  cursor: pointer;
-}
-
-.thread-delete {
-  align-self: center;
-}
-
-.thread-delete-confirm {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.2rem;
-}
-
-.thread-delete-confirm button {
-  align-self: stretch;
-}
-
-.thread-delete:hover {
-  border-color: #c23b22;
-  color: #c23b22;
-}
-
-/* The destructive choice carries the whole word and more weight, not only a
-   different colour, so it still reads in a grayscale webview. */
-.thread-delete-confirm .thread-delete-yes {
-  border-color: #c23b22;
-  color: #c23b22;
-  font-weight: 600;
-}
-
-.thread-delete-confirm button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.thread-note {
-  margin: 0.2rem 0 0;
-  font-size: 0.72rem;
-  line-height: 1.35;
-  opacity: 0.55;
-}
-
-.thread-error {
-  margin: 0.2rem 0 0;
-  padding: 0.4rem 0.5rem;
-  font-size: 0.75rem;
-  line-height: 1.35;
-  border-left: 3px solid #c23b22;
-  border-radius: 0.3rem;
-  background: color-mix(in srgb, #c23b22 12%, transparent);
-}
-
-/* What a delete did beyond dropping a row. Not the red block: stopping someone's
-   running turn is a fact they should read, not something that failed. */
-.thread-notice {
-  margin: 0.2rem 0 0;
-  padding: 0.4rem 0.5rem;
-  font-size: 0.75rem;
-  line-height: 1.35;
-  border-left: 3px solid color-mix(in srgb, currentColor 45%, transparent);
-  border-radius: 0.3rem;
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-
-/* The setup block. Deliberately at the top of the column and never collapsed:
-   on a fresh install this is the only thing that makes the app usable. */
-.settings-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-}
-
-.settings-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.settings-panel-title {
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  opacity: 0.7;
-}
-
-.settings-panel button {
-  padding: 0.15rem 0.5rem;
-  font: inherit;
-  font-size: 0.75rem;
-  color: inherit;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.35rem;
-  background: transparent;
-  cursor: pointer;
-}
-
-.settings-panel button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.settings-line {
-  display: flex;
-  gap: 0.4rem;
-  margin: 0;
-  font-size: 0.75rem;
-  line-height: 1.35;
-}
-
-.settings-label {
-  flex: 0 0 auto;
-  opacity: 0.6;
-}
-
-/* Wrapped rather than ellipsised: a path cut at the end loses the project name,
-   which is the only part worth reading. */
-.settings-value {
-  overflow-wrap: anywhere;
-}
-
-.settings-line-warn .settings-value {
-  color: #c23b22;
-  font-weight: 600;
-}
-
-.settings-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.settings-field input {
-  width: 100%;
-  padding: 0.3rem 0.4rem;
-  font: inherit;
-  font-size: 0.75rem;
-  color: inherit;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.35rem;
-  background: transparent;
-}
-
-.settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-}
-
-.settings-select {
-  width: 100%;
-  padding: 0.3rem 0.4rem;
-  font: inherit;
-  font-size: 0.75rem;
-  color: inherit;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.35rem;
-  background: transparent;
-}
-
-/* The variable the credential is stored under, shown because writing it into a
-   file the operator can open is the only place a mistake here is visible. */
-.settings-env {
-  font-family: ui-monospace, "Cascadia Mono", monospace;
-  font-size: 0.68rem;
-  opacity: 0.55;
-}
-
-.settings-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.35rem;
-  font-size: 0.72rem;
-  line-height: 1.35;
-}
-
-.settings-check input {
-  margin-top: 0.15rem;
-}
-
-.settings-save {
-  font-weight: 600;
-}
-
-.context-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  margin-top: 0.5rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-}
-
-.context-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.context-panel-title {
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  opacity: 0.7;
-}
-
-.context-panel-head button {
-  padding: 0.15rem 0.5rem;
-  font-size: 0.75rem;
-  border-radius: 0.35rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.context-headline {
-  margin: 0;
-  font-size: 0.85rem;
-}
-
-.context-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.context-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: baseline;
-  gap: 0.1rem 0.4rem;
-  font-size: 0.75rem;
-}
-
-.context-headline strong,
-.context-row-value {
   font-variant-numeric: tabular-nums;
 }
 
-.context-row-hint {
-  grid-column: 1 / -1;
-  font-size: 0.68rem;
-  opacity: 0.55;
+/* ---------------------------------------------------------------------------
+   Narrow windows: the two rails are the first thing to go, because a
+   conversation needs the width and a status board does not.
+--------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .app-body {
+    grid-template-columns: 20fr 80fr;
+  }
+
+  .rail-right {
+    display: none;
+  }
 }
 
-/* The one number here that should never move, marked by more than colour. */
-.context-row-flag {
-  padding-left: 0.4rem;
-  border-left: 3px solid #c23b22;
-}
+@media (max-width: 760px) {
+  .app-body {
+    grid-template-columns: 1fr;
+  }
 
-.context-row-flag .context-row-value {
-  color: #c23b22;
-  font-weight: 600;
-}
-
-.timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  margin-top: 0.5rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-}
-
-.timeline-armed {
-  margin: 0;
-  padding: 0.4rem 0.5rem;
-  font-size: 0.75rem;
-  line-height: 1.35;
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  justify-content: space-between;
-  border-left: 3px solid #2f6f4f;
-  border-radius: 0.3rem;
-  background: color-mix(in srgb, #2f6f4f 12%, transparent);
-}
-
-.timeline-armed button {
-  padding: 0.1rem 0.45rem;
-  font-size: 0.72rem;
-  border-radius: 0.3rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.timeline-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: none;
-}
-
-.timeline-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.1rem;
-  width: 100%;
-  padding: 0.3rem 0.45rem;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  border: 1px solid transparent;
-  border-radius: 0.35rem;
-  background: transparent;
-  cursor: pointer;
-}
-
-.timeline-row:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-
-.timeline-row-main {
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.timeline-row-meta {
-  font-size: 0.68rem;
-  opacity: 0.55;
-}
-
-.timeline-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.35rem 0.45rem 0.5rem;
-  border-left: 2px solid color-mix(in srgb, currentColor 20%, transparent);
-  margin-left: 0.45rem;
-}
-
-.timeline-messages {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 14rem;
-  overflow: auto;
-}
-
-.timeline-messages li {
-  display: flex;
-  gap: 0.35rem;
-  font-size: 0.72rem;
-  line-height: 1.3;
-}
-
-.timeline-msg-kind {
-  flex: 0 0 3.1rem;
-  opacity: 0.5;
-  font-family: ui-monospace, "Cascadia Mono", monospace;
-}
-
-.timeline-msg-text {
-  overflow-wrap: anywhere;
-}
-
-.timeline-fork {
-  align-self: flex-start;
-  padding: 0.2rem 0.55rem;
-  font-size: 0.74rem;
-  border-radius: 0.35rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  background: color-mix(in srgb, currentColor 6%, transparent);
-  color: inherit;
-  cursor: pointer;
-}
-
-.moa-branch {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  margin: 0.15rem 0;
-  padding: 0.3rem 0.5rem;
-  font-size: 0.78rem;
-  border-radius: 0.35rem;
-  background: color-mix(in srgb, currentColor 5%, transparent);
-}
-
-.moa-branch-dot {
-  flex: 0 0 0.45rem;
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, currentColor 35%, transparent);
-}
-
-.moa-branch-running .moa-branch-dot {
-  background: #b8860b;
-}
-
-.moa-branch-done .moa-branch-dot {
-  background: #2f6f4f;
-}
-
-.moa-branch-failed {
-  border-left: 3px solid #c23b22;
-}
-
-.moa-branch-failed .moa-branch-dot {
-  background: #c23b22;
-}
-
-.moa-branch-name {
-  font-family: ui-monospace, "Cascadia Mono", monospace;
-  opacity: 0.8;
-}
-
-.moa-branch-state {
-  opacity: 0.65;
+  .rail-left {
+    display: none;
+  }
 }

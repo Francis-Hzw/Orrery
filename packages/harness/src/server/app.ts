@@ -32,11 +32,11 @@ import type { HarnessConfig } from "../config"
  */
 const SETUP_MESSAGES: Record<LeadUnavailability, string> = {
   "no-provider-key":
-    "还没有配置模型 key，所以我无法回答。请在左侧「管理模型」里填上该供应商的 API key 并保存，保存后 harness 会自动重启。",
+    "还没有配置模型 key，所以我无法回答。请在左侧「设置」里填上该供应商的 API key 并保存，保存后 harness 会自动重启。",
   "unknown-provider":
-    "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。请在左侧「管理模型」里改回可用的一个；名单也写在 logs/sidecar.log 里。",
+    "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。请在左侧「设置」里改回可用的一个；名单也写在 logs/sidecar.log 里。",
   "model-cannot-drive-tools":
-    "当前选的模型不能驱动工具（或它的 endpoint 没有公开能力信息），所以我无法回答。请在左侧「管理模型」里勾上「该接口支持工具调用」（ORRERY_MODEL_TOOL_CALLING=1），或换一个模型。",
+    "当前选的模型不能驱动工具（或它的 endpoint 没有公开能力信息），所以我无法回答。请在左侧「设置」里勾上「该接口支持工具调用」（ORRERY_MODEL_TOOL_CALLING=1），或换一个模型。",
   "no-context-store":
     "外置上下文存储没能打开，所以我无法回答。这通常是应用数据目录不可写或被其它进程占用，请检查后重启应用。",
   "startup-failed":
@@ -141,7 +141,11 @@ export function createApp(config: HarnessConfig): Hono {
   // `durable` is in the body, not inferred from an empty list: "you have no
   // conversations yet" and "the history could not be read" look identical in an
   // array and mean very different things to someone watching for lost work.
-  app.get(`${API_BASE_PATH}/threads`, async (c) => c.json({ threads: await listThreads(), durable }))
+  // `workspace` is the root being served now; each thread also carries the one
+  // it was born in, so the sidebar can group them without guessing.
+  app.get(`${API_BASE_PATH}/threads`, async (c) =>
+    c.json({ threads: await listThreads(), durable, workspace: config.workspaceRoots[0] ?? "" }),
+  )
 
   /*
    * Deleting a conversation stops its in-flight turn first and only then sweeps

@@ -24,8 +24,8 @@ export default function App() {
 
   // Naming the failure beats a blank window: a dead sidecar and a dead React
   // tree look identical otherwise.
-  if (failure) return <div className="boot-status">无法连接本地 harness：{failure}</div>
-  if (!boot) return <div className="boot-status">正在启动本地 harness…</div>
+  if (failure) return <div className="boot-status">无法连接 harness：{failure}</div>
+  if (!boot) return <div className="boot-status">正在启动 harness…</div>
 
   return <ChatShell boot={boot} />
 }

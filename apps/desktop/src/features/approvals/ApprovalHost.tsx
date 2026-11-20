@@ -26,7 +26,7 @@ export function ApprovalHost() {
           </header>
 
           <p className="approval-effect">{request?.summary ?? interrupt?.message ?? "（未描述影响）"}</p>
-          <p className="approval-reason">{request?.reason ?? "闸门判定这次调用需要人来看"}</p>
+          <p className="approval-reason">{request?.reason ?? "需要人工确认"}</p>
 
           {request?.preview ? (
             <pre className="approval-diff">

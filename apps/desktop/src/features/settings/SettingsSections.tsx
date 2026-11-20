@@ -24,7 +24,7 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
   if (!settings.supported) {
     return (
       <section className="panel">
-        <p className="note">开发模式下配置来自仓库 .env，此处不可写。</p>
+        <p className="note">开发模式：配置来自仓库 .env，只读。</p>
       </section>
     )
   }
@@ -62,7 +62,7 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
             </button>
           </div>
           <dl className="kv">
-            <dt>当前目录</dt>
+            <dt>目录</dt>
             <dd className="kv-path" title={view.workspace}>
               {view.workspace}
             </dd>
@@ -86,7 +86,7 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
       ) : (
         <section className="panel">
           <div className="panel-head">
-            <span className="panel-title">模型</span>
+            <span className="panel-title">设置</span>
             <button type="button" className="btn btn-ghost" onClick={() => onOpen("model")}>
               更改
             </button>
@@ -96,7 +96,7 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
             <dd className={active ? undefined : "is-warn"}>{active ? active.label : `${providers.active}（未注册）`}</dd>
             <dt>模型</dt>
             <dd>{providers.model}</dd>
-            <dt>接口</dt>
+            <dt>工具调用</dt>
             <dd>{providers.toolCallingDeclared ? "已声明" : "未声明"}</dd>
           </dl>
           {active && !view.envKeys.includes(active.keyEnv) ? (
@@ -131,7 +131,7 @@ function WorkspaceSection({
   return (
     <section className="panel">
       <div className="panel-head">
-        <span className="panel-title">工作区</span>
+        <span className="panel-title">新建工作区</span>
       </div>
 
       <div className="field">
@@ -220,7 +220,7 @@ function ModelSection({
   return (
     <section className="panel">
       <div className="panel-head">
-        <span className="panel-title">管理模型</span>
+        <span className="panel-title">设置</span>
       </div>
 
       <div className="field">

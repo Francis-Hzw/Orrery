@@ -142,10 +142,19 @@ function toConfig(threadId: string, ns: string, id: string): RunnableConfig {
 
 export class NodeSqliteSaver extends BaseCheckpointSaver {
   private readonly db: DatabaseSync
+  /**
+   * The workspace this sidecar serves. Recorded once per thread at its first
+   * checkpoint, so the sidebar can group conversations by the project they
+   * were born in even after the operator has moved on to another folder.
+   */
+  private readonly workspaceRoot: string | undefined
+  /** Threads whose workspace is already on disk; saves a statement per checkpoint. */
+  private readonly recordedWorkspaces = new Set<string>()
 
-  private constructor(db: DatabaseSync) {
+  private constructor(db: DatabaseSync, workspaceRoot?: string) {
     super()
     this.db = db
+    this.workspaceRoot = workspaceRoot
     this.db.exec(`
       create table if not exists checkpoints (
         thread_id text not null,
@@ -170,6 +179,11 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
         value blob,
         primary key (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
       );
+      create table if not exists thread_meta (
+        thread_id text primary key,
+        workspace text not null,
+        recorded_at text not null
+      );
     `)
     this.addTsColumn()
   }
@@ -190,13 +204,13 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
     }
   }
 
-  static fromFilePath(file: string): NodeSqliteSaver {
+  static fromFilePath(file: string, workspaceRoot?: string): NodeSqliteSaver {
     mkdirSync(path.dirname(file), { recursive: true })
     const db = new DatabaseSync(file)
     // WAL: a sidecar that is killed must not lose committed checkpoints, and the
     // thread list should be readable while the graph writes.
     db.exec("pragma journal_mode = WAL")
-    return new NodeSqliteSaver(db)
+    return new NodeSqliteSaver(db, workspaceRoot)
   }
 
   close(): void {
@@ -231,7 +245,26 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
         checkpoint.ts,
       )
 
+    this.recordWorkspace(threadId)
+
     return toConfig(threadId, ns, checkpoint.id)
+  }
+
+  /**
+   * A conversation belongs to the workspace it first checkpointed in, and to
+   * that one permanently: `insert or ignore` means a later workspace change
+   * never rewrites history, because moving the folder a session happened in
+   * would be exactly the kind of quiet reclassification the sidebar exists to
+   * prevent.
+   */
+  private recordWorkspace(threadId: string): void {
+    if (!this.workspaceRoot || threadId.length === 0) return
+    if (this.recordedWorkspaces.has(threadId)) return
+
+    this.db
+      .prepare("insert or ignore into thread_meta (thread_id, workspace, recorded_at) values (?, ?, ?)")
+      .run(threadId, this.workspaceRoot, new Date().toISOString())
+    this.recordedWorkspaces.add(threadId)
   }
 
   async getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined> {
@@ -326,6 +359,8 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
   async deleteThread(threadId: string): Promise<void> {
     this.db.prepare("delete from writes where thread_id = ?").run(threadId)
     this.db.prepare("delete from checkpoints where thread_id = ?").run(threadId)
+    this.db.prepare("delete from thread_meta where thread_id = ?").run(threadId)
+    this.recordedWorkspaces.delete(threadId)
   }
 
   /**
@@ -443,10 +478,12 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
   async listThreads(limit = 25): Promise<ThreadSummary[]> {
     const rows = this.db
       .prepare(
-        `select thread_id, max(checkpoint_id) as latest from checkpoints
-         group by thread_id order by latest desc limit ?`,
+        `select c.thread_id as thread_id, max(c.checkpoint_id) as latest, tm.workspace as workspace
+         from checkpoints c
+         left join thread_meta tm on tm.thread_id = c.thread_id
+         group by c.thread_id order by latest desc limit ?`,
       )
-      .all(limit) as unknown as Array<{ thread_id: string; latest: string }>
+      .all(limit) as unknown as Array<{ thread_id: string; latest: string; workspace: string | null }>
 
     const summaries: ThreadSummary[] = []
 
@@ -477,6 +514,7 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
         step: Number(metadata?.step ?? 0),
         title: human === undefined ? "" : truncate(firstText(human.content)),
         messages: messages.length,
+        ...(row.workspace ? { workspace: row.workspace } : {}),
       })
     }
 

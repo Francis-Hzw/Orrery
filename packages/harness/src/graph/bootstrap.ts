@@ -189,7 +189,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   let checkpointer: BaseCheckpointSaver
   const database = join(dataDir, "checkpoints.sqlite")
   try {
-    checkpointer = NodeSqliteSaver.fromFilePath(database)
+    checkpointer = NodeSqliteSaver.fromFilePath(database, cwd)
     log.info("checkpoints durable", { database })
   } catch (error) {
     checkpointer = new MemorySaver()

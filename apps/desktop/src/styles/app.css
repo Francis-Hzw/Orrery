@@ -1,11 +1,12 @@
 /* ---------------------------------------------------------------------------
    Orrery - design tokens
 
-   One palette, one radius, three type sizes, one accent. The accent is spent
-   only on things that are interactive or currently in effect, because a
-   minimalist UI that uses colour for decoration stops being able to use it for
-   state - and state is the thing this app has to show (which model is live,
-   which conversation is open, which seat is still running).
+   Template: UI.html. One palette (whitesmoke page, ghostwhite panels,
+   gainsboro hairlines), one radius, three type sizes, one accent. The accent
+   is spent only on things that are interactive or currently in effect, because
+   a minimalist UI that uses colour for decoration stops being able to use it
+   for state - and state is the thing this app has to show (which model is
+   live, which conversation is open, which seat is still running).
 
    Nothing here is colour-only: active rows also change weight, warnings also
    change text, and every status dot sits next to a word.
@@ -13,20 +14,20 @@
 
 :root {
   --bg: #f5f5f5;
-  --panel: #fcfcfb;
-  --panel-inset: #f0f0ee;
-  --line: #e3e3e0;
-  --line-strong: #d2d2ce;
-  --ink: #2b2b28;
-  --ink-muted: #6e6e68;
-  --ink-faint: #9a9a93;
+  --panel: #f9f9fc;
+  --panel-inset: #efeff3;
+  --line: #dcdce0;
+  --line-strong: #c8c8cf;
+  --ink: #2a2a2e;
+  --ink-muted: #6b6b72;
+  --ink-faint: #9a9aa1;
   --accent: #3860a8;
   --danger: #b03a24;
   --ok: #2f7d32;
 
   --radius: 6px;
   --pad: 10px;
-  --gap: 8px;
+  --gap: 10px;
 
   --text: 13px;
   --text-meta: 12px;
@@ -54,13 +55,40 @@ body {
   background: var(--bg);
 }
 
+/* One scrollbar everywhere: thin, quiet, and only visible when there is
+   something to scroll. A default-wide scrollbar in a 220px rail reads as a
+   second column of noise. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* One focus ring for every interactive element. */
+:where(button, input, select, summary, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* ---------------------------------------------------------------------------
    Shell: header over a three-column grid.
 
    The columns are a grid rather than flex percentages so their top edges,
-   gutters and scroll behaviour are defined once. 1fr for the stage keeps the
-   conversation the widest thing on screen without a magic number that stops
-   being right when the window is resized.
+   gutters and scroll behaviour are defined once. The ratios follow UI.html:
+   two narrow rails around one wide conversation.
 --------------------------------------------------------------------------- */
 
 .app-shell {
@@ -71,23 +99,23 @@ body {
 
 .app-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 10px 14px;
+  padding: 8px 14px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 
 .app-title {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
 }
 
 .app-body {
   display: grid;
-  grid-template-columns: 18fr 62fr 20fr;
+  grid-template-columns: 18fr 64fr 18fr;
   gap: var(--gap);
   flex: 1;
   min-height: 0;
@@ -141,7 +169,6 @@ body {
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--ink-muted);
-  text-transform: none;
 }
 
 .panel-body {
@@ -154,7 +181,8 @@ body {
    Buttons - one size, one shape, three weights.
 
    `primary` is used once per group at most, so the eye can find the action
-   without reading the labels.
+   without reading the labels. `btn-block` is the full-width stack variant the
+   template uses for the left-rail actions.
 --------------------------------------------------------------------------- */
 
 .btn {
@@ -174,15 +202,16 @@ body {
   background: var(--line);
 }
 
-.btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .btn:disabled {
   color: var(--ink-faint);
   cursor: default;
   background: var(--panel);
+}
+
+.btn-block {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: var(--text);
 }
 
 .btn-primary {
@@ -333,11 +362,6 @@ body {
   background: var(--line);
 }
 
-.disclosure-refresh:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .disclosure-body {
   display: flex;
   flex-direction: column;
@@ -360,9 +384,8 @@ body {
 /* ---------------------------------------------------------------------------
    Key/value lines - labels and values in two grid columns.
 
-   This replaces the flex rows that used to sit here: with a fixed label column
-   the values line up down the panel, which is what makes a status block
-   scannable rather than a paragraph.
+   With a fixed label column the values line up down the panel, which is what
+   makes a status block scannable rather than a paragraph.
 --------------------------------------------------------------------------- */
 
 .kv {
@@ -421,6 +444,10 @@ body {
   gap: 3px;
 }
 
+.field + .field {
+  margin-top: 8px;
+}
+
 .field-label {
   font-size: var(--text-meta);
   color: var(--ink-muted);
@@ -432,7 +459,7 @@ body {
   font: inherit;
   font-size: var(--text-meta);
   color: var(--ink);
-  background: var(--panel);
+  background: #ffffff;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
 }
@@ -455,6 +482,7 @@ body {
   display: flex;
   align-items: flex-start;
   gap: 7px;
+  margin-top: 8px;
   font-size: var(--text-meta);
   line-height: 1.4;
   cursor: pointer;
@@ -469,6 +497,10 @@ body {
 --------------------------------------------------------------------------- */
 
 .note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   font-size: var(--text-hint);
   line-height: 1.45;
@@ -507,6 +539,40 @@ body {
 /* ---------------------------------------------------------------------------
    Conversations
 --------------------------------------------------------------------------- */
+
+.thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Conversations sit under the workspace they were born in. The heading is a
+   path tail, not prose, and the workspace being served now is the one row of
+   accent in the column. */
+.thread-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.thread-group + .thread-group {
+  margin-top: 8px;
+}
+
+.thread-group-label {
+  padding: 0 8px 2px;
+  font-family: var(--mono);
+  font-size: var(--text-hint);
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thread-group-label.is-current {
+  color: var(--accent);
+  font-weight: 600;
+}
 
 .thread {
   display: flex;
@@ -550,9 +616,12 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* The same "current" language as the nav: inset background, heavier text, and
+   an accent bar - drawn as an inset shadow so the row's geometry never moves. */
 .thread-active {
   background: var(--panel-inset);
   border-color: var(--line-strong);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .thread-active .thread-title {
@@ -582,6 +651,8 @@ body {
   background: color-mix(in srgb, var(--danger) 6%, var(--panel));
 }
 
+/* The confirm step lives inside the row it belongs to (proximity), with 取消
+   one click away from the click that opened it. */
 .thread-confirm {
   display: flex;
   flex: 1 1 0;
@@ -661,6 +732,7 @@ body {
 .step-armed {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .step-detail {

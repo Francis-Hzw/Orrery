@@ -55,7 +55,7 @@ export function ContextStatsPanel({
 
   return (
     <Disclosure title="上下文" onRefresh={() => setReload((value) => value + 1)} open>
-      {state.kind === "loading" ? <p className="empty">正在读取…</p> : null}
+      {state.kind === "loading" ? <p className="empty">读取中…</p> : null}
 
       {state.kind === "error" ? <p className="warn">{state.message}</p> : null}
 

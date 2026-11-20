@@ -114,7 +114,7 @@ export function CheckpointTimeline({
       onRefresh={() => setReload((value) => value + 1)}
     >
       {failure !== null ? <p className="warn">{failure}</p> : null}
-      {steps === null && failure === null ? <p className="empty">正在读取…</p> : null}
+      {steps === null && failure === null ? <p className="empty">读取中…</p> : null}
 
         {armed !== null ? (
           <p className="note">
@@ -127,7 +127,7 @@ export function CheckpointTimeline({
 
         {refusal !== null ? <p className="warn">{refusal}</p> : null}
 
-        {steps !== null && steps.length === 0 ? <p className="empty">还没有检查点。</p> : null}
+        {steps !== null && steps.length === 0 ? <p className="empty">暂无检查点</p> : null}
 
         {steps !== null && steps.length > 0 ? (
           <ol className="steps">

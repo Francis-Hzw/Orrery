@@ -15,6 +15,12 @@ export interface ThreadSummary {
   /** The user's first message, collapsed and truncated. Empty if there was none. */
   title: string
   messages: number
+  /**
+   * The workspace root this conversation was born in, recorded at its first
+   * checkpoint. Absent for conversations that predate the record - the sidebar
+   * groups them apart rather than guessing a folder they never named.
+   */
+  workspace?: string
 }
 
 export interface ThreadListResponse {
@@ -26,6 +32,12 @@ export interface ThreadListResponse {
    * checking whether their history is gone.
    */
   durable: boolean
+  /**
+   * The workspace the harness is serving now. The sidebar groups conversations
+   * by the workspace each was born in and puts this one first, so switching
+   * projects never buries the active one under older work.
+   */
+  workspace: string
 }
 
 /**

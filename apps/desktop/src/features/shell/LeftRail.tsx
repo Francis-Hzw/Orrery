@@ -10,10 +10,11 @@ import type { BootInfo } from "../../lib/boot"
  * The left rail: what to do, where the agent is working, which conversations
  * exist, and where this one has been.
  *
- * `新任务` is an action; the other two are views of state that is always
- * present, shown collapsed until asked. Keeping them in one column is the
- * proximity rule applied honestly - the workspace, the conversations in it and
- * the history of the current one are the same question from three distances.
+ * Three entry points, straight off the template: start a task, choose the
+ * folder it works in, or configure the model that answers. The two
+ * configuration forms open right where their summary panels sit, so the switch
+ * between "looking at the current value" and "changing it" is one click and
+ * never a jump across the column.
  */
 export function LeftRail({ boot }: { boot: BootInfo }) {
   const chat = useCopilotChatConfiguration()
@@ -30,7 +31,7 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
         <div className="nav">
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-primary btn-block"
             onClick={() => {
               setOpen(null)
               chat?.startNewThread()
@@ -39,10 +40,10 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
             新任务
           </button>
           <button type="button" className="nav-item" aria-current={open === "workspace"} onClick={() => toggle("workspace")}>
-            工作区
+            新建工作区
           </button>
           <button type="button" className="nav-item" aria-current={open === "model"} onClick={() => toggle("model")}>
-            管理模型
+            设置
           </button>
         </div>
       </section>

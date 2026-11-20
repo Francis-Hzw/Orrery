@@ -3,7 +3,15 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { assertUsableModel, resolveProvider, type ModelConfig } from "./providers"
 
 export type { ModelCapabilities, ModelConfig, ProviderProfile } from "./providers"
-export { assertUsableModel, providerIds, registerProvider, resolveProvider, UnknownProvider } from "./providers"
+export {
+  assertUsableModel,
+  providerIds,
+  providerSummaries,
+  registerProvider,
+  resolveProvider,
+  selectedProviderId,
+  UnknownProvider,
+} from "./providers"
 
 /** Thrown when the configured provider has no credential. A configuration state, not a crash. */
 export class MissingProviderKey extends Error {}

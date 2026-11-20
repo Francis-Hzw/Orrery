@@ -104,7 +104,7 @@ export function ThreadSidebar({ boot }: { boot: BootInfo }) {
       {/* Above the conversation list, not below it: on a fresh install this is
           the only part of the app that works, and a setup step at the bottom of
           a scrolling column is a setup step nobody finds. */}
-      <SettingsPanel />
+      <SettingsPanel boot={boot} />
 
       <div className="thread-panel-head">
         <span className="thread-panel-title">会话</span>

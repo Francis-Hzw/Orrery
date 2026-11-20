@@ -3,8 +3,10 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import {
   assertUsableModel,
   providerIds,
+  providerSummaries,
   registerProvider,
   resolveProvider,
+  selectedProviderId,
   UnknownProvider,
   type ModelConfig,
   type ProviderProfile,
@@ -145,6 +147,15 @@ describe("provider registry", () => {
     // Two profiles under one id would make `ORRERY_PROVIDER` mean whichever one
     // loaded last, which is the kind of bug no test notices and every run has.
     expect(() => registerProvider(fakeProvider({ id: provider.id }))).toThrow(/already registered/)
+  })
+
+  it("reports the requested provider name even when nothing registers it", () => {
+    // The settings panel depends on this being a report rather than a verdict:
+    // it has to be able to show "this vendor is not registered" instead of
+    // falling back to the installed one and leaving the user guessing.
+    expect(selectedProviderId({ ORRERY_PROVIDER: "  not-installed  " })).toBe("not-installed")
+    expect(selectedProviderId({})).toBe("deepseek")
+    expect(providerSummaries().every((entry) => /^[A-Z0-9_]+$/.test(entry.keyEnv))).toBe(true)
   })
 
   it("keeps DeepSeek the default when nothing selects a provider", () => {

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -21,9 +22,6 @@ const RESERVED: &[&str] = &[
     "ORRERY_ALLOWED_ORIGINS",
 ];
 
-/// The one environment variable this app treats as a credential.
-const API_KEY: &str = "DEEPSEEK_API_KEY";
-
 /// Everything the packaged run needs that is not compiled in.
 pub struct Settings {
     /// Where the two databases live. Not inside the install directory: that is
@@ -39,15 +37,20 @@ pub struct Settings {
 
 /// What the settings panel is allowed to know.
 ///
-/// `has_key` rather than the key: putting the stored credential in a form field
-/// puts it in the DOM, in the webview's memory, and in the next screenshot, so
-/// that someone can read again something they never needed to read twice. The
-/// panel can set a key and forget one; it cannot show one.
+/// `env_keys` are names, never values: putting a stored credential in a form
+/// field puts it in the DOM, in the webview's memory, and in the next
+/// screenshot, so that someone can read again something they never needed to
+/// read twice. The panel can set a variable and clear one; it cannot show one.
+///
+/// The shell deliberately does not know which name holds a provider key, or
+/// which provider is selected. That is the harness's registry's business, and
+/// the panel asks it over HTTP. The day this file names a vendor is the day a
+/// second one needs a code change here.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
     pub workspace: String,
-    pub has_key: bool,
+    pub env_keys: Vec<String>,
     /// Whether the file exists at all, which is what makes a first run
     /// distinguishable from a configured app that happens to have no key.
     pub configured: bool,
@@ -112,31 +115,37 @@ pub fn read_view(app_data: &Path) -> Result<SettingsView, String> {
     let exists = file.is_file();
 
     let settings = Settings::load(app_data)?;
-    let has_key = settings
-        .extra_env
-        .iter()
-        .any(|(name, value)| name == API_KEY && !value.trim().is_empty());
 
     Ok(SettingsView {
         workspace: settings.workspace.to_string_lossy().to_string(),
-        has_key,
+        // A name with an empty value is not configured, and reporting it as if
+        // it were is how someone ends up trusting a key they deleted.
+        env_keys: settings
+            .extra_env
+            .iter()
+            .filter(|(_, value)| !value.trim().is_empty())
+            .map(|(name, _)| name.clone())
+            .collect(),
         configured: exists,
     })
 }
 
 /// Writes `<app data>/settings.json`.
 ///
-/// `key` as `None` means "leave the stored one alone", not "remove it". The
-/// panel changes the workspace every time someone points the agent at another
-/// project, and making them retype the credential for that is how people end up
-/// keeping it in a note. An explicitly blank value is the one way to forget it.
+/// `env_set` and `env_clear` are exact: a variable that is in neither list is
+/// left alone, so pointing the agent at another project never asks the operator
+/// to retype a credential - which is how people end up keeping keys in notes.
+/// An empty value in `env_set` is the one way to forget a variable, and it is
+/// the panel's job to send that rather than omit the key, because "absent" and
+/// "cleared" mean different things here.
 ///
 /// Anything else in the file is preserved: it is the operator's file, and this
 /// function is not entitled to rewrite what it does not understand.
 pub fn write(
     app_data: &Path,
     workspace: Option<&str>,
-    key: Option<&str>,
+    env_set: &BTreeMap<String, String>,
+    env_clear: &[String],
 ) -> Result<SettingsView, String> {
     let file = app_data.join("settings.json");
 
@@ -161,18 +170,36 @@ pub fn write(
         root.insert("workspace".to_string(), json!(path));
     }
 
-    if let Some(value) = key {
-        let value = value.trim();
+    let changes = env_set.iter().filter(|(name, _)| !RESERVED.contains(&name.as_str())).count()
+        + env_clear
+            .iter()
+            .filter(|name| !RESERVED.contains(&name.as_str()))
+            .count();
+
+    if changes > 0 {
         let env = root
             .entry("env")
             .or_insert_with(|| json!({}))
             .as_object_mut()
             .ok_or_else(|| "settings.json has an env that is not an object".to_string())?;
 
-        if value.is_empty() {
-            env.remove(API_KEY);
-        } else {
-            env.insert(API_KEY.to_string(), json!(value));
+        for (name, value) in env_set {
+            if RESERVED.contains(&name.as_str()) {
+                continue;
+            }
+
+            let value = value.trim();
+            if value.is_empty() {
+                env.remove(name.as_str());
+            } else {
+                env.insert(name.clone(), json!(value));
+            }
+        }
+
+        for name in env_clear {
+            if !RESERVED.contains(&name.as_str()) {
+                env.remove(name.as_str());
+            }
         }
     }
 

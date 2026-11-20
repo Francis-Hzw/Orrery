@@ -1,5 +1,6 @@
 import { ChatDeepSeek } from "@langchain/deepseek"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
+import type { ProviderSummary } from "@orrery/shared"
 
 /**
  * A vendor's facts, in one place.
@@ -101,6 +102,28 @@ const deepseek: ProviderProfile = {
 
 const registry = new Map<string, ProviderProfile>([[deepseek.id, deepseek]])
 const DEFAULT_PROVIDER = deepseek.id
+
+/**
+ * What the settings panel needs to offer a vendor, without the panel knowing
+ * anything about vendors. `build` and `capabilities` stay out: a UI has no
+ * business holding a constructor. The shape is shared because the frontend
+ * reads it over HTTP and both ends must agree on the credential's variable name.
+ */
+export function providerSummaries(): ProviderSummary[] {
+  return [...registry.values()].map(({ id, label, keyEnv, defaultModel }) => ({ id, label, keyEnv, defaultModel }))
+}
+
+/**
+ * Which provider this process was told to use.
+ *
+ * Reports the requested name without validating it, because this feeds a
+ * screen: the panel has to be able to show "that vendor is not registered"
+ * rather than quietly display the one that happens to be installed. Refusing to
+ * start over a bad name is the model factory's job, not this one's.
+ */
+export function selectedProviderId(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ORRERY_PROVIDER?.trim() || DEFAULT_PROVIDER
+}
 
 /**
  * Adds a vendor.

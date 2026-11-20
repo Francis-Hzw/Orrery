@@ -233,6 +233,59 @@ describe("checkpoint timeline", () => {
   })
 })
 
+describe("the provider list the settings panel reads", () => {
+  const auth = { authorization: `Bearer ${TOKEN}` }
+
+  it("is guarded", async () => {
+    expect((await app.request("/api/providers")).status).toBe(401)
+  })
+
+  it("offers only vendors that are registered, each with its own key name", async () => {
+    const response = await app.request("/api/providers", { headers: auth })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      active: string
+      providers: Array<{ id: string; label: string; keyEnv: string; defaultModel: string }>
+    }
+
+    expect(body.providers.length).toBeGreaterThan(0)
+    // The panel writes the credential under whatever name it reads here, so a
+    // missing keyEnv would leave it guessing - which is how a UI ends up
+    // storing a key under a variable the harness never looks at.
+    for (const provider of body.providers) {
+      expect(provider.id).toBeTruthy()
+      expect(provider.label).toBeTruthy()
+      expect(provider.keyEnv).toMatch(/^[A-Z0-9_]+$/)
+      expect(provider.defaultModel).toBeTruthy()
+    }
+    expect(body.providers.map((provider) => provider.id)).toContain(body.active)
+  })
+
+  it("reports the requested name, not the installed one, when they differ", async () => {
+    // The point of the endpoint is that the panel can show an unregistered
+    // vendor as the problem it is instead of quietly selecting another.
+    vi.stubEnv("ORRERY_PROVIDER", "not-installed-vendor")
+
+    try {
+      const typed = createApp(config())
+      const response = await typed.request("/api/providers", { headers: auth })
+      const body = (await response.json()) as {
+        active: string
+        providers: Array<{ id: string }>
+      }
+
+      // Resolved per request, so the stub has to still be in place here: an app
+      // that froze its provider at construction would answer this with the
+      // installed vendor and the panel would have nothing to warn about.
+      expect(body.active).toBe("not-installed-vendor")
+      expect(body.providers.map((provider) => provider.id)).not.toContain(body.active)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
 describe("context stats endpoint", () => {
   const auth = { authorization: `Bearer ${TOKEN}` }
 

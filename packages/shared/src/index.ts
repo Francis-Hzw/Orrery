@@ -1,6 +1,7 @@
 export * from "./errors"
 export * from "./permissions"
 export * from "./context"
+export * from "./providers"
 export * from "./moa"
 export * from "./protocol"
 export * from "./threads"

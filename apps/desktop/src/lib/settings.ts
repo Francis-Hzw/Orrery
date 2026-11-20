@@ -1,18 +1,20 @@
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
+import { API_BASE_PATH, type ProviderListResponse, type ProviderSummary } from "@orrery/shared"
 import { inTauri } from "./boot"
+import type { BootInfo } from "./boot"
 
 /**
- * What the shell reports about the operator's settings.
+ * What the shell reports about the operator's file.
  *
- * Mirrors `SettingsView` in `src-tauri/src/settings.rs`. There is no key field
- * here, and that is the point: the panel can set a credential and forget one,
- * but it cannot read the stored one back into a form field where it would end up
- * in the DOM and in the next screenshot.
+ * `envKeys` are variable *names*, never values - the shell does not hand a
+ * stored credential to a page, and the page has no reason to want one. Which
+ * name holds a provider's key is decided by that provider's own profile, in the
+ * sidecar, and read from there below.
  */
 export interface SettingsView {
   workspace: string
-  hasKey: boolean
+  envKeys: string[]
   configured: boolean
 }
 
@@ -26,18 +28,38 @@ export async function getSettings(): Promise<SettingsView> {
 }
 
 /**
+ * The registered vendors and the one the running sidecar selected.
+ *
+ * From the sidecar rather than a list in this file: a panel that ships its own
+ * providers can offer one nobody registered, and can write the credential under
+ * a name the harness will never read.
+ */
+export async function fetchProviders(boot: BootInfo, signal?: AbortSignal): Promise<ProviderListResponse> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/providers`, {
+    headers: { Authorization: `Bearer ${boot.token}` },
+    ...(signal ? { signal } : {}),
+  })
+
+  if (!response.ok) throw new Error(`模型供应商列表读取失败：HTTP ${response.status}`)
+  return (await response.json()) as ProviderListResponse
+}
+
+/**
  * Saves what changed.
  *
- * `undefined` means "leave that alone" and an empty string for the key means
- * "forget it", so pointing the agent at another project does not require
- * retyping the credential. Both halves are applied by restarting the sidecar -
- * the key and the workspace enter its environment at spawn, and the graph keeps
- * the model it was built with for the life of the process.
+ * A variable omitted from both lists keeps its value, so pointing the agent at
+ * another project never asks for the credential again. Sending an empty value is
+ * how a variable is forgotten - deliberately different from not mentioning it.
  */
-export async function saveSettings(input: { workspace?: string; apiKey?: string }): Promise<SettingsView> {
+export async function saveSettings(input: {
+  workspace?: string
+  envSet?: Record<string, string>
+  envClear?: string[]
+}): Promise<SettingsView> {
   return await invoke<SettingsView>("set_settings", {
-    workspace: input.workspace ?? null,
-    apiKey: input.apiKey ?? null,
+    ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+    ...(input.envSet === undefined ? {} : { envSet: input.envSet }),
+    ...(input.envClear === undefined ? {} : { envClear: input.envClear }),
   })
 }
 
@@ -52,3 +74,5 @@ export async function pickFolder(startPath?: string): Promise<string | null> {
 
   return typeof chosen === "string" ? chosen : null
 }
+
+export type { ProviderSummary }

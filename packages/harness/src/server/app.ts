@@ -8,6 +8,7 @@ import type { Context } from "hono"
 import { EchoAgent } from "../agents/echo"
 import { LeadAgent } from "../agents/lead-agent"
 import { tryCreateHarness } from "../graph/bootstrap"
+import { providerSummaries, selectedProviderId } from "../models/registry"
 import type { LeadUnavailability } from "../graph/bootstrap"
 import type { LeadRuntime } from "../graph/lead"
 import { ResumePoints } from "./resume-points"
@@ -174,6 +175,18 @@ export function createApp(config: HarnessConfig): Hono {
 
     return c.json(report)
   })
+
+  /*
+   * The vendor list, for the settings panel. Read-only and no secrets in it, but
+   * guarded like everything else: which providers a machine has registered, and
+   * which one it is pointed at, describes what someone configured.
+   *
+   * The panel reads this instead of shipping its own list, so a provider can
+   * only ever be selected if the harness actually knows how to build it.
+   */
+  app.get(`${API_BASE_PATH}/providers`, (c) =>
+    c.json({ active: selectedProviderId(), providers: providerSummaries() }),
+  )
 
   /*
    * The context manager's own books, per conversation. Per thread on purpose:

@@ -2,6 +2,7 @@ mod boot;
 mod harness;
 mod settings;
 
+use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -37,19 +38,27 @@ fn get_settings(state: State<'_, AppData>) -> Result<SettingsView, String> {
     settings::read_view(&state.0)
 }
 
-/// Saves the settings and brings the sidecar back with them.
+/// Saves what changed and brings the sidecar back with it.
 ///
-/// The restart is part of the command rather than something the panel asks for
-/// separately, because a saved-but-not-applied configuration is the state where
-/// people conclude the field they changed is broken.
+/// `envSet` / `envClear` are exact so a variable nobody mentioned keeps its
+/// value, and the shell never learns what a provider is: it writes names it is
+/// handed. The restart is part of the command because a saved-but-not-applied
+/// configuration is the state where people conclude the field they changed is
+/// broken.
 #[tauri::command]
 fn set_settings(
     state: State<'_, AppData>,
     supervisor: State<'_, Supervisor>,
     workspace: Option<String>,
-    api_key: Option<String>,
+    env_set: Option<BTreeMap<String, String>>,
+    env_clear: Option<Vec<String>>,
 ) -> Result<SettingsView, String> {
-    let view = settings::write(&state.0, workspace.as_deref(), api_key.as_deref())?;
+    let view = settings::write(
+        &state.0,
+        workspace.as_deref(),
+        &env_set.unwrap_or_default(),
+        &env_clear.unwrap_or_default(),
+    )?;
     supervisor.restart();
     Ok(view)
 }

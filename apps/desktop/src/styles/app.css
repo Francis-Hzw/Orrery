@@ -420,6 +420,25 @@ body,
   gap: 0.3rem;
 }
 
+.settings-select {
+  width: 100%;
+  padding: 0.3rem 0.4rem;
+  font: inherit;
+  font-size: 0.75rem;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.35rem;
+  background: transparent;
+}
+
+/* The variable the credential is stored under, shown because writing it into a
+   file the operator can open is the only place a mistake here is visible. */
+.settings-env {
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: 0.68rem;
+  opacity: 0.55;
+}
+
 .settings-save {
   font-weight: 600;
 }

@@ -13,6 +13,8 @@ import type { LeadUnavailability } from "../graph/bootstrap"
 import type { LeadRuntime } from "../graph/lead"
 import { ResumePoints } from "./resume-points"
 import { LiveRuns } from "./live-runs"
+import { historyMessages } from "./history"
+import { CheckpointBackedRunner } from "./runner"
 import { API_BASE_PATH, COPILOT_BASE_PATH, ERROR_CODES, PROTOCOL_VERSION, SERVICE_NAME } from "@orrery/shared"
 import type { ThreadDeleteResponse } from "@orrery/shared"
 import type { AbstractAgent } from "@ag-ui/client"
@@ -72,6 +74,7 @@ export function createApp(config: HarnessConfig): Hono {
     lead: leadRuntime,
     leadUnavailable,
     listThreads,
+    messageLog,
     removeThread,
     contextStats,
     durable,
@@ -91,6 +94,10 @@ export function createApp(config: HarnessConfig): Hono {
 
   const runtime = new CopilotRuntime({
     agents,
+    // Chosen conversations are replayed from the checkpoint when the shipped
+    // runner has nothing in memory - see `CheckpointBackedRunner`. Only `connect`
+    // is ours; run/stop/isRunning still come from `InMemoryAgentRunner`.
+    runner: new CheckpointBackedRunner(async (threadId) => historyMessages(await messageLog(threadId))),
     // One local user, one machine, and every route already behind a bearer
     // token on a loopback-only socket. Without this the runtime refuses to
     // list or clear threads and warns on every boot.

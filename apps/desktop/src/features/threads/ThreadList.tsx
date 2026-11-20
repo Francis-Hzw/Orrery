@@ -14,12 +14,12 @@ type State =
 /**
  * The stored conversations, read straight from the checkpointer.
  *
- * Choosing one sets CopilotKit's active thread rather than loading a transcript:
- * the graph resumes from its own checkpoint, so the agent picks up with full
- * memory. Verified in the browser, including the uncomfortable half - after a
- * sidecar restart the pane comes up empty while the agent still remembers
- * everything, because CopilotKit's local runtime exposes no history read and its
- * in-process message store is gone.
+ * Choosing one sets CopilotKit's active thread, and the transcript that comes
+ * back is whatever `POST /agent/lead/connect` yields. That used to mean an empty
+ * pane for any conversation older than the sidecar process - the graph resumed
+ * from its checkpoint and answered correctly while showing nothing - so the
+ * server's runner now falls back to the checkpoint when memory has nothing to
+ * replay. See `packages/harness/src/server/runner.ts`.
  *
  * Deleting is a two-step confirmation on the row itself, not a dialog: the
  * question stays next to the thing it is about, and 取消 is one click away at

@@ -64,8 +64,11 @@ interface Parts {
 /** What a checkpointed message has to expose for a summary: kind and text. */
 interface StoredMessageLike {
   content?: unknown
+  id?: unknown
   name?: string
-  tool_calls?: Array<{ name?: string }>
+  status?: string
+  tool_call_id?: string
+  tool_calls?: Array<{ id?: string; name?: string; args?: unknown }>
   getType?: () => string
   lc_kwargs?: { type?: string }
 }
@@ -92,6 +95,43 @@ function previewOf(message: StoredMessageLike): CheckpointMessagePreview {
     kind: messageType(message),
     text: truncate(firstText(message.content)),
     toolCalls: (message.tool_calls ?? []).map((call) => call.name ?? "tool"),
+  }
+}
+
+/**
+ * One message exactly as the graph stored it, whole rather than summarised.
+ *
+ * Separate from `CheckpointMessagePreview` because the two have opposite
+ * requirements: a timeline row is a label and wants 120 characters, while
+ * putting a conversation back on screen wants the answer itself - and a replay
+ * that quietly ends mid-sentence is a corrupted transcript that looks intact.
+ */
+export interface CheckpointedMessage {
+  /** `human` / `ai` / `tool` / `system`, read structurally - see `messageType`. */
+  kind: string
+  id: string
+  text: string
+  name?: string
+  toolCallId?: string
+  status?: string
+  toolCalls: Array<{ id?: string; name: string; args?: unknown }>
+}
+
+function logOf(message: StoredMessageLike): CheckpointedMessage {
+  const named = (value: unknown): string => (typeof value === "string" ? value : "")
+
+  return {
+    kind: messageType(message),
+    id: named(message.id),
+    text: firstText(message.content),
+    ...(message.name === undefined ? {} : { name: message.name }),
+    ...(message.tool_call_id === undefined ? {} : { toolCallId: message.tool_call_id }),
+    ...(message.status === undefined ? {} : { status: message.status }),
+    toolCalls: (message.tool_calls ?? []).map((call) => ({
+      ...(call.id === undefined ? {} : { id: call.id }),
+      name: call.name ?? "tool",
+      ...(call.args === undefined ? {} : { args: call.args }),
+    })),
   }
 }
 
@@ -428,6 +468,30 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
       messageCount: messages.length,
       messages: messages.map(previewOf),
     }
+  }
+
+  /**
+   * The whole conversation at a thread's newest checkpoint.
+   *
+   * "Newest" is the greatest `checkpoint_id`, which is the same rule `listThreads`
+   * uses for the row the user clicked - so the transcript that comes back cannot
+   * be a different point in the graph from the one the list advertised.
+   *
+   * Empty means either no such thread or a thread whose state was never written;
+   * both are answered by an empty transcript, and the caller does not get to tell
+   * them apart. That is acceptable here in a way it is not for the sidebar list,
+   * because a wrong answer costs a blank pane rather than a claim of data loss.
+   */
+  async readMessageLog(threadId: string): Promise<CheckpointedMessage[]> {
+    const row = this.db
+      .prepare("select type, checkpoint from checkpoints where thread_id = ? and checkpoint_ns = '' order by checkpoint_id desc limit 1")
+      .get(threadId) as unknown as { type: string; checkpoint: Uint8Array } | undefined
+
+    if (!row) return []
+
+    const checkpoint = (await this.serde.loadsTyped(row.type, row.checkpoint)) as Checkpoint
+
+    return readMessages(checkpoint).map(logOf)
   }
 
   /**

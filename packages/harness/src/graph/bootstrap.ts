@@ -14,7 +14,7 @@ import { CoverageLedger } from "../context/coverage"
 import { createDistiller } from "../context/distiller"
 import { log } from "../logger"
 import { resolveDataDir, readOffloadConfig, type HarnessConfig } from "../config"
-import { NodeSqliteSaver } from "../persistence/checkpointer"
+import { NodeSqliteSaver, type CheckpointedMessage } from "../persistence/checkpointer"
 import { defaultPolicy } from "../permissions/defaults"
 import {
   createChatModel,
@@ -130,6 +130,14 @@ export interface HarnessServices {
     owns: (threadId: string, checkpointId: string) => boolean
   }
   /**
+   * The whole message list of a conversation's newest checkpoint, for putting the
+   * transcript back on screen when CopilotKit's own in-memory store no longer has
+   * it. `checkpoints.read` previews each message at 120 characters because it
+   * labels a timeline row; this does not, because a replay that ends mid-sentence
+   * is a corrupted transcript that looks intact.
+   */
+  messageLog: (threadId: string) => Promise<CheckpointedMessage[]>
+  /**
    * Deletes a conversation out of both databases. Null when either one could not
    * be opened, because a delete that swept the checkpoints and left the cached
    * file bodies behind would take the conversation off the list while keeping on
@@ -216,6 +224,11 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       saver?.readState(threadId, checkpointId),
     owns: (threadId: string, checkpointId: string) => saver?.owns(threadId, checkpointId) ?? false,
   }
+  // Empty rather than null when there is no durable saver: an in-memory
+  // checkpointer has nothing to replay across a restart by definition, and the
+  // caller's fallback for "no messages" is the same screen it shows today.
+  const messageLog = async (threadId: string): Promise<CheckpointedMessage[]> =>
+    saver ? await saver.readMessageLog(threadId) : []
   const removeThread =
     saver && store
       ? async (threadId: string): Promise<ConversationDeletion> => {
@@ -242,6 +255,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         listThreads,
         durable,
         checkpoints,
+        messageLog,
         removeThread,
         contextStats,
       }
@@ -257,6 +271,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         listThreads,
         durable,
         checkpoints,
+        messageLog,
         removeThread,
         contextStats,
       }
@@ -269,6 +284,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       listThreads,
       durable,
       checkpoints,
+      messageLog,
       removeThread,
       contextStats,
     }
@@ -285,6 +301,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       listThreads,
       durable,
       checkpoints,
+      messageLog,
       removeThread,
       contextStats,
     }
@@ -340,6 +357,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       listThreads,
       durable,
       checkpoints,
+      messageLog,
       removeThread,
       contextStats,
     }
@@ -354,6 +372,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         listThreads,
         durable,
         checkpoints,
+        messageLog,
         removeThread,
         contextStats,
       }
@@ -366,6 +385,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       listThreads,
       durable,
       checkpoints,
+      messageLog,
       removeThread,
       contextStats,
     }

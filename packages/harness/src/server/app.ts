@@ -8,7 +8,7 @@ import type { Context } from "hono"
 import { EchoAgent } from "../agents/echo"
 import { LeadAgent } from "../agents/lead-agent"
 import { tryCreateHarness } from "../graph/bootstrap"
-import { providerSummaries, selectedProviderId } from "../models/registry"
+import { providerList } from "../models/registry"
 import type { LeadUnavailability } from "../graph/bootstrap"
 import type { LeadRuntime } from "../graph/lead"
 import { ResumePoints } from "./resume-points"
@@ -30,6 +30,8 @@ const SETUP_MESSAGES: Record<LeadUnavailability, string> = {
     "还没有配置模型 key，所以我无法回答。请在左侧「配置」里填入 DeepSeek API key 并保存，保存后 harness 会自动重启。",
   "unknown-provider":
     "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。可用的供应商名写在 logs/sidecar.log 里。",
+  "model-cannot-drive-tools":
+    "当前选的模型不能驱动工具（或它的 endpoint 没有公开能力信息），所以我无法回答。换一个模型，或在确认它支持工具调用后设 ORRERY_MODEL_TOOL_CALLING=1。",
   "no-context-store":
     "外置上下文存储没能打开，所以我无法回答。这通常是应用数据目录不可写或被其它进程占用，请检查后重启应用。",
   "startup-failed":
@@ -184,9 +186,7 @@ export function createApp(config: HarnessConfig): Hono {
    * The panel reads this instead of shipping its own list, so a provider can
    * only ever be selected if the harness actually knows how to build it.
    */
-  app.get(`${API_BASE_PATH}/providers`, (c) =>
-    c.json({ active: selectedProviderId(), providers: providerSummaries() }),
-  )
+  app.get(`${API_BASE_PATH}/providers`, (c) => c.json(providerList()))
 
   /*
    * The context manager's own books, per conversation. Per thread on purpose:

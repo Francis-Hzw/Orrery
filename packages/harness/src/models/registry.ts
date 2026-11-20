@@ -5,7 +5,9 @@ import { assertUsableModel, resolveProvider, type ModelConfig } from "./provider
 export type { ModelCapabilities, ModelConfig, ProviderProfile } from "./providers"
 export {
   assertUsableModel,
+  findProvider,
   providerIds,
+  providerList,
   providerSummaries,
   registerProvider,
   resolveProvider,
@@ -15,6 +17,15 @@ export {
 
 /** Thrown when the configured provider has no credential. A configuration state, not a crash. */
 export class MissingProviderKey extends Error {}
+
+/**
+ * Thrown when the selected model cannot drive the lead agent's tools.
+ *
+ * Its own class because it is a configuration state with a specific fix - pick a
+ * model, or say the endpoint supports tools - and lumping it into "the harness
+ * failed to start" sends someone looking at a log for a bug that does not exist.
+ */
+export class ModelCannotDriveTools extends Error {}
 
 export function readModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
   const provider = resolveProvider(env.ORRERY_PROVIDER)
@@ -59,14 +70,29 @@ function positiveInt(value: string | undefined, fallback: number): number {
  * registry. The graph, the distiller and the panel each took the concrete type -
  * and the panel took it as a *parameter default*, which is how adding a second
  * provider used to break silently instead of loudly.
+ *
+ * `false` and `null` are refused for different reasons and say so differently.
+ * A model the adapter describes as unable to call tools has no business driving
+ * an agent. A model nobody has heard of might be fine - that is how a gateway
+ * works - so it is refused too, but with the name of the one line that says
+ * otherwise, because the alternative is an agent that quietly answers in prose
+ * about files it never opened.
  */
-export function createChatModel(config: ModelConfig): BaseChatModel {
+export function createChatModel(config: ModelConfig, env: NodeJS.ProcessEnv = process.env): BaseChatModel {
   const model = buildModel(config)
+  const toolCalling = resolveProvider(config.provider).capabilities(model).toolCalling
 
-  // Asked of the built instance, so the answer comes from the adapter that will
-  // serve the request rather than from a table someone forgot to update.
-  if (!resolveProvider(config.provider).capabilities(model).toolCalling) {
-    throw new Error(`model ${config.model} does not advertise tool calling`)
+  // Asked first: the override is for "unknown", and must never talk a known
+  // `false` into being a lead.
+  if (toolCalling === false) {
+    throw new ModelCannotDriveTools(`model ${config.model} does not advertise tool calling`)
+  }
+
+  if (toolCalling === null && env.ORRERY_MODEL_TOOL_CALLING !== "1") {
+    throw new ModelCannotDriveTools(
+      `no published capability profile for model "${config.model}" under provider "${config.provider}". ` +
+        "If that endpoint does support tool calling, say so with ORRERY_MODEL_TOOL_CALLING=1.",
+    )
   }
 
   return model
@@ -118,6 +144,12 @@ export function readMoaLineup(env: NodeJS.ProcessEnv = process.env): MoaLineup |
   const provider = resolveProvider(base.provider)
   const configured = splitList(env.ORRERY_MOA_REFERENCES)
   const models = configured.length > 0 ? configured : provider.defaultReferences
+
+  // A provider with no known catalogue gets no panel rather than a panel of
+  // guesses: a reference model that does not exist on the gateway fails when the
+  // lead first asks for a second opinion, which is the mid-request failure this
+  // whole startup check exists to avoid.
+  if (models.length === 0) return undefined
 
   const references = models.map((model, index) => {
     // A retired id in the panel would not fail at startup, it would fail when

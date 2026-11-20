@@ -1,6 +1,7 @@
 import { ChatDeepSeek } from "@langchain/deepseek"
+import { ChatOpenAI } from "@langchain/openai"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
-import type { ProviderSummary } from "@orrery/shared"
+import type { ProviderListResponse, ProviderSummary } from "@orrery/shared"
 
 /**
  * A vendor's facts, in one place.
@@ -14,7 +15,28 @@ import type { ProviderSummary } from "@orrery/shared"
 
 /** What a built model can actually be asked to do. */
 export interface ModelCapabilities {
-  toolCalling: boolean
+  /**
+   * `true` = the adapter says it can. `false` = it says it cannot. `null` = it
+   * published nothing about this id.
+   *
+   * The third value is the whole reason for the type. An OpenAI-compatible
+   * gateway is the normal way to reach a model this SDK has never heard of, so
+   * folding unknown into "cannot" would refuse every gateway; folding it into
+   * "can" is the silent tool-less answer the check exists to prevent. Unknown is
+   * refused too - but by name, with the one line that says otherwise.
+   */
+  toolCalling: boolean | null
+}
+
+/**
+ * Both adapters publish a profile for ids they know and an empty object for
+ * ones they do not - measured, not assumed: `gpt-4.1-mini` reports
+ * `toolCalling: true`, `gpt-3.5-turbo` reports `false`, and `deepseek-v4-flash`
+ * reached through the OpenAI client reports nothing at all.
+ */
+function profileToolCalling(model: BaseChatModel): boolean | null {
+  const published = (model as { profile?: { toolCalling?: boolean } }).profile
+  return published?.toolCalling ?? null
 }
 
 /**
@@ -80,12 +102,7 @@ const deepseek: ProviderProfile = {
   defaultAggregator: "deepseek-v4-pro",
   retiredModels: ["deepseek-chat", "deepseek-reasoner"],
 
-  capabilities(model) {
-    const published = (model as { profile?: { toolCalling?: boolean } }).profile
-    // Unknown counts as not-capable: the lead would otherwise produce a
-    // tool-less answer that reads as the agent choosing not to use its tools.
-    return { toolCalling: published?.toolCalling === true }
-  },
+  capabilities: (model) => ({ toolCalling: profileToolCalling(model) }),
 
   build(config) {
     return new ChatDeepSeek({
@@ -100,7 +117,51 @@ const deepseek: ProviderProfile = {
   },
 }
 
-const registry = new Map<string, ProviderProfile>([[deepseek.id, deepseek]])
+/**
+ * Any vendor that speaks the OpenAI chat-completions protocol - which is most
+ * gateways, self-hosted servers, and DeepSeek itself.
+ *
+ * Its endpoint is configurable, and that is the honest cost of this file: with
+ * a key and a base URL for this provider, conversation text goes where the
+ * operator pointed it. Nothing per-call or per-panel can do that - the base URL
+ * is read once, at startup, from the environment the shell was given - so the
+ * `read` floor on `consult_panel` still means what it says.
+ */
+const openaiCompatible: ProviderProfile = {
+  id: "openai",
+  label: "OpenAI-compatible",
+  keyEnv: "OPENAI_API_KEY",
+  baseUrlEnv: "OPENAI_BASE_URL",
+  defaultBaseUrl: "https://api.openai.com/v1",
+  defaultModel: "gpt-4.1-mini",
+  /**
+   * Empty, and that is a statement rather than a gap. We do not know what a
+   * gateway hosts, so there is no responsible default panel: the MoA tool is
+   * switched off until the operator names the seats themselves.
+   */
+  defaultReferences: [],
+  defaultAggregator: "gpt-4.1-mini",
+  retiredModels: [],
+
+  capabilities: (model) => ({ toolCalling: profileToolCalling(model) }),
+
+  build(config) {
+    return new ChatOpenAI({
+      model: config.model,
+      apiKey: config.apiKey,
+      ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
+      ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
+      timeout: config.timeoutMs,
+      maxRetries: config.maxRetries,
+      streaming: true,
+    })
+  },
+}
+
+const registry = new Map<string, ProviderProfile>([
+  [deepseek.id, deepseek],
+  [openaiCompatible.id, openaiCompatible],
+])
 const DEFAULT_PROVIDER = deepseek.id
 
 /**
@@ -110,7 +171,37 @@ const DEFAULT_PROVIDER = deepseek.id
  * reads it over HTTP and both ends must agree on the credential's variable name.
  */
 export function providerSummaries(): ProviderSummary[] {
-  return [...registry.values()].map(({ id, label, keyEnv, defaultModel }) => ({ id, label, keyEnv, defaultModel }))
+  return [...registry.values()].map(({ id, label, keyEnv, baseUrlEnv, defaultModel }) => ({
+    id,
+    label,
+    keyEnv,
+    baseUrlEnv: baseUrlEnv ?? null,
+    defaultModel,
+  }))
+}
+
+/** Lookup without the verdict - see `selectedProviderId` for why. */
+export function findProvider(id: string): ProviderProfile | undefined {
+  return registry.get(id)
+}
+
+/**
+ * Everything the settings panel shows, in one call.
+ *
+ * Read from the environment the *running* process was given, not from
+ * settings.json: the panel is reporting what is in effect, and the two differ
+ * whenever a restart is pending or a reserved name was dropped on the way in.
+ */
+export function providerList(env: NodeJS.ProcessEnv = process.env): ProviderListResponse {
+  const active = selectedProviderId(env)
+  const provider = findProvider(active)
+
+  return {
+    active,
+    model: env.ORRERY_MODEL?.trim() || provider?.defaultModel || "",
+    toolCallingDeclared: env.ORRERY_MODEL_TOOL_CALLING?.trim() === "1",
+    providers: providerSummaries(),
+  }
 }
 
 /**

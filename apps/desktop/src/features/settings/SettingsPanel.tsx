@@ -37,6 +37,9 @@ export function SettingsPanel({ boot }: { boot: BootInfo }) {
   const [workspace, setWorkspace] = useState("")
   const [provider, setProvider] = useState("")
   const [apiKey, setApiKey] = useState("")
+  const [model, setModel] = useState("")
+  const [baseUrl, setBaseUrl] = useState("")
+  const [toolCalling, setToolCalling] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
 
@@ -50,6 +53,8 @@ export function SettingsPanel({ boot }: { boot: BootInfo }) {
         setState({ kind: "ready", view, providers })
         setWorkspace(view.workspace)
         setProvider(providers.active)
+        setModel(providers.model)
+        setToolCalling(providers.toolCallingDeclared)
         // A first run opens the form rather than showing a status the user has
         // to click into: there is nothing else in the app that works yet.
         if (!view.configured) setEditing(true)
@@ -100,6 +105,9 @@ export function SettingsPanel({ boot }: { boot: BootInfo }) {
     setWorkspace(view.workspace)
     setProvider(providers.active)
     setApiKey("")
+    setModel(providers.model)
+    setBaseUrl("")
+    setToolCalling(providers.toolCallingDeclared)
     setFailure(null)
     setEditing(true)
   }
@@ -108,6 +116,9 @@ export function SettingsPanel({ boot }: { boot: BootInfo }) {
     setWorkspace(view.workspace)
     setProvider(providers.active)
     setApiKey("")
+    setModel(providers.model)
+    setBaseUrl("")
+    setToolCalling(providers.toolCallingDeclared)
     setFailure(null)
     setEditing(false)
   }
@@ -127,14 +138,24 @@ export function SettingsPanel({ boot }: { boot: BootInfo }) {
     setFailure(null)
 
     const envSet: Record<string, string> = {}
+    const envClear: string[] = []
+
     if (provider !== providers.active) envSet.ORRERY_PROVIDER = provider
     if (!forgetKey && apiKey.length > 0 && draft) envSet[draft.keyEnv] = apiKey
+    // Compared against the *selected* vendor's default, not against whatever is
+    // in effect right now. Comparing against the current value silently dropped
+    // a model id that happened to equal the previous provider's default - the
+    // field looked set, and the gateway came back on its own default instead.
+    if (model.trim().length > 0 && model.trim() !== (draft?.defaultModel ?? "")) envSet.ORRERY_MODEL = model.trim()
+    if (baseUrl.trim().length > 0 && draft?.baseUrlEnv) envSet[draft.baseUrlEnv] = baseUrl.trim()
+    if (toolCalling) envSet.ORRERY_MODEL_TOOL_CALLING = "1"
+    else if (providers.toolCallingDeclared) envClear.push("ORRERY_MODEL_TOOL_CALLING")
 
     try {
       await saveSettings({
         ...(workspace !== view.workspace ? { workspace } : {}),
         ...(Object.keys(envSet).length > 0 ? { envSet } : {}),
-        ...(forgetKey && draft ? { envClear: [draft.keyEnv] } : {}),
+        ...(forgetKey && draft ? { envClear: [...envClear, draft.keyEnv] } : envClear.length > 0 ? { envClear } : {}),
       })
       // Nothing to clean up afterwards: the restart reloads this page, and the
       // reloaded panel reads the state the save produced.
@@ -192,6 +213,11 @@ export function SettingsPanel({ boot }: { boot: BootInfo }) {
               <span className="settings-value">{view.envKeys.includes(active.keyEnv) ? "已配置" : "未配置"}</span>
             </p>
           ) : null}
+
+          <p className="settings-line">
+            <span className="settings-label">模型</span>
+            <span className="settings-value">{providers.model}</span>
+          </p>
         </>
       ) : (
         <>
@@ -247,6 +273,45 @@ export function SettingsPanel({ boot }: { boot: BootInfo }) {
           ) : (
             <p className="thread-error">这个供应商名没有注册，key 无处可写；请改回列表里的一个。</p>
           )}
+
+          {draft?.baseUrlEnv ? (
+            <label className="settings-field">
+              <span className="settings-label">接口地址（可选）</span>
+              <input
+                type="text"
+                value={baseUrl}
+                onChange={(event) => setBaseUrl(event.target.value)}
+                placeholder="留空表示不修改；网关常需指定"
+                spellCheck={false}
+              />
+              <span className="settings-env">{draft.baseUrlEnv}</span>
+            </label>
+          ) : null}
+
+          <label className="settings-field">
+            <span className="settings-label">模型 id</span>
+            <input
+              type="text"
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder={draft ? `默认 ${draft.defaultModel}` : "模型 id"}
+              spellCheck={false}
+            />
+            <span className="settings-env">ORRERY_MODEL</span>
+          </label>
+
+          {/* A gateway hosting a model the SDK has no profile for is refused by
+              default, and this is the one line that says otherwise. Unchecking
+              it clears the declaration rather than writing 0, so the harness
+              goes back to refusing instead of reading a stray value. */}
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={toolCalling}
+              onChange={(event) => setToolCalling(event.target.checked)}
+            />
+            <span>该接口支持工具调用（适配器不认识的模型需要勾上）</span>
+          </label>
 
           {switchingToKeyless ? (
             <p className="thread-note">这个供应商还没有 key；只保存供应商的话，agent 会一直等到你填上它。</p>

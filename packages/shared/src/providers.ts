@@ -17,6 +17,12 @@ export interface ProviderSummary {
    * settings.json, and used so it writes the right one.
    */
   keyEnv: string
+  /**
+   * The variable holding this vendor's endpoint, or null when the address is
+   * fixed. Per-vendor names matter: writing a gateway address into another
+   * vendor's variable would look configured and do nothing.
+   */
+  baseUrlEnv: string | null
   defaultModel: string
 }
 
@@ -27,5 +33,16 @@ export interface ProviderListResponse {
    * whichever vendor happens to be installed.
    */
   active: string
+  /**
+   * The model id in effect. Not a secret, and needed: switching vendors without
+   * seeing the model would leave the previous vendor's id configured with
+   * nothing on screen saying so.
+   */
+  model: string
+  /**
+   * Whether the operator has declared that this endpoint supports tool calling.
+   * Reported rather than guessed - the harness refuses to assume it either way.
+   */
+  toolCallingDeclared: boolean
   providers: ProviderSummary[]
 }

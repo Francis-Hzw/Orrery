@@ -246,7 +246,9 @@ describe("the provider list the settings panel reads", () => {
     expect(response.status).toBe(200)
     const body = (await response.json()) as {
       active: string
-      providers: Array<{ id: string; label: string; keyEnv: string; defaultModel: string }>
+      model: string
+      toolCallingDeclared: boolean
+      providers: Array<{ id: string; label: string; keyEnv: string; baseUrlEnv: string | null; defaultModel: string }>
     }
 
     expect(body.providers.length).toBeGreaterThan(0)
@@ -260,6 +262,13 @@ describe("the provider list the settings panel reads", () => {
       expect(provider.defaultModel).toBeTruthy()
     }
     expect(body.providers.map((provider) => provider.id)).toContain(body.active)
+    // Each vendor names its own endpoint variable, so configuring a gateway
+    // never writes into another vendor's variable - and a vendor with no
+    // override at all would report null rather than a field that does nothing.
+    expect(body.providers.find((provider) => provider.id === "deepseek")?.baseUrlEnv).toBe("DEEPSEEK_BASE_URL")
+    expect(body.providers.find((provider) => provider.id === "openai")?.baseUrlEnv).toBe("OPENAI_BASE_URL")
+    expect(body.model).toBe("deepseek-v4-flash")
+    expect(body.toolCallingDeclared).toBe(false)
   })
 
   it("reports the requested name, not the installed one, when they differ", async () => {
@@ -375,7 +384,7 @@ describe("thread listing endpoint", () => {
   })
 })
 
-describe("the lead agent when the harness has no key", () => {
+describe("the lead agent when the harness cannot answer", () => {
   it("names what is missing instead of leaving the page blank", async () => {
     // Stubbed rather than assumed: a machine with DEEPSEEK_API_KEY exported
     // would otherwise take the configured path, and the failure this guards -
@@ -395,6 +404,32 @@ describe("the lead agent when the harness has no key", () => {
     const stream = await response.text()
     expect(stream).toContain("TEXT_MESSAGE_CONTENT")
     expect(stream).toContain("还没有配置模型 key")
+  })
+
+  it("says which knob to turn when the model cannot drive tools", async () => {
+    // A gateway hosting a model the SDK has no profile for. What the user needs
+    // is the one line that declares it, not "the harness failed to start" -
+    // which would send them looking for a stack trace of a bug that does not
+    // exist.
+    vi.stubEnv("ORRERY_PROVIDER", "openai")
+    vi.stubEnv("OPENAI_API_KEY", "test-key")
+    vi.stubEnv("ORRERY_MODEL", "qwen3-coder")
+    vi.stubEnv("ORRERY_MODEL_TOOL_CALLING", "")
+
+    try {
+      const gateway = createApp(config())
+      const response = await gateway.request("/copilotkit/agent/lead/run", {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: runBody("你好"),
+      })
+
+      const stream = await response.text()
+      expect(stream).toContain("ORRERY_MODEL_TOOL_CALLING=1")
+      expect(stream).not.toContain("没能完成启动")
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 

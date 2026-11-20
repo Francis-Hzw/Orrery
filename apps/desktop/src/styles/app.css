@@ -439,6 +439,18 @@ body,
   opacity: 0.55;
 }
 
+.settings-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.settings-check input {
+  margin-top: 0.15rem;
+}
+
 .settings-save {
   font-weight: 600;
 }

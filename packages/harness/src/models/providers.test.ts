@@ -11,7 +11,14 @@ import {
   type ModelConfig,
   type ProviderProfile,
 } from "./providers"
-import { createAnswerModel, createChatModel, MissingProviderKey, readModelConfig, readMoaLineup } from "./registry"
+import {
+  createAnswerModel,
+  createChatModel,
+  MissingProviderKey,
+  ModelCannotDriveTools,
+  readModelConfig,
+  readMoaLineup,
+} from "./registry"
 
 /**
  * A second vendor, registered from a test.
@@ -166,5 +173,66 @@ describe("provider registry", () => {
     expect(loaded.provider).toBe("deepseek")
     expect(loaded.model).toBe("deepseek-v4-flash")
     expect(loaded.baseURL).toBeUndefined()
+  })
+})
+
+describe("the shipped OpenAI-compatible provider", () => {
+  const base = { ORRERY_PROVIDER: "openai", OPENAI_API_KEY: "test-key" }
+
+  it("is registered under its own key and endpoint names", () => {
+    const summary = providerSummaries().find((entry) => entry.id === "openai")
+
+    expect(summary).toMatchObject({ keyEnv: "OPENAI_API_KEY", baseUrlEnv: "OPENAI_BASE_URL", defaultModel: "gpt-4.1-mini" })
+    expect(readModelConfig({ ...base }).baseURL).toBe("https://api.openai.com/v1")
+    expect(readModelConfig({ ...base, OPENAI_BASE_URL: "https://gateway.invalid/v1" }).baseURL).toBe(
+      "https://gateway.invalid/v1",
+    )
+    // And not under DeepSeek's variable, even when that one is set.
+    expect(readModelConfig({ ...base, DEEPSEEK_API_KEY: "other" }).provider).toBe("openai")
+  })
+
+  it("refuses a model nobody has a profile for, by name and with the way out", () => {
+    // This is the normal case for a gateway: the id is real, the SDK has simply
+    // never heard of it. Treating that as "cannot call tools" would reject every
+    // gateway; treating it as "can" would be a silent, tool-less agent.
+    // A distinct error class, because "the harness failed to start" would send
+    // someone reading a log for a configuration choice they can make.
+    expect(() => createChatModel(readModelConfig({ ...base, ORRERY_MODEL: "qwen3-coder" }))).toThrow(
+      ModelCannotDriveTools,
+    )
+    expect(() => createChatModel(readModelConfig({ ...base, ORRERY_MODEL: "qwen3-coder" }))).toThrow(
+      /ORRERY_MODEL_TOOL_CALLING=1/,
+    )
+    expect(() => createAnswerModel(readModelConfig({ ...base, ORRERY_MODEL: "qwen3-coder" }))).not.toThrow()
+  })
+
+  it("takes the override for unknown, but never talks a known false into being a lead", () => {
+    const unknown = readModelConfig({ ...base, ORRERY_MODEL: "qwen3-coder" })
+    expect(createChatModel(unknown, { ORRERY_MODEL_TOOL_CALLING: "1" })).toBeDefined()
+
+    // gpt-3.5-turbo is the case the override must not survive: the adapter does
+    // publish for it, and says no.
+    const knownCant = readModelConfig({ ...base, ORRERY_MODEL: "gpt-3.5-turbo" })
+    expect(() => createChatModel(knownCant, { ORRERY_MODEL_TOOL_CALLING: "1" })).toThrow(
+      /does not advertise tool calling/,
+    )
+  })
+
+  it("has no default panel, and a named one when the operator supplies seats", () => {
+    // An empty catalogue means "we do not know what this gateway hosts", and a
+    // reference model that is not there fails mid-request. Dropping the tool is
+    // the honest reading; guessing gpt-4.1 as a panellist is not.
+    expect(readMoaLineup(base)).toBeUndefined()
+
+    const named = readMoaLineup({ ...base, ORRERY_MOA_REFERENCES: "qwen3-coder,gpt-4.1-mini" })
+    expect(named?.references.map((role) => role.profileId)).toEqual(["qwen3-coder", "gpt-4.1-mini"])
+    expect(named?.references.every((role) => role.config.provider === "openai")).toBe(true)
+  })
+
+  it("does not inherit DeepSeek's retired list", () => {
+    // `deepseek-chat` is a legal id for a gateway that happens to host it. A
+    // global table would reject it here, which is the mistake the registry
+    // exists to remove.
+    expect(() => readModelConfig({ ...base, ORRERY_MODEL: "deepseek-chat" })).not.toThrow()
   })
 })

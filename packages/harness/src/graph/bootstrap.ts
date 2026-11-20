@@ -19,6 +19,7 @@ import { defaultPolicy } from "../permissions/defaults"
 import {
   createChatModel,
   MissingProviderKey,
+  ModelCannotDriveTools,
   providerIds,
   readModelConfig,
   readMoaLineup,
@@ -87,7 +88,12 @@ function askHuman(request: ApprovalRequest): ApprovalDecision {
  * The server turns this into what the user reads, so the wording lives in one
  * place and the cause stays comparable across logs, tests and languages.
  */
-export type LeadUnavailability = "no-provider-key" | "unknown-provider" | "no-context-store" | "startup-failed"
+export type LeadUnavailability =
+  | "no-provider-key"
+  | "unknown-provider"
+  | "model-cannot-drive-tools"
+  | "no-context-store"
+  | "startup-failed"
 
 export interface HarnessServices {
   lead: LeadRuntime | null
@@ -338,6 +344,21 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       contextStats,
     }
   } catch (error) {
+    if (error instanceof ModelCannotDriveTools) {
+      // A configuration state with a specific fix, not a broken build: saying
+      // "failed to start" here sends someone hunting a stack trace.
+      log.warn("lead agent disabled: model cannot drive tools", { detail: error.message })
+      return {
+        lead: null,
+        leadUnavailable: "model-cannot-drive-tools",
+        listThreads,
+        durable,
+        checkpoints,
+        removeThread,
+        contextStats,
+      }
+    }
+
     log.error("lead agent disabled", { detail: String(error) })
     return {
       lead: null,

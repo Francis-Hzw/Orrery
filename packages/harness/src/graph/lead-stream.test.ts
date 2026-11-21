@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { interpretStreamItem } from "./lead"
+import { interpretStreamItem, seedFrom } from "./lead"
 
 /**
  * These shapes are what the installed LangGraph yields, read out of
@@ -50,5 +50,58 @@ describe("interpretStreamItem", () => {
     for (const value of [undefined, null, "messages", 42, [], ["messages"], ["messages", null]]) {
       expect(interpretStreamItem(value).kind).toBe("other")
     }
+  })
+})
+
+describe("seedFrom - the arguments a resumed run did not re-stream", () => {
+  it("keys the recorded calls by their own id, with the arguments as JSON", () => {
+    const seeded = seedFrom({
+      values: {
+        messages: [
+          { content: "读一下", tool_calls: [] },
+          {
+            content: "",
+            tool_calls: [{ id: "call_1", name: "write_file", args: { path: "D:/x/a.txt", content: "hi" } }],
+          },
+        ],
+      },
+    })
+
+    expect(seeded.get("call_1")).toEqual({ name: "write_file", args: '{"path":"D:/x/a.txt","content":"hi"}' })
+  })
+
+  it("skips a call it cannot match to a result", () => {
+    // A call with no id can never be joined to the ToolMessage that answers it,
+    // and inventing one would attach these arguments to some other call.
+    const seeded = seedFrom({ values: { messages: [{ tool_calls: [{ name: "read_file", args: { path: "a" } }] }] } })
+
+    expect(seeded.size).toBe(0)
+  })
+
+  it("sends valid JSON for a call that took no arguments", () => {
+    const seeded = seedFrom({ values: { messages: [{ tool_calls: [{ id: "c", name: "shell" }] }] } })
+
+    expect(seeded.get("c")?.args).toBe("{}")
+  })
+
+  it("tolerates a state with no messages at all", () => {
+    expect(seedFrom(undefined).size).toBe(0)
+    expect(seedFrom({}).size).toBe(0)
+    expect(seedFrom({ values: {} }).size).toBe(0)
+  })
+
+  it("keeps the newest record when an id repeats", () => {
+    // Forked threads can carry the same call id on two paths; the state lists
+    // them in order, and the later one is the one the resumed run will execute.
+    const seeded = seedFrom({
+      values: {
+        messages: [
+          { tool_calls: [{ id: "dup", args: { path: "old" } }] },
+          { tool_calls: [{ id: "dup", name: "edit_file", args: { path: "new" } }] },
+        ],
+      },
+    })
+
+    expect(seeded.get("dup")).toEqual({ name: "edit_file", args: '{"path":"new"}' })
   })
 })

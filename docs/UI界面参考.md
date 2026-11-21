@@ -155,9 +155,9 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 状态词用工具结果自己的标记（`NEEDS_APPROVAL / DENIED / REFUSED / ERROR`）而不是翻译成"完成"：这四件事来自四种不同决定，压成一个成功状态等于告诉用户他说的"不"成功了。
 
-**已知未修缺陷（实时流）**：走"审批→回答"这条路时，工具行的**参数是空的**。数据没丢——检查点里那条 `AIMessage.tool_calls` 带完整 `args`，冷重放的快照也带（实测 `args: ["{\"path\":\"…mark.txt\",\"content\":\"…\"}"]`），只有**当轮实时流**没有。机制在 `packages/harness/src/graph/lead.ts`：`TOOL_CALL_ARGS` 的 args 取自**本次 run 流里的 `tool_call_chunks`**，而恢复运行的那一轮不会重新流式那条 assistant 消息，于是落到 `?? "{}"`。UI 侧的处理是"没有就不显示"，绝不显示 `（无参数）`。
+**恢复运行不重新流式参数**（曾经的缺陷，已修，但机制要记住）：走"审批→回答"那条路时，新一轮 run 不会重新流式上一轮那条 assistant 消息，所以 `tool_call_chunks` 的累积表是空的，`TOOL_CALL_ARGS` 会落到 `"{}"` —— 数据没丢（检查点与冷重放都带完整 `args`），只是当轮实时流没送到。修法是 `lead.ts` 在 `request.resume !== undefined` 时先读一次 `agent.getState()`，把状态里已有的调用按 id 存进 `seedFrom()` 的**兜底表**：流式到的参数仍然优先（所以不会重复计），空字符串也按"没收到"处理而不是当成"无参数"。
 
-修法（未做，属 harness 层）：run 开始前用 `agent.getState(config)` 把待执行调用的 `args`/`name` 预填进那两个 map——我们本来就在流结束处调一次 `getState` 读挂起审批。
+对 UI 的含义：`args` 可能为空是**有信息量的**——它只在该工具真的不带参数时为空。所以 `ToolRow` 的做法是"没有就不画这一段"，绝不画 `（无参数）`。实测两条恢复路径都带参数回来：拒绝那次 `write_file | path=… content=… createParents=true | DENIED`，批准那次 `shell | command=ls -la … | 完成`。
 
 ---
 
@@ -219,7 +219,7 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 | 长路径把面板撑成六行 | 用 `.kv-path`（两行等宽 + `title` 看全文），不要新写换行规则 |
 | 公式显示成 `14\frac{1}{4}` | §5.6，别在前端修 |
 | 工具调用那一轮是一张**空卡** | 替换了 assistant 气泡却没挂载 `CopilotChatToolCallsView`（§5.8） |
-| 审批之后工具行没有参数 | 实时流的已知缺陷，§5.8 末；数据在库与重放里都在，别在 UI 里写"（无参数）" |
+| 审批之后工具行没有参数 | 恢复的 run 不重新流式参数，靠 `lead.ts` 的 `seedFrom` 兜底（§5.8）；UI 侧永远不要写"（无参数）" |
 | 提示消息指向一个不存在的按钮 | 改了导航项名字却没同步 `SETUP_MESSAGES`（`packages/harness/src/server/app.ts`）——文案与控件名是**两处**，改一处必查另一处 |
 | 新加的组件颜色不对（偏蓝/偏灰） | 忘了 `.app-shell.dark` 与 `.dark [data-copilotkit]` 的变量覆写关系（§3），CopilotKit 在用 shadcn 默认色 |
 

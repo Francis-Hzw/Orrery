@@ -193,6 +193,20 @@ export function createLeadRuntime(deps: {
         ? { messages: [{ role: "user", content: request.prompt }] }
         : new Command({ resume: request.resume })
 
+    /*
+     * A resumed run does not re-stream the assistant message that asked for the
+     * call: the model answered in the previous run, and this one starts from the
+     * graph's state. Without a fallback the maps below never see the arguments,
+     * and the transcript reports `write_file` with no target - the approval card
+     * named the resolved path, and the record of what was done with it lost it.
+     *
+     * Read only when there is something to resume, and used only as a fallback:
+     * streamed arguments still win, so a run that does re-stream them cannot be
+     * charged twice.
+     */
+    const seeded =
+      request.resume === undefined ? new Map<string, SeededCall>() : seedFrom(await agent.getState({ configurable: config.configurable }))
+
     const stream = await agent.stream(input, config)
 
     // Accumulating `tool_call_chunks` is where streamed tool calls usually
@@ -268,11 +282,16 @@ export function createLeadRuntime(deps: {
 
       if (chunk instanceof ToolMessage) {
         const callId = chunk.tool_call_id ?? crypto.randomUUID()
+        const seed = seeded.get(callId)
+        // An empty streamed buffer means "nothing arrived", not "the call took
+        // no arguments" - the difference is a broken `TOOL_CALL_ARGS` payload.
+        const streamed = argsByCallId.get(callId)
+
         yield {
           kind: "tool-call",
           callId,
-          name: typeof chunk.name === "string" ? chunk.name : (nameByCallId.get(callId) ?? "tool"),
-          args: argsByCallId.get(callId) ?? "{}",
+          name: typeof chunk.name === "string" ? chunk.name : (nameByCallId.get(callId) ?? seed?.name ?? "tool"),
+          args: streamed !== undefined && streamed.length > 0 ? streamed : (seed?.args ?? "{}"),
           result: textOf(chunk.content),
         }
         continue
@@ -360,6 +379,40 @@ export function toAguiInterrupt(entry: Interrupt): AguiInterrupt {
     ...(value.message ? { message: value.message } : {}),
     ...(value.metadata ? { metadata: value.metadata } : {}),
   }
+}
+
+/** A tool call already sitting in the thread's state, before this run re-ran it. */
+interface SeededCall {
+  name?: string
+  args: string
+}
+
+/**
+ * The calls in a state snapshot's messages, keyed by call id.
+ *
+ * Kept separate and pure because this is the part that fails quietly: a call
+ * without an id cannot be matched to its result, and arguments that are not
+ * valid JSON reach the client as a `TOOL_CALL_ARGS` payload that renders as
+ * nothing. Neither of those throws, and both look like the agent did no work.
+ */
+export function seedFrom(state: unknown): Map<string, SeededCall> {
+  const messages = (state as { values?: { messages?: unknown[] } } | undefined)?.values?.messages ?? []
+  const seeded = new Map<string, SeededCall>()
+
+  for (const raw of messages) {
+    const calls = (raw as { tool_calls?: Array<{ id?: unknown; name?: unknown; args?: unknown }> }).tool_calls
+
+    for (const call of calls ?? []) {
+      if (typeof call.id !== "string" || call.id.length === 0) continue
+
+      seeded.set(call.id, {
+        ...(typeof call.name === "string" && call.name.length > 0 ? { name: call.name } : {}),
+        args: JSON.stringify(call.args ?? {}),
+      })
+    }
+  }
+
+  return seeded
 }
 
 function textOf(content: unknown): string {

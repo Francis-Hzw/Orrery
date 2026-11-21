@@ -67,12 +67,18 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 --ink #e7edfc  --ink-muted #9dabd3  --ink-faint #6270a0
 --accent #8a7cf7  --glow #8a7cf7  --danger #e0574f  --ok #4fbf8b
 --radius 6px  --pad 10px  --gap 10px
---text 13px  --text-meta 12px  --text-hint 11px  --text-display 22px
+--text 13px  --text-meta 12px  --text-hint 11px
+--text-display 40px  --text-display-sub 36px   （只给空状态两行）
 --mono ui-monospace, "Cascadia Mono", Consolas
---script "Orrery Script"（= 打包进去的 WindSong-Regular.ttf）→ 系统花体仅作资产加载失败的兜底
+--sans "Source Han Sans SC", system-ui, "Segoe UI"   （打包字体）
+--script "Orrery Script", "Segoe Script", "Ink Free", cursive   （打包字体 + 兜底）
 ```
 
-字体是**随应用分发**的，不是"引用本机已装的字体"：`src/assets/fonts/WindSong-Regular.ttf`（240KB，OFL 1.1，© 2013 The WindSong Project Authors），`@font-face` 起名 `Orrery Script`，`font-display: block`。理由写在 app.css 的注释里——依赖系统字体不会报错，只会让品牌字在各台机器上悄悄变成别的字。许可文本放在 **`apps/desktop/public/OFL.txt`**（不是 `src/assets/`），因为 Vite 只把 `public/` 原样复制进发布物，而 OFL 要求分发的副本带上许可本身。
+**字体全部随包分发，不引用本机安装的东西。** 三个文件在 `apps/desktop/src/assets/fonts/`：`SourceHanSansSC-Regular.otf`(16.5MB)、`SourceHanSansSC-Bold.otf`(17MB)、`WindSong-Regular.ttf`(240KB)，都是 OFL 1.1；许可文本在 **`apps/desktop/public/licenses/`**——必须放 `public/`，因为 Vite 只把那个目录原样复制进产物，放在 `src/assets/` 旁边的许可根本不会被发布。引用系统安装字体的失败方式不是报错，而是换台机器悄悄变成别的字（实测：本机只有 Segoe Script 与 Ink Free 两款花体，`Monotype Corsica`/`Brush Script MT`/泛用 `cursive` 全部静默回退到等宽基线）。
+
+界面字重只打了 **400 与 700 两档**，而 CSS 里写着 400/500/600/650/700：按 CSS 字体匹配规则 500 就近取 Regular、600/650 就近取 Bold——**真实字重，不是伪粗**，代价是中等字重的标签比数字看起来重一些。要精确就补 Medium（再 +16.5MB）。思源黑体官方发布**没有可变字体**，每档都是一整个 CJK 面，所以体积是乘法：前端产物 89MB，安装包预计从 48MB 涨到约 80MB（尚未重新打包验证）。
+
+正文覆盖还有一处非做不可：CopilotKit 在 `@layer theme` 里用自己的变量给 `[data-copilotkit]` 设字体，**只在 `body` 上设盖不住转录气泡**。我们在 `:root` 赋 `--cpk-font-sans: var(--sans)` 一条就够（不在 `@layer` 内，优先级天然更高）。`--cpk-font-mono` 故意不动：路径、参数、命令行继续等宽——思源黑体的数字不是为对齐设计的。
 
 `--text-display` 只有一个用处：空状态的标语。加它是因为 4 个字的标语用 13px 会读成正文；除此之外不要拿它当标题字号用。
 
@@ -228,14 +234,16 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 | 审批之后工具行没有参数 | 恢复的 run 不重新流式参数，靠 `lead.ts` 的 `seedFrom` 兜底（§5.8）；UI 侧永远不要写"（无参数）" |
 | 提示消息指向一个不存在的按钮 | 改了导航项名字却没同步 `SETUP_MESSAGES`（`packages/harness/src/server/app.ts`）——文案与控件名是**两处**，改一处必查另一处 |
 | 新加的组件颜色不对（偏蓝/偏灰） | 忘了 `.app-shell.dark` 与 `.dark [data-copilotkit]` 的变量覆写关系（§3），CopilotKit 在用 shadcn 默认色 |
+| 改了 `body` 字体但转录没变 | 转录在 `[data-copilotkit]` 下，它读 `--cpk-font-sans`（§3）。另外 CopilotKit 还会从远端拉 Plus Jakarta Sans——桌面应用离线时那请求必然失败，赋了这个变量就不依赖它 |
+| 字体"用了"但其实是回退 | 别信 CSS 写没写，量：`performance.getEntriesByType("resource")` 里要有那个 `.otf`，且同一段文字在目标字体与 `system-ui`/等宽下测出**不同宽度** |
 
 ---
 
 ## 10. 别做的事
 
 - **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
-- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 27 个文件（25 个 TS/TSX + `app.css` + 一个打包字体）、一个模块级 store，够了。
-- **字体/图片这类第三方资产：随包分发，不要引用系统安装的东西。** 任何被复制进发布物的资产都必须带上它的许可（字体放 `src/assets/`，许可文本放 `public/`，否则不会进 dist）。
+- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 29 个文件（25 个 TS/TSX + `app.css` + 三个打包字体）、一个模块级 store，够了。
+- **字体/图片这类第三方资产：随包分发，不要引用系统安装的东西。** 任何被复制进发布物的资产都必须带上它的许可——字体放 `src/assets/fonts/`，许可文本放 **`public/licenses/`**（否则不进 dist）。
 - 不在 `app.css` 之外写样式，不加新 token；要新颜色先问"它表达状态还是装饰"。
 - 不为了"看起来更满"往栏里加解释性句子（§7）。
 - 对话气泡、输入框、会话头、空状态标语**都已经是我们的了**（`Conversation.tsx` / `Welcome.tsx`）。

@@ -1,0 +1,17 @@
+# Binary assets must never be line-ending converted.
+#
+# This machine runs git with core.autocrlf=true, and without an explicit rule
+# these files are classified by git's binary heuristic (NUL bytes in the first
+# buffer). That happens to work for OTF/TTF today; a font that gets CRLF-rewritten
+# on some future checkout would be a silent, unreproducible rendering bug, and
+# the cost of stating it is one line.
+#
+# Scoped to the assets on purpose - the text side of the repository is left to
+# whatever core.autocrlf does, so this does not change any existing file.
+*.otf -text
+*.ttf -text
+*.woff -text
+*.woff2 -text
+*.png -text
+*.jpg -text
+*.ico -text

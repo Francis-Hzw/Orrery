@@ -45,6 +45,10 @@
   --text-display-sub: 36px;
 
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  /* The interface face, bundled rather than inherited from the system - see
+     the `@font-face` block below for the weight and size trade it encodes.
+     `system-ui` stays after it as the fallback if the asset ever fails. */
+  --sans: "Source Han Sans SC", system-ui, "Segoe UI", sans-serif;
   /* The script face, used by the empty state's translation line and nothing
      else. Bundled, not named: `font-family: "WindSong"` would depend on what
      fonts happen to be installed, and the packaged app would silently render a
@@ -55,17 +59,37 @@
      "Monotype Corsica", "Brush Script MT", "Lucida Handwriting" and the generic
      `cursive` all fall back to the monospace baseline). */
   --script: "Orrery Script", "Segoe Script", "Ink Free", cursive;
+
+  /*
+   * CopilotKit reads its own font from two variables declared in an `@layer
+   * theme` block (`--cpk-font-sans` feeds `--cpk-default-font-family`, which
+   * `[data-copilotkit]` uses). Assigning it here is the whole override - the
+   * transcript bubbles, the composer, the tool lines and the approval card all
+   * sit under `[data-copilotkit]`, so without this they would keep the library's
+   * `ui-sans-serif, system-ui` stack and the interface would be set in two
+   * different faces at once.
+   *
+   * `--cpk-font-mono` is deliberately left alone: paths, arguments and command
+   * lines stay monospace, because Source Han Sans's digits and punctuation are
+   * not built for alignment.
+   */
+  --cpk-font-sans: var(--sans);
 }
 
 /*
- * WindSong Regular - Copyright 2013 The WindSong Project Authors, licensed
- * under the SIL Open Font License 1.1; the license ships next to the file in
- * `src/assets/fonts/`, which is what the OFL requires of a redistribution.
+ * Bundled faces. Both are OFL 1.1 and both licenses ship in
+ * `apps/desktop/public/licenses/` - `public/` because that is the only
+ * directory Vite copies verbatim into the artifact, and the OFL requires the
+ * license to travel with the font. A license sitting next to the font under
+ * `src/assets/` would not be distributed at all.
  *
- * `font-display: block` rather than `swap`: this is one line of brand copy, and
- * showing it first in a fallback handwriting face and then cutting to WindSong
- * is a visible change of the design, not a performance win. The file is 240 KB
- * and local, so the block period is never actually waited out.
+ * WindSong Regular (© 2013 The WindSong Project Authors) - the empty state's
+ * translation line, 240 KB.
+ *
+ *   `font-display: block` rather than `swap`: one line of brand copy. Showing
+ *   it first in a fallback handwriting face and then cutting to a copperplate
+ *   script is a visible change of design, not a performance win, and the file
+ *   is local and small so the block period is never actually waited out.
  */
 @font-face {
   font-family: "Orrery Script";
@@ -73,6 +97,44 @@
   font-weight: 400;
   font-style: normal;
   font-display: block;
+}
+
+/*
+ * Source Han Sans SC (© 2014-2025 Adobe, Reserved Font Name 'Source') - the
+ * interface face for Chinese and Latin alike, replacing what the system would
+ * otherwise supply (Microsoft YaHei on Windows).
+ *
+ * Two weights, 400 and 700, at 16.5 MB and 17 MB. That is the whole cost
+ * question in one line: the release ships seven static weights and no variable
+ * font, so every weight is a full CJK face, and the installer goes from 48 MB
+ * to roughly 80 MB. Two was chosen over three (50 MB) and over converting to
+ * woff2, which would need fonttools installed to build.
+ *
+ * The UI asks for 400 / 500 / 600 / 650 / 700. With only 400 and 700 present,
+ * the CSS font-matching algorithm resolves each to the nearest real weight -
+ * 500 to Regular, 600 and 650 to Bold - so nothing is synthesised. The visible
+ * consequence is that mid-weight labels land on Bold and read slightly heavier
+ * than the numbers in this file suggest. That is a deliberate trade, not an
+ * oversight; adding Medium (500) is the fix if the headings ever look wrong.
+ *
+ * `font-display: swap` here, opposite to WindSong on purpose: this is every
+ * word on the screen, and holding all of it invisible for a 16 MB parse is far
+ * worse than seeing it in the system face for a moment and then swapping.
+ */
+@font-face {
+  font-family: "Source Han Sans SC";
+  src: url("../assets/fonts/SourceHanSansSC-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Han Sans SC";
+  src: url("../assets/fonts/SourceHanSansSC-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
 }
 
 * {
@@ -87,7 +149,7 @@ body,
 }
 
 body {
-  font-family: system-ui, "Segoe UI", "Noto Sans SC", sans-serif;
+  font-family: var(--sans);
   font-size: var(--text);
   line-height: 1.5;
   color: var(--ink);

@@ -76,7 +76,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 
 **字体全部随包分发，不引用本机安装的东西。** 三个文件在 `apps/desktop/src/assets/fonts/`：`SourceHanSansSC-Regular.otf`(16.5MB)、`SourceHanSansSC-Bold.otf`(17MB)、`WindSong-Regular.ttf`(240KB)，都是 OFL 1.1；许可文本在 **`apps/desktop/public/licenses/`**——必须放 `public/`，因为 Vite 只把那个目录原样复制进产物，放在 `src/assets/` 旁边的许可根本不会被发布。引用系统安装字体的失败方式不是报错，而是换台机器悄悄变成别的字（实测：本机只有 Segoe Script 与 Ink Free 两款花体，`Monotype Corsica`/`Brush Script MT`/泛用 `cursive` 全部静默回退到等宽基线）。
 
-界面字重只打了 **400 与 700 两档**，而 CSS 里写着 400/500/600/650/700：按 CSS 字体匹配规则 500 就近取 Regular、600/650 就近取 Bold——**真实字重，不是伪粗**，代价是中等字重的标签比数字看起来重一些。要精确就补 Medium（再 +16.5MB）。思源黑体官方发布**没有可变字体**，每档都是一整个 CJK 面，所以体积是乘法：前端产物 89MB，安装包预计从 48MB 涨到约 80MB（尚未重新打包验证）。
+界面字重只打了 **400 与 700 两档**，而 CSS 里写着 400/500/600/650/700：按 CSS 字体匹配规则 500 就近取 Regular、600/650 就近取 Bold——**真实字重，不是伪粗**，代价是中等字重的标签比数字看起来重一些。要精确就补 Medium（再 +16.5MB 原始 / +13.7MB 打包）。思源黑体官方发布**没有可变字体**，每档都是一整个 CJK 面，所以体积是乘法。实测压缩比：两个 OTF 在 zlib(level 1) 下只降到 **84% / 85%**（15.8→13.2MB、16.2→13.7MB），意味着安装包大约涨 **27MB**（48MB → 约 75MB，尚未重新打包实测），也意味着**不要指望 NSIS/MSI 的压缩能把这笔开销吃掉**——CJK 字形数据本来就压不动。
 
 正文覆盖还有一处非做不可：CopilotKit 在 `@layer theme` 里用自己的变量给 `[data-copilotkit]` 设字体，**只在 `body` 上设盖不住转录气泡**。我们在 `:root` 赋 `--cpk-font-sans: var(--sans)` 一条就够（不在 `@layer` 内，优先级天然更高）。`--cpk-font-mono` 故意不动：路径、参数、命令行继续等宽——思源黑体的数字不是为对齐设计的。
 

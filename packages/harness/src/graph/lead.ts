@@ -56,7 +56,12 @@ Tool results are text. Read the marker, because they mean different things:
 - ERROR: the tool itself failed. You may retry once with different arguments.
 
 State what you are about to do before you do it, and report what actually
-happened afterwards rather than what you intended.`
+happened afterwards rather than what you intended.
+
+Write mathematics as plain text: 1/4 + 1/6 = 5/12, so 12/5 hours = 2 h 24 min.
+The transcript shows what you typed, and this app has no typesetter, so LaTeX
+arrives as \\frac{1}{4} and dollar delimiters arrive as dollars. Unicode symbols
+are fine where you want them: × ÷ ≈ ± ² ³ √ π ≤ ≥ ≠ ∞.`
 
 /**
  * Only said when the store exists, because only then is `read_conclusion` a tool

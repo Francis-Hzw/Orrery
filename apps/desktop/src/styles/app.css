@@ -45,10 +45,10 @@
   --text-display-sub: 36px;
 
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  /* The interface face, bundled rather than inherited from the system - see
-     the `@font-face` block below for the weight and size trade it encodes.
-     `system-ui` stays after it as the fallback if the asset ever fails. */
-  --sans: "Source Han Sans SC", system-ui, "Segoe UI", sans-serif;
+  /* The interface face: a subset of Source Han Sans SC, bundled rather than
+     inherited from the system. See the `@font-face` block for the subset ranges,
+     the licensing rename, and what falls through to `system-ui`. */
+  --sans: "Orrery Sans", system-ui, "Segoe UI", sans-serif;
   /* The script face, used by the empty state's translation line and nothing
      else. Bundled, not named: `font-family: "WindSong"` would depend on what
      fonts happen to be installed, and the packaged app would silently render a
@@ -100,38 +100,38 @@
 }
 
 /*
- * Source Han Sans SC (© 2014-2025 Adobe, Reserved Font Name 'Source') - the
- * interface face for Chinese and Latin alike, replacing what the system would
- * otherwise supply (Microsoft YaHei on Windows).
+ * Orrery Sans - the interface face. It is a glyph subset of Source Han Sans SC
+ * v2.005 (© Adobe, OFL 1.1), produced with `pyftsubset`: 65,535 glyphs down to
+ * 22,983, 15.8 MB + 16.2 MB down to 6.0 MB + 6.1 MB. The ranges and the
+ * exclusions are listed in `public/licenses/OrrerySans-NOTICE.txt`.
  *
- * Two weights, 400 and 700, at 16.5 MB and 17 MB. That is the whole cost
- * question in one line: the release ships seven static weights and no variable
- * font, so every weight is a full CJK face, and the installer goes from 48 MB
- * to roughly 80 MB. Two was chosen over three (50 MB) and over converting to
- * woff2, which would need fonttools installed to build.
+ * Renamed rather than kept as "Source Han Sans SC" because the OFL's Reserved
+ * Font Name clause forbids a modified version from shipping under the reserved
+ * name - a subset is a modification. So the family here is a fact about
+ * licensing, not a preference.
  *
- * The UI asks for 400 / 500 / 600 / 650 / 700. With only 400 and 700 present,
- * the CSS font-matching algorithm resolves each to the nearest real weight -
- * 500 to Regular, 600 and 650 to Bold - so nothing is synthesised. The visible
- * consequence is that mid-weight labels land on Bold and read slightly heavier
- * than the numbers in this file suggest. That is a deliberate trade, not an
- * oversight; adding Medium (500) is the fix if the headings ever look wrong.
+ * What is not in the subset, and therefore falls through to `system-ui` after
+ * it: CJK Extension A and later (𠮷, 𬇕), Hangul, and emoji. The whole CJK basic
+ * block is in, so every character of the PRC standard 8,105-character list
+ * renders from this file. Verified against the produced cmap, not assumed -
+ * including one case that looked like a subset bug and was not: standalone
+ * combining marks (U+0308) are absent from Adobe's original cmap too.
  *
- * `font-display: swap` here, opposite to WindSong on purpose: this is every
- * word on the screen, and holding all of it invisible for a 16 MB parse is far
- * worse than seeing it in the system face for a moment and then swapping.
+ * `font-display: swap`, opposite to WindSong on purpose: this is every word on
+ * the screen, and holding all of it invisible while a multi-megabyte face
+ * parses is worse than a brief fallback.
  */
 @font-face {
-  font-family: "Source Han Sans SC";
-  src: url("../assets/fonts/SourceHanSansSC-Regular.otf") format("opentype");
+  font-family: "Orrery Sans";
+  src: url("../assets/fonts/OrrerySans-Regular.otf") format("opentype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Source Han Sans SC";
-  src: url("../assets/fonts/SourceHanSansSC-Bold.otf") format("opentype");
+  font-family: "Orrery Sans";
+  src: url("../assets/fonts/OrrerySans-Bold.otf") format("opentype");
   font-weight: 700;
   font-style: normal;
   font-display: swap;

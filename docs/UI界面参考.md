@@ -70,13 +70,19 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 --text 13px  --text-meta 12px  --text-hint 11px
 --text-display 40px  --text-display-sub 36px   （只给空状态两行）
 --mono ui-monospace, "Cascadia Mono", Consolas
---sans "Source Han Sans SC", system-ui, "Segoe UI"   （打包字体）
+--sans "Orrery Sans", system-ui, "Segoe UI"   （Source Han Sans SC 的字形子集）
 --script "Orrery Script", "Segoe Script", "Ink Free", cursive   （打包字体 + 兜底）
 ```
 
-**字体全部随包分发，不引用本机安装的东西。** 三个文件在 `apps/desktop/src/assets/fonts/`：`SourceHanSansSC-Regular.otf`(16.5MB)、`SourceHanSansSC-Bold.otf`(17MB)、`WindSong-Regular.ttf`(240KB)，都是 OFL 1.1；许可文本在 **`apps/desktop/public/licenses/`**——必须放 `public/`，因为 Vite 只把那个目录原样复制进产物，放在 `src/assets/` 旁边的许可根本不会被发布。引用系统安装字体的失败方式不是报错，而是换台机器悄悄变成别的字（实测：本机只有 Segoe Script 与 Ink Free 两款花体，`Monotype Corsica`/`Brush Script MT`/泛用 `cursive` 全部静默回退到等宽基线）。
+**字体全部随包分发，不引用本机安装的东西。** `apps/desktop/src/assets/fonts/` 里三个文件共 **13MB**：`OrrerySans-Regular.otf`(6.0MB)、`OrrerySans-Bold.otf`(6.1MB)、`WindSong-Regular.ttf`(240KB)。许可与修改说明在 `apps/desktop/public/licenses/`（`public/` 是唯一被 Vite 原样复制进产物的目录，放 `src/assets/` 旁边的许可不会被分发）。
 
-界面字重只打了 **400 与 700 两档**，而 CSS 里写着 400/500/600/650/700：按 CSS 字体匹配规则 500 就近取 Regular、600/650 就近取 Bold——**真实字重，不是伪粗**，代价是中等字重的标签比数字看起来重一些。要精确就补 Medium（再 +16.5MB 原始 / +13.7MB 打包）。思源黑体官方发布**没有可变字体**，每档都是一整个 CJK 面，所以体积是乘法。实测压缩比：两个 OTF 在 zlib(level 1) 下只降到 **84% / 85%**（15.8→13.2MB、16.2→13.7MB），意味着安装包大约涨 **27MB**（48MB → 约 75MB，尚未重新打包实测），也意味着**不要指望 NSIS/MSI 的压缩能把这笔开销吃掉**——CJK 字形数据本来就压不动。
+界面字体是 **Source Han Sans SC v2.005 的字形子集**（`pyftsubset`，65,535→22,983 字形），范围见 `OrrerySans-NOTICE.txt`。要点三条：
+
+- **改名是法律要求不是口味**：裁剪属于修改，OFL 的 Reserved Font Name 条款禁止修改版继续叫 `Source`，所以 CSS 族名必须是 `Orrery Sans`。
+- **故意不含**：CJK 扩展 A 及以后（`𠮷`、`𬇕`）、韩文、emoji——这些走 `system-ui` 兜底。基本区 U+4E00–9FFF **20,992 个字形一个不少**，所以通用规范汉字表 8,105 字全部由本文件渲染。
+- **验证方法（重要）**：CJK 是全角，"在子集"和"回退"的 `measureText` 宽度**相同**，宽度对照组在这里失效。正确的判据是**像素墨量**：画到 canvas 上数非透明像素，再用一个私有区码位（任何字体都没有）作"必然无字形"的基线。实测：`中` 2398、`𠮷` 1733、`한` 2407、`Ω` 1937，私有区基线 **0** —— 排除的字确实由系统兜底画出来了，不是豆腐块。
+
+字重只打 400/700 两档，CSS 里 500/600/650 按字体匹配就近落到 400 或 700（**真实字重，不是伪粗**）。zlib 对 CFF 只降到 84–85%，所以安装包增量按压缩后算：约 **+10MB**（48MB → 约 58MB，仍未重新打包实测）。
 
 正文覆盖还有一处非做不可：CopilotKit 在 `@layer theme` 里用自己的变量给 `[data-copilotkit]` 设字体，**只在 `body` 上设盖不住转录气泡**。我们在 `:root` 赋 `--cpk-font-sans: var(--sans)` 一条就够（不在 `@layer` 内，优先级天然更高）。`--cpk-font-mono` 故意不动：路径、参数、命令行继续等宽——思源黑体的数字不是为对齐设计的。
 
@@ -236,6 +242,7 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 | 新加的组件颜色不对（偏蓝/偏灰） | 忘了 `.app-shell.dark` 与 `.dark [data-copilotkit]` 的变量覆写关系（§3），CopilotKit 在用 shadcn 默认色 |
 | 改了 `body` 字体但转录没变 | 转录在 `[data-copilotkit]` 下，它读 `--cpk-font-sans`（§3）。另外 CopilotKit 还会从远端拉 Plus Jakarta Sans——桌面应用离线时那请求必然失败，赋了这个变量就不依赖它 |
 | 字体"用了"但其实是回退 | 别信 CSS 写没写，量：`performance.getEntriesByType("resource")` 里要有那个 `.otf`，且同一段文字在目标字体与 `system-ui`/等宽下测出**不同宽度** |
+| 用宽度验证 CJK 字体是否生效 | **无效**：汉字全角，回退与真字体都是 1em。改用像素墨量（画 canvas 数非透明像素）+ 一个私有区码位作"必然无字形"基线，见 §3 |
 
 ---
 

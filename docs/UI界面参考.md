@@ -37,7 +37,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `src/features/shell/LeftRail.tsx` | 导航（新任务 / 新建工作区 / 设置）+ 设置分节 + 会话 + 时间线 |
 | `src/features/shell/RightRail.tsx` | 座位板 + 上下文统计 |
 | `src/features/shell/Disclosure.tsx` | 唯一的折叠容器（真 `<details>`），刷新按钮在 `<summary>` 里 |
-| `src/features/threads/ThreadList.tsx` | 会话列表，按工作区分组，行内删除确认 |
+| `src/features/threads/ThreadList.tsx` | 会话导航，**两级**：工作区行 → 点开才列该工作区的会话；行内删除确认 |
 | `src/features/threads/CheckpointTimeline.tsx` | 检查点时间线 + 「从这里继续」 |
 | `src/features/context/ContextStatsPanel.tsx` | 上下文管理器的账目 |
 | `src/features/moa/BranchActivityRow.tsx` | 转录内的座位行 + **注册 activity 渲染器**（`moaBranchRenderer`） |
@@ -106,6 +106,8 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | 组件 | 数据 | 刷新触发 |
 | --- | --- | --- |
 | `ThreadList` | `fetchThreads` → `{threads, durable, workspace}` | `runNonce` 变化 + 手动刷新；删除后本地摘除 |
+
+**`ThreadList` 的展开状态归用户，只有"当前会话换了工作区"才自动展开**（effect 键在 `active?.key` 上，且 `active` 为空时**什么都不做**）。后半条是这次实现里真写错又改掉的：无条件同步会让点「新任务」把用户刚打开的工作区收回去。前半条是**推理出的风险、尚未踩到**——键在列表上时，每次 `runNonce` 变化都可能弹开用户刚关上的那格；改这块时别把 effect 的键换成列表或 threads。
 | `CheckpointTimeline` | `fetchCheckpoints` + `fetchResumePoint`（**一次并发取两者**，否则横幅与按钮会互相矛盾） | `runNonce` |
 | `ContextStatsPanel` | `fetchContextStats(threadId)` | `runNonce`，且刷新期间**保留旧数字**（不能看起来清空） |
 | `SubagentBoard` | `useSubagentPanel()`（由转录里的行镜像而来） | 无轮询——它是事件驱动 |

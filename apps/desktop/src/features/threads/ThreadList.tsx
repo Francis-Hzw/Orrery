@@ -12,23 +12,37 @@ type State =
   | { kind: "ready"; threads: ThreadSummary[]; durable: boolean }
 
 /**
- * The stored conversations, read straight from the checkpointer.
+ * The stored conversations, two levels deep: workspaces first, the chosen
+ * workspace's conversations under it.
  *
- * Choosing one sets CopilotKit's active thread, and the transcript that comes
- * back is whatever `POST /agent/lead/connect` yields. That used to mean an empty
- * pane for any conversation older than the sidecar process - the graph resumed
- * from its checkpoint and answered correctly while showing nothing - so the
- * server's runner now falls back to the checkpoint when memory has nothing to
- * replay. See `packages/harness/src/server/runner.ts`.
+ * The flat grouped list this replaces put every workspace's conversations on
+ * screen at once, which in a 220px column meant scrolling past other projects to
+ * reach the one you are in, and made the section grow with the number of
+ * folders rather than with the number of conversations you could act on.
  *
- * Deleting is a two-step confirmation on the row itself, not a dialog: the
- * question stays next to the thing it is about, and 取消 is one click away at
- * the moment the click was made.
+ * Two things the drill-down has to get right that the flat list did not:
+ *
+ * - **Where am I?** Collapsing everything would hide the active conversation, so
+ *   the workspace holding it opens on its own, and the workspace being served
+ *   carries the accent. The user collapsing it by hand is respected until the
+ *   conversation actually changes.
+ * - **A way back.** Opening a workspace is one click and closing it is the same
+ *   click on the same row - no separate 返回 control to find.
+ *
+ * Choosing a conversation sets CopilotKit's active thread, and the transcript
+ * that comes back is whatever `POST /agent/lead/connect` yields - the server's
+ * runner falls back to the checkpoint when memory has nothing to replay. See
+ * `packages/harness/src/server/runner.ts`.
+ *
+ * Deleting stays a two-step confirmation inside the row itself: the question
+ * belongs next to the thing it is about, and 取消 one click away from the click
+ * that opened it.
  */
 export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: number }) {
   const chat = useCopilotChatConfiguration()
   const [state, setState] = useState<State>({ kind: "loading" })
   const [workspace, setWorkspace] = useState("")
+  const [openKey, setOpenKey] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
@@ -55,6 +69,26 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
 
     return () => controller.abort()
   }, [boot, reload, runNonce])
+
+  const threads = state.kind === "ready" ? state.threads : []
+  const groups = groupByWorkspace(threads, workspace)
+  const active = groups.find((group) => group.threads.some((thread) => thread.threadId === chat?.threadId))
+
+  /*
+   * Follow the conversation, not the click. When the active thread moves to
+   * another workspace - chosen from this list, restored by CopilotKit, or
+   * started fresh - its workspace opens so the section still answers "where am
+   * I". It keys on the thread id rather than on the list, so a refresh that
+   * changes nothing else cannot pop a workspace open the user just closed.
+   *
+   * And it only ever opens one: when the active thread goes away (新任务), the
+   * list is left exactly as the user had it. Collapsing a workspace they had
+   * just opened, because a button elsewhere was pressed, is the app taking the
+   * wheel rather than following it.
+   */
+  useEffect(() => {
+    if (active !== undefined) setOpenKey(active.key)
+  }, [active?.key])
 
   async function remove(threadId: string) {
     setPending(threadId)
@@ -85,9 +119,6 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
     }
   }
 
-  const threads = state.kind === "ready" ? state.threads : []
-  const groups = groupByWorkspace(threads, workspace)
-
   return (
     <Disclosure
       title="会话"
@@ -111,65 +142,87 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
         {failure ? <p className="warn">删除失败：{failure}</p> : null}
         {notice ? <p className="note">{notice}</p> : null}
 
-        {groups.map((group) => (
-          <div className="thread-group" key={group.key}>
-            {/* One heading per workspace, full path on hover. The one being
-               served now leads the list and carries the accent, so the active
-               project is findable without reading any path. */}
-            <div
-              className={group.current ? "thread-group-label is-current" : "thread-group-label"}
-              title={group.fullPath.length > 0 ? group.fullPath : undefined}
-            >
-              {group.label}
-            </div>
-            {group.threads.map((thread) => (
-              <div className="thread" key={thread.threadId}>
-                {confirming === thread.threadId ? (
-                  <div className="thread-confirm">
-                    <span className="thread-confirm-text">删除这个会话？</span>
-                    <span className="note">会清掉检查点与缓存正文，不可恢复。</span>
-                    <div className="thread-confirm-actions">
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        disabled={pending !== null}
-                        onClick={() => void remove(thread.threadId)}
-                      >
-                        {pending === thread.threadId ? "删除中…" : "确认删除"}
-                      </button>
-                      <button type="button" className="btn" disabled={pending !== null} onClick={() => setConfirming(null)}>
-                        取消
-                      </button>
+        {groups.map((group) => {
+          const open = group.key === openKey
+
+          return (
+            <div className="workspace" key={group.key}>
+              {/* A row and the conversations it opens are siblings, never nested:
+                  a button inside a button is invalid and silently unclickable. */}
+              <button
+                type="button"
+                className={group.current ? "workspace-row is-current" : "workspace-row"}
+                aria-expanded={open}
+                aria-controls={`workspace-${group.key}`}
+                title={group.fullPath.length > 0 ? group.fullPath : undefined}
+                onClick={() => setOpenKey(open ? null : group.key)}
+              >
+                <span className="workspace-caret" aria-hidden="true">
+                  {open ? "▾" : "▸"}
+                </span>
+                <span className="workspace-name">{group.label}</span>
+                <span className="workspace-count">{group.threads.length}</span>
+                {group.current ? <span className="workspace-here">当前</span> : null}
+              </button>
+
+              {open ? (
+                <div className="workspace-threads" id={`workspace-${group.key}`}>
+                  {group.threads.map((thread) => (
+                    <div className="thread" key={thread.threadId}>
+                      {confirming === thread.threadId ? (
+                        <div className="thread-confirm">
+                          <span className="thread-confirm-text">删除这个会话？</span>
+                          <span className="note">会清掉检查点与缓存正文，不可恢复。</span>
+                          <div className="thread-confirm-actions">
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              disabled={pending !== null}
+                              onClick={() => void remove(thread.threadId)}
+                            >
+                              {pending === thread.threadId ? "删除中…" : "确认删除"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={pending !== null}
+                              onClick={() => setConfirming(null)}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className={thread.threadId === chat?.threadId ? "thread-row thread-active" : "thread-row"}
+                            onClick={() => chat?.setActiveThreadId(thread.threadId)}
+                            title={thread.threadId}
+                          >
+                            <span className="thread-title">{thread.title || "（无标题）"}</span>
+                            <span className="thread-meta">
+                              {when(thread.updatedAt)} · {thread.messages} 条
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="thread-kill"
+                            aria-label={`删除会话：${thread.title || thread.threadId}`}
+                            title="删除这个会话"
+                            onClick={() => setConfirming(thread.threadId)}
+                          >
+                            ×
+                          </button>
+                        </>
+                      )}
                     </div>
-                  </div>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className={thread.threadId === chat?.threadId ? "thread-row thread-active" : "thread-row"}
-                      onClick={() => chat?.setActiveThreadId(thread.threadId)}
-                      title={thread.threadId}
-                    >
-                      <span className="thread-title">{thread.title || "（无标题）"}</span>
-                      <span className="thread-meta">
-                        {when(thread.updatedAt)} · {thread.messages} 条
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="thread-kill"
-                      aria-label={`删除会话：${thread.title || thread.threadId}`}
-                      title="删除这个会话"
-                      onClick={() => setConfirming(thread.threadId)}
-                    >
-                      ×
-                    </button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        ))}
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
       </div>
     </Disclosure>
   )
@@ -219,7 +272,7 @@ function groupByWorkspace(threads: ThreadSummary[], current: string): ThreadGrou
   return [...groups.filter((group) => group.current), ...groups.filter((group) => !group.current)]
 }
 
-/** Paths share long prefixes, so the heading shows the tail and hover shows all of it. */
+/** Paths share long prefixes, so the row shows the tail and hover shows all of it. */
 function tailOf(path: string): string {
   return path.split(/[\\/]+/).filter(Boolean).pop() ?? path
 }

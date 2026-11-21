@@ -42,6 +42,16 @@ export interface PanelResult {
   branches: BranchOutcome[]
   /** How many references the aggregator actually had to work with. */
   usable: number
+  /**
+   * The seat that merged the answers, with the numbers it reported. Recorded
+   * because a replayed board is built from the tool result rather than from the
+   * progress events that are long gone, and a board missing its aggregator row
+   * would say the panel had one fewer seat than the user configured.
+   *
+   * Null when nothing usable came back: that aggregator never ran, and a row
+   * invented for it would be a seat that did not exist.
+   */
+  aggregator: { profileId: string; outputChars: number; ms: number } | null
 }
 
 /**
@@ -149,7 +159,7 @@ export function createMoaPanel(
       const usable = branches.filter((branch) => branch.ok && (branch.output ?? "").length > 0)
 
       if (usable.length === 0) {
-        return { answer: "", branches, usable: 0 }
+        return { answer: "", branches, usable: 0, aggregator: null }
       }
 
       const aggregateIndex = references.length
@@ -178,6 +188,8 @@ export function createMoaPanel(
         })
       })
 
+      const aggregateMs = Date.now() - aggregateStarted
+
       publish({
         branchId: aggregateId,
         profileId: aggregator.role.profileId,
@@ -185,10 +197,15 @@ export function createMoaPanel(
         index: aggregateIndex,
         status: "done",
         chars: answer.length,
-        ms: Date.now() - aggregateStarted,
+        ms: aggregateMs,
       })
 
-      return { answer, branches, usable: usable.length }
+      return {
+        answer,
+        branches,
+        usable: usable.length,
+        aggregator: { profileId: aggregator.role.profileId, outputChars: answer.length, ms: aggregateMs },
+      }
     },
   }
 }

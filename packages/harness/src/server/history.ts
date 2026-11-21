@@ -1,3 +1,4 @@
+import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } from "@orrery/shared"
 import type { Message } from "@ag-ui/core"
 import type { CheckpointedMessage } from "../persistence/checkpointer"
 
@@ -11,10 +12,15 @@ import type { CheckpointedMessage } from "../persistence/checkpointer"
  * deliberately one-directional: the checkpoint is the record, and the transcript
  * is a view of it. Nothing here writes.
  *
- * What is *not* reproduced, because it was never in the graph's state:
- * the MoA seat rows (those arrive as activity messages the client holds, not as
- * conversation turns) and any approval card still pending. A tool call and its
- * result both come back, so a replayed turn still shows what was run.
+ * Two things are not turns of the conversation and so are rebuilt from what the
+ * record says about them rather than from the message list itself: the MoA seats
+ * (recovered from the consultation's tool result - see `seatMessages`) and the
+ * approval the graph is paused on (recovered from its pending writes, by the
+ * caller, because a card is not a message).
+ *
+ * What no longer comes back at all is the *streaming* of either: a replayed seat
+ * row shows the numbers it finished with, not a pulse, and a replayed approval
+ * card is the same question the gate asked, not the moment it was asked.
  */
 export function historyMessages(stored: readonly CheckpointedMessage[]): Message[] {
   const messages: Message[] = []
@@ -63,6 +69,10 @@ export function historyMessages(stored: readonly CheckpointedMessage[]): Message
     }
 
     if (message.kind === "tool") {
+      // Not a turn of the conversation, but part of the record of one: the
+      // seats are rebuilt from the tool result before the result itself is
+      // painted, which is the order they appeared in live.
+      messages.push(...seatMessages(message, id))
       messages.push({
         id,
         role: "tool",
@@ -117,4 +127,137 @@ function uniqueToolCallId(id: string, used: Set<string>): string {
   used.add(candidate)
 
   return candidate
+}
+
+/**
+ * The seat rows of one consultation, rebuilt from its tool result.
+ *
+ * Live, the seats arrive as progress events while the panel runs. Those events
+ * are not conversation state and are not in the message list, so a replay would
+ * show the merged answer with no trace of who produced it or that a seat failed
+ * on the way. The tool result carries all of that - model, whether it worked,
+ * how much it wrote, how long it took - and reading it again is what makes the
+ * restored board the same board the user watched fill in.
+ *
+ * Ids come from the tool call rather than from a random draw, so reopening a
+ * conversation paints the same rows instead of starting a new panel each time.
+ * `activityStore` groups a panel by the id prefix, and that prefix is the call.
+ */
+function seatMessages(message: CheckpointedMessage, fallbackId: string): Message[] {
+  if (message.name !== "consult_panel") return []
+
+  const result = parseObject(message.text)
+  if (result === null) return []
+
+  const panelId = message.toolCallId ?? fallbackId
+  const seats: Message[] = []
+
+  for (const [index, entry] of seatsOf(result).entries()) {
+    const seat = asActivity({
+      branchId: `${panelId}-r${index}`,
+      profileId: entry.model,
+      role: "reference",
+      index,
+      status: entry.ok ? "done" : "failed",
+      chars: entry.outputChars,
+      ...(entry.ms === undefined ? {} : { ms: entry.ms }),
+      ...(entry.error === undefined ? {} : { error: entry.error }),
+    })
+
+    if (seat) seats.push(seat)
+  }
+
+  /*
+   * Missing for every conversation recorded before the result carried it, and
+   * for a panel that ran out of usable answers before the aggregator started.
+   * The references still replay, so the board is partial rather than blank -
+   * and a board that quietly dropped a seat is the thing this app promises not
+   * to do, which is why the aggregator's identity is recorded at all.
+   */
+  const aggregator = aggregatorOf(result)
+  if (aggregator !== null) {
+    const seat = asActivity({
+      branchId: `${panelId}-agg`,
+      profileId: aggregator.model,
+      role: "aggregator",
+      index: seats.length,
+      status: aggregator.ok ? "done" : "failed",
+      chars: aggregator.outputChars,
+      ...(aggregator.ms === undefined ? {} : { ms: aggregator.ms }),
+    })
+
+    if (seat) seats.push(seat)
+  }
+
+  return seats
+}
+
+interface SeatRecord {
+  model: string
+  ok: boolean
+  outputChars: number
+  ms?: number
+  error?: string
+}
+
+/** Both shapes the tool returns: the merged result's `panel`, and the failure's `branches`. */
+function seatsOf(result: Record<string, unknown>): SeatRecord[] {
+  const rows = Array.isArray(result["panel"]) ? result["panel"] : Array.isArray(result["branches"]) ? result["branches"] : []
+
+  return rows.flatMap((raw) => {
+    const row = asObject(raw)
+    if (row === null || typeof row["model"] !== "string") return []
+
+    return [
+      {
+        model: row["model"],
+        ok: row["ok"] === true,
+        outputChars: typeof row["outputChars"] === "number" ? row["outputChars"] : 0,
+        ...(typeof row["ms"] === "number" ? { ms: row["ms"] } : {}),
+        ...(typeof row["error"] === "string" ? { error: row["error"] } : {}),
+      },
+    ]
+  })
+}
+
+function aggregatorOf(result: Record<string, unknown>): { model: string; outputChars: number; ok: boolean; ms?: number } | null {
+  const row = asObject(result["aggregator"])
+  if (row === null || typeof row["model"] !== "string" || typeof row["outputChars"] !== "number") return null
+
+  return {
+    model: row["model"],
+    outputChars: row["outputChars"],
+    ok: row["ok"] !== false,
+    ...(typeof row["ms"] === "number" ? { ms: row["ms"] } : {}),
+  }
+}
+
+/**
+ * Checked against the schema the live emission already uses.
+ *
+ * An activity message whose content does not fit its renderer is the quietest
+ * failure in this stack: an activity type with no registered renderer, or a
+ * content object the renderer cannot read, draws nothing and looks exactly like
+ * a consultation that never happened.
+ */
+function asActivity(content: MoaBranchContent): Message | null {
+  return moaBranchContentSchema.safeParse(content).success
+    ? { id: content.branchId, role: "activity", activityType: MOA_BRANCH_ACTIVITY, content }
+    : null
+}
+
+function parseObject(text: string): Record<string, unknown> | null {
+  if (!text.trimStart().startsWith("{")) return null
+
+  try {
+    return asObject(JSON.parse(text))
+  } catch {
+    return null
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
 }

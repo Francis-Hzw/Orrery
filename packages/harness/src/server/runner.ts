@@ -1,6 +1,6 @@
 import { Observable } from "rxjs"
 import { EventType } from "@ag-ui/core"
-import type { BaseEvent, Message } from "@ag-ui/core"
+import type { BaseEvent, Interrupt, Message } from "@ag-ui/core"
 import {
   AgentRunner,
   InMemoryAgentRunner,
@@ -9,6 +9,19 @@ import {
   type AgentRunnerRunRequest,
   type AgentRunnerStopRequest,
 } from "@copilotkit/runtime/v2"
+
+/**
+ * What a conversation looks like from the durable record: its transcript, and
+ * the question it is still paused on.
+ *
+ * One callback rather than two because the two halves land on the same screen.
+ * Split them and a slow second read can paint a card for an approval that
+ * belongs to a different point in the graph than the messages above it.
+ */
+export interface ThreadReplay {
+  messages: Message[]
+  interrupts: Interrupt[]
+}
 
 /**
  * CopilotKit's in-memory runner, plus a durable answer for what it has forgotten.
@@ -36,7 +49,7 @@ import {
  */
 export class CheckpointBackedRunner extends AgentRunner {
   constructor(
-    private readonly messages: (threadId: string) => Promise<Message[]>,
+    private readonly replay: (threadId: string) => Promise<ThreadReplay>,
     private readonly inner: AgentRunner = new InMemoryAgentRunner(),
   ) {
     super()
@@ -83,9 +96,35 @@ export class CheckpointBackedRunner extends AgentRunner {
             return
           }
 
-          this.messages(request.threadId).then(
-            (messages) => {
+          this.replay(request.threadId).then(
+            ({ messages, interrupts }) => {
               subscriber.next({ type: EventType.MESSAGES_SNAPSHOT, messages })
+
+              /*
+               * A paused approval is replayed as a run that finished by
+               * interrupting, because that is the shape the client already
+               * answers: `useInterrupt` takes its card from a `RUN_FINISHED`
+               * whose outcome is `interrupt`, and the resume it sends names the
+               * id inside it - which is the checkpoint's own id, read back from
+               * the pending writes, so the answer lands on the pause it belongs
+               * to rather than on a freshly generated one.
+               *
+               * `input` is left off deliberately: it is optional, and giving one
+               * would make the client merge those messages into the transcript
+               * a second time, right under the snapshot that just arrived.
+               */
+              if (interrupts.length > 0) {
+                const runId = crypto.randomUUID()
+
+                subscriber.next({ type: EventType.RUN_STARTED, threadId: request.threadId, runId })
+                subscriber.next({
+                  type: EventType.RUN_FINISHED,
+                  threadId: request.threadId,
+                  runId,
+                  outcome: { type: "interrupt", interrupts },
+                })
+              }
+
               subscriber.complete()
             },
             (reason: unknown) => {

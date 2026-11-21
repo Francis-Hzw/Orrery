@@ -1,6 +1,7 @@
 import process from "node:process"
 import { join } from "node:path"
 import { MemorySaver, interrupt, type BaseCheckpointSaver } from "@langchain/langgraph"
+import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -28,7 +29,7 @@ import {
 } from "../models/registry"
 import { createMoaPanel } from "../moa/panel"
 import { adaptTools, defaultToolRegistry } from "../tools"
-import { createLeadRuntime, type LeadRuntime } from "./lead"
+import { createLeadRuntime, toAguiInterrupt, type LeadRuntime } from "./lead"
 
 /**
  * Anything that is not an explicit allow is a denial. A malformed, missing or
@@ -138,6 +139,14 @@ export interface HarnessServices {
    */
   messageLog: (threadId: string) => Promise<CheckpointedMessage[]>
   /**
+   * The approval a conversation is still sitting on, in the shape the client is
+   * shown. Empty when nothing is paused, and also when the checkpoint database
+   * would not open - the two are answered the same way because the card is not
+   * the thing that decides whether the write happens: the gate re-checks the
+   * answer against the policy either way.
+   */
+  pendingInterrupts: (threadId: string) => Promise<AguiInterrupt[]>
+  /**
    * Deletes a conversation out of both databases. Null when either one could not
    * be opened, because a delete that swept the checkpoints and left the cached
    * file bodies behind would take the conversation off the list while keeping on
@@ -229,6 +238,8 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   // caller's fallback for "no messages" is the same screen it shows today.
   const messageLog = async (threadId: string): Promise<CheckpointedMessage[]> =>
     saver ? await saver.readMessageLog(threadId) : []
+  const pendingInterrupts = async (threadId: string): Promise<AguiInterrupt[]> =>
+    saver ? (await saver.readPendingInterrupts(threadId)).map(toAguiInterrupt) : []
   const removeThread =
     saver && store
       ? async (threadId: string): Promise<ConversationDeletion> => {
@@ -256,6 +267,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         durable,
         checkpoints,
         messageLog,
+        pendingInterrupts,
         removeThread,
         contextStats,
       }
@@ -272,6 +284,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         durable,
         checkpoints,
         messageLog,
+        pendingInterrupts,
         removeThread,
         contextStats,
       }
@@ -285,6 +298,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       durable,
       checkpoints,
       messageLog,
+      pendingInterrupts,
       removeThread,
       contextStats,
     }
@@ -302,6 +316,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       durable,
       checkpoints,
       messageLog,
+      pendingInterrupts,
       removeThread,
       contextStats,
     }
@@ -358,6 +373,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       durable,
       checkpoints,
       messageLog,
+      pendingInterrupts,
       removeThread,
       contextStats,
     }
@@ -373,6 +389,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         durable,
         checkpoints,
         messageLog,
+        pendingInterrupts,
         removeThread,
         contextStats,
       }
@@ -386,6 +403,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       durable,
       checkpoints,
       messageLog,
+      pendingInterrupts,
       removeThread,
       contextStats,
     }

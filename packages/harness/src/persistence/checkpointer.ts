@@ -13,6 +13,7 @@ import {
   type Checkpoint,
   type CheckpointMetadata,
   type CheckpointTuple,
+  type Interrupt,
 } from "@langchain/langgraph"
 import type {
   ChannelVersions,
@@ -492,6 +493,41 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
     const checkpoint = (await this.serde.loadsTyped(row.type, row.checkpoint)) as Checkpoint
 
     return readMessages(checkpoint).map(logOf)
+  }
+
+  /**
+   * The question a paused conversation is still waiting for, read from the
+   * newest checkpoint's pending writes.
+   *
+   * Read from the database rather than through `agent.getState()` on purpose:
+   * this has to answer when no provider key is configured, and an approval asked
+   * under a working setup is not something a later missing key gets to erase.
+   * The channel is LangGraph's own `__interrupt__` and the value is exactly what
+   * `interrupt()` was handed - the harness's `ApprovalRequest` - so the id the
+   * resume has to name survives the restart.
+   */
+  async readPendingInterrupts(threadId: string): Promise<Interrupt[]> {
+    const newest = this.db
+      .prepare("select checkpoint_id from checkpoints where thread_id = ? and checkpoint_ns = '' order by checkpoint_id desc limit 1")
+      .get(threadId) as unknown as { checkpoint_id: string } | undefined
+
+    if (!newest) return []
+
+    const rows = this.db
+      .prepare("select type, value from writes where thread_id = ? and checkpoint_ns = '' and checkpoint_id = ? and channel = '__interrupt__'")
+      .all(threadId, newest.checkpoint_id) as unknown as Array<{ type: string; value: Uint8Array }>
+
+    const found: Interrupt[] = []
+
+    // Sequential: the serde decode is async, and a paused approval is one
+    // question per checkpoint in practice, so there is nothing to gain by
+    // settling them out of order.
+    for (const row of rows) {
+      const decoded = (await this.serde.loadsTyped(row.type, row.value)) as Interrupt | Interrupt[]
+      found.push(...(Array.isArray(decoded) ? decoded : [decoded]))
+    }
+
+    return found
   }
 
   /**

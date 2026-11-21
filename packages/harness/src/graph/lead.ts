@@ -268,11 +268,6 @@ export function createLeadRuntime(deps: {
 }
 
 /**
- * LangGraph's interrupt carries the harness `ApprovalRequest` in `value`. The
- * id comes from the checkpoint rather than being generated here, because the
- * resume has to name the same interrupt the client was shown.
- */
-/**
  * What one item of a multi-mode LangGraph stream actually is.
  *
  * The shape depends on how `streamMode` was given, and getting it wrong fails
@@ -321,7 +316,17 @@ function branchProgress(chunk: unknown): MoaBranchContent | undefined {
   return parsed.success ? parsed.data : undefined
 }
 
-function toAguiInterrupt(entry: Interrupt): AguiInterrupt {
+/**
+ * LangGraph's interrupt carries the harness `ApprovalRequest` in `value`. The
+ * id comes from the checkpoint rather than being generated here, because the
+ * resume has to name the same interrupt the client was shown.
+ *
+ * Exported because the replay path needs the same conversion: a conversation
+ * reopened after the sidecar restarted has the same pending question, and two
+ * definitions of "how a paused approval becomes a card" is two ways for the
+ * restored card to offer something the live one did not.
+ */
+export function toAguiInterrupt(entry: Interrupt): AguiInterrupt {
   const value = (entry.value ?? {}) as {
     reason?: string
     message?: string

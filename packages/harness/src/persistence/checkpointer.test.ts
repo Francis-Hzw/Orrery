@@ -190,6 +190,49 @@ describe("NodeSqliteSaver", () => {
       saver.close()
     })
 
+    it("reads back the approval a paused conversation is still waiting on", async () => {
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-interrupt.sqlite"))
+      const thread = "t-paused"
+
+      await saver.put(config(thread), checkpointAt("1200", "paused"), meta(4), {})
+      await saver.putWrites(
+        config(thread, "1200"),
+        [
+          ["__interrupt__", [{ id: "int-1", value: { reason: "tool-approval", message: 'write_file: path="D:/x.txt"' } }]],
+          ["messages", "unrelated"],
+        ],
+        "task-1",
+      )
+
+      const found = await saver.readPendingInterrupts(thread)
+
+      expect(found).toHaveLength(1)
+      expect(found[0]).toMatchObject({ id: "int-1", value: { reason: "tool-approval" } })
+
+      // Answering moves the graph on, and the newest checkpoint then has no such
+      // write: a card for a question that was already answered would ask the
+      // user to decide twice.
+      await saver.put(config(thread), checkpointAt("1201", "resumed"), meta(5), {})
+      expect(await saver.readPendingInterrupts(thread)).toEqual([])
+
+      expect(await saver.readPendingInterrupts("t-never-paused")).toEqual([])
+      expect(await saver.readPendingInterrupts("t-nonexistent")).toEqual([])
+
+      saver.close()
+    })
+
+    it("accepts an interrupt written as a single value rather than a list", async () => {
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-interrupt-one.sqlite"))
+      const thread = "t-single"
+
+      await saver.put(config(thread), checkpointAt("1300", "paused"), meta(2), {})
+      await saver.putWrites(config(thread, "1300"), [["__interrupt__", { id: "int-2", value: { reason: "tool-approval" } }]], "task-1")
+
+      expect(await saver.readPendingInterrupts(thread)).toMatchObject([{ id: "int-2" }])
+
+      saver.close()
+    })
+
     it("reads one step's state as previews, including which tools were called", async () => {
       const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-state.sqlite"))
       const thread = "t-state"

@@ -87,3 +87,96 @@ describe("historyMessages", () => {
     expect(tool).toMatchObject({ toolCallId: "m1" })
   })
 })
+
+describe("the seat board", () => {
+  const consultation = (result: unknown, over: Partial<CheckpointedMessage> = {}): CheckpointedMessage =>
+    message({
+      kind: "tool",
+      id: "run-1",
+      name: "consult_panel",
+      toolCallId: "call_panel_1",
+      text: JSON.stringify(result),
+      ...over,
+    })
+
+  const seats = (stored: CheckpointedMessage[]) =>
+    historyMessages(stored).filter((m) => m.role === "activity") as unknown as Array<{
+    id: string
+    content: { profileId: string; role: string; status: string; chars: number; ms?: number; error?: string }
+  }>
+
+  it("rebuilds every seat from the result, in front of the answer it produced", () => {
+    const stored = [
+      message({ kind: "human", id: "m1", text: "问问评审小组" }),
+      message({ kind: "ai", id: "m2", toolCalls: [{ id: "call_panel_1", name: "consult_panel", args: {} }] }),
+      consultation({
+        answer: "两席一致。",
+        panel: [
+          { model: "deepseek-v4-flash", ok: true, outputChars: 1180, ms: 8800 },
+          { model: "deepseek-v4-pro", ok: false, outputChars: 0, ms: 400, error: "429 rate limited" },
+        ],
+        mergedFrom: 1,
+        partial: true,
+        aggregator: { model: "deepseek-v4-pro", outputChars: 640, ms: 5100 },
+      }),
+    ]
+
+    const all = historyMessages(stored)
+    const painted = seats(stored)
+
+    expect(painted.map((seat) => seat.content.profileId)).toEqual([
+      "deepseek-v4-flash",
+      "deepseek-v4-pro",
+      "deepseek-v4-pro",
+    ])
+    expect(painted.map((seat) => [seat.content.role, seat.content.status, seat.content.chars, seat.content.ms])).toEqual([
+      ["reference", "done", 1180, 8800],
+      ["reference", "failed", 0, 400],
+      ["aggregator", "done", 640, 5100],
+    ])
+    expect(painted[1]?.content.error).toBe("429 rate limited")
+
+    // Seats before the result, so the order on screen is the order it happened.
+    expect(all.map((m) => m.role)).toEqual(["user", "assistant", "activity", "activity", "activity", "tool"])
+
+    // Ids carry the tool call, so the board groups this as one panel and a
+    // second click paints the same rows instead of starting a new panel.
+    expect(painted.map((seat) => seat.id)).toEqual(["call_panel_1-r0", "call_panel_1-r1", "call_panel_1-agg"])
+  })
+
+  it("shows the references it can when the result predates the aggregator record", () => {
+    // Every conversation written before the result carried the aggregator: the
+    // board is one row short, and says so by showing what it has, rather than
+    // the whole consultation going missing because one field was absent.
+    const painted = seats([
+      consultation({ answer: "旧格式。", panel: [{ model: "deepseek-v4-flash", ok: true, outputChars: 90, ms: 700 }], mergedFrom: 1 }),
+    ])
+
+    expect(painted.map((seat) => seat.content.role)).toEqual(["reference"])
+  })
+
+  it("replays a panel that produced nothing as failed seats", () => {
+    const painted = seats([
+      consultation({
+        error: "no panellist produced a usable answer",
+        branches: [{ model: "deepseek-v4-flash", error: "connection reset" }],
+        hint: "answer from your own reasoning",
+      }),
+    ])
+
+    expect(painted[0]?.content).toMatchObject({ status: "failed", profileId: "deepseek-v4-flash", error: "connection reset" })
+  })
+
+  it("ignores anything that is not a consultation, including a body that is not JSON", () => {
+    const painted = seats([
+      message({ kind: "tool", id: "m1", name: "read_file", toolCallId: "c1", text: '{"panel":[{"model":"x","ok":true}]}' }),
+      message({ kind: "tool", id: "m2", name: "consult_panel", toolCallId: "c2", text: "not json at all" }),
+      consultation({ panel: "not an array" }),
+      consultation({ panel: [{ ok: true, outputChars: 5 }] }),
+    ])
+
+    // The last two are structurally unusable: a seat with no model to name is
+    // not a seat, and inventing one would put a row on the board for nothing.
+    expect(painted).toEqual([])
+  })
+})

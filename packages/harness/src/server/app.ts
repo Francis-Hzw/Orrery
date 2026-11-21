@@ -75,6 +75,7 @@ export function createApp(config: HarnessConfig): Hono {
     leadUnavailable,
     listThreads,
     messageLog,
+    pendingInterrupts,
     removeThread,
     contextStats,
     durable,
@@ -97,7 +98,11 @@ export function createApp(config: HarnessConfig): Hono {
     // Chosen conversations are replayed from the checkpoint when the shipped
     // runner has nothing in memory - see `CheckpointBackedRunner`. Only `connect`
     // is ours; run/stop/isRunning still come from `InMemoryAgentRunner`.
-    runner: new CheckpointBackedRunner(async (threadId) => historyMessages(await messageLog(threadId))),
+    runner: new CheckpointBackedRunner(async (threadId) => {
+      const [log, interrupts] = await Promise.all([messageLog(threadId), pendingInterrupts(threadId)])
+
+      return { messages: historyMessages(log), interrupts }
+    }),
     // One local user, one machine, and every route already behind a bearer
     // token on a loopback-only socket. Without this the runtime refuses to
     // list or clear threads and warns on every boot.

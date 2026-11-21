@@ -8,6 +8,7 @@ import type {
   Message,
 } from "@copilotkit/react-core/v2"
 import { ReasoningHeader } from "./ReasoningHeader"
+import { OrreryWelcome } from "./Welcome"
 
 /**
  * The conversation area from newchat_and_chat.html, landed on CopilotKit's
@@ -48,6 +49,7 @@ export function OrreryChatView(props: CopilotChatViewProps) {
       <CopilotChat.View
         {...props}
         input={ChatComposer}
+        welcomeScreen={{ welcomeMessage: OrreryWelcome }}
         messageView={{
           userMessage: UserBubble,
           assistantMessage: AssistantBubble,

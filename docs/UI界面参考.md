@@ -31,6 +31,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `src/App.tsx` | boot 解析 + 两个兜底屏（`无法连接 harness：…` / `正在启动 harness…`） |
 | `src/features/chat/ChatShell.tsx` | CopilotKit provider + 三栏骨架；把 `OrreryChatView` 与 `toolRowRenderer` 交进去 |
 | `src/features/chat/Conversation.tsx` | **对话区本体**（原型 `newchat_and_chat.html` 落地）：会话头（线程标题 + 运行状态）、输入框、两条气泡；转录仍由 CopilotKit 拥有 |
+| `src/features/chat/Welcome.tsx` | 空状态两行：标语「拨动星轨」+ 闸门承诺一句。只接 `welcomeScreen.welcomeMessage`，输入框与建议词条仍由出厂屏渲染 |
 | `src/features/chat/ToolRow.tsx` | 一次工具调用在卡片里的**一行**（`renderToolCalls` 的通配渲染器） |
 | `src/features/chat/ReasoningHeader.tsx` | 只替换思考块的**标题**，不重写折叠逻辑 |
 | `src/features/shell/LeftRail.tsx` | 导航（新任务 / 新建工作区 / 设置）+ 设置分节 + 会话 + 时间线 |
@@ -66,9 +67,11 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 --ink #e7edfc  --ink-muted #9dabd3  --ink-faint #6270a0
 --accent #8a7cf7  --glow #8a7cf7  --danger #e0574f  --ok #4fbf8b
 --radius 6px  --pad 10px  --gap 10px
---text 13px  --text-meta 12px  --text-hint 11px
+--text 13px  --text-meta 12px  --text-hint 11px  --text-display 22px
 --mono ui-monospace, "Cascadia Mono", Consolas
 ```
+
+`--text-display` 只有一个用处：空状态的标语。加它是因为 4 个字的标语用 13px 会读成正文；除此之外不要拿它当标题字号用。
 
 `.app-shell` 上带 `dark` 类，用来选中 CopilotKit 的暗色变量表；app.css 末尾的 `.dark [data-copilotkit]` 再把那套变量重新染成本调色板。**加了新组件却忘了这个继承关系，CopilotKit 的部分就会用 shadcn 的默认色**（历史踩过一次：live 点用的是 shadcn 蓝而不是 `--glow`）。
 
@@ -228,7 +231,15 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 ## 10. 别做的事
 
 - **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
-- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 25 个文件（24 个 TS/TSX + 一个 `app.css`）、一个模块级 store，够了。
+- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 26 个文件（25 个 TS/TSX + 一个 `app.css`）、一个模块级 store，够了。
 - 不在 `app.css` 之外写样式，不加新 token；要新颜色先问"它表达状态还是装饰"。
 - 不为了"看起来更满"往栏里加解释性句子（§7）。
-- 对话气泡、输入框、会话头**已经是我们的了**（`Conversation.tsx`）；仍属于 CopilotKit 的是转录容器、流式、工具行挂载点、思考块的折叠。空状态欢迎语还是出厂英文（`How can I help you today?`）——那是屏幕上唯一剩下的英文，改法是给 `CopilotChat` 传 `labels.welcomeMessageText`，不是自己画一层。
+- 对话气泡、输入框、会话头、空状态标语**都已经是我们的了**（`Conversation.tsx` / `Welcome.tsx`）。
+- 屏幕上的**英文 UI 措辞已经清零**：`How can I help you today?` 被 `welcomeScreen.welcomeMessage` 换掉，`AI can make mistakes…` 那句是 `CopilotChatInput.Disclaimer`——我们替换了输入框，它随之消失（不是刻意删的，是换输入框的副作用，别以为是配置项）。仍剩的拉丁文字只有产品名 `Orrery` 和**内容自带**的（工具名 `shell`、`command=…`、风险等级 `execute`、模型用英文思考的 reasoning 正文）。
+- **但无障碍文本还是英文**：`chatConnectingLabel`（"Loading conversation"）等是 `sr-only` 里的文字，肉眼看不见、读屏能读到。要清就在 `CopilotChat` 上传 `labels={{…}}`，别自己画一层。
+- 查英文残留**不要用"元素只有一个文本子节点"那种式子**——它会漏掉页脚和 sr-only，我就是这样在本文档里写错过一句"欢迎语是唯一剩下的英文"。正确做法是走文本节点并排除不可见元素：
+
+  ```js
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  // 收集 /[A-Za-z]{3,}/ 且 parentElement.offsetParent !== null 的文本
+  ```

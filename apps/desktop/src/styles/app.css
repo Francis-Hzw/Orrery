@@ -5,7 +5,8 @@
    space, panels cut from the night sky, starlight text - and exactly one
    accent, the violet of a nebula, which everything interactive orbits.
    Status reads as stars: running pulses like a pulsar, success is aurora
-   green, failure is a red giant. One radius, three type sizes.
+   green, failure is a red giant. One radius, three type sizes - plus one
+   display size, used by the empty state's tagline and by nothing else.
 
    The accent is spent only on things that are interactive or currently in
    effect, because a minimalist UI that uses colour for decoration stops being
@@ -37,6 +38,10 @@
   --text: 13px;
   --text-meta: 12px;
   --text-hint: 11px;
+  /* The empty state's tagline. A 4-character brand line at 13px reads as body
+     text, so it gets one size of its own - and only that one use, so the count
+     of sizes stays checkable. */
+  --text-display: 22px;
 
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
@@ -333,6 +338,41 @@ body {
    shadcn's. */
 .chat-state .dot-running {
   background: var(--glow);
+}
+
+/* ---------------------------------------------------------------------------
+   Empty state
+
+   The tagline is the instrument's one motion, so it gets the display size and
+   the letterspacing of an engraved plate. The line under it is the only
+   sentence in the app that states the gates - and it is here because the empty
+   state is the last moment before a write when someone can still be told,
+   rather than asked to notice.
+--------------------------------------------------------------------------- */
+
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 16px 24px;
+  text-align: center;
+}
+
+.welcome-title {
+  margin: 0;
+  font-size: var(--text-display);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--ink);
+}
+
+.welcome-note {
+  margin: 0;
+  max-width: 34rem;
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  color: var(--ink-muted);
 }
 
 /* ---------------------------------------------------------------------------

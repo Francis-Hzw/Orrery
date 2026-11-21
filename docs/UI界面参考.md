@@ -31,7 +31,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `src/App.tsx` | boot 解析 + 两个兜底屏（`无法连接 harness：…` / `正在启动 harness…`） |
 | `src/features/chat/ChatShell.tsx` | CopilotKit provider + 三栏骨架；把 `OrreryChatView` 与 `toolRowRenderer` 交进去 |
 | `src/features/chat/Conversation.tsx` | **对话区本体**（原型 `newchat_and_chat.html` 落地）：会话头（线程标题 + 运行状态）、输入框、两条气泡；转录仍由 CopilotKit 拥有 |
-| `src/features/chat/Welcome.tsx` | 空状态两行：标语「拨动星轨」+ 闸门承诺一句。只接 `welcomeScreen.welcomeMessage`，输入框与建议词条仍由出厂屏渲染 |
+| `src/features/chat/Welcome.tsx` | 空状态两行都是品牌语（「拨动星轨」/「让我们联结群星」），不承载说明。只接 `welcomeScreen.welcomeMessage`，输入框与建议词条仍由出厂屏渲染 |
 | `src/features/chat/ToolRow.tsx` | 一次工具调用在卡片里的**一行**（`renderToolCalls` 的通配渲染器） |
 | `src/features/chat/ReasoningHeader.tsx` | 只替换思考块的**标题**，不重写折叠逻辑 |
 | `src/features/shell/LeftRail.tsx` | 导航（新任务 / 新建工作区 / 设置）+ 设置分节 + 会话 + 时间线 |

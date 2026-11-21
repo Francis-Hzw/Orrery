@@ -1,17 +1,18 @@
 /**
- * The empty state: the instrument's one motion, then the rules.
+ * The empty state: two lines of voice, no fine print.
  *
- * Two lines because they do different jobs. 「拨动星轨」 is the brand voice -
- * an orrery is not a telescope, its whole point is that you turn it and the
- * positions follow, which is what the agent does with a task. It claims
- * nothing, so it can sit in a display heading without needing to be defensible.
+ * 「拨动星轨」 is the instrument's one motion - an orrery is not a telescope,
+ * its whole point is that you turn it and the positions follow - and
+ * 「让我们联结群星」 is what the turning is for: separate bodies read as one
+ * system, which is what several models, a file tree and a conversation are
+ * here to become.
  *
- * The second line is the defensible part, and the reason the empty state is
- * worth two lines at all: it is the only moment before the first write to say
- * where the agent acts without asking. It is a claim that can be checked
- * against the gates (read and workspace-write are automatic; outside-write,
- * execute and egress ask), which is the standard this app holds its copy to -
- * a sentence stays if removing it would let someone act on a wrong expectation.
+ * This used to carry the gate rules as its second line, on the argument that
+ * the empty state is the last moment before a write when someone could still be
+ * told. That argument is gone: the second line is now voice like the first, and
+ * the contract is delivered where it actually bites - the approval card, which
+ * names the resolved path, the risk level and the diff before anything runs. A
+ * promise on an empty screen is weaker than a question at the moment it matters.
  *
  * Only the `welcomeMessage` slot is replaced, so CopilotKit still renders the
  * input and the suggestion view around it.
@@ -20,7 +21,7 @@ export function OrreryWelcome() {
   return (
     <div className="welcome">
       <h1 className="welcome-title">拨动星轨</h1>
-      <p className="welcome-note">工作区内直接动手；越出工作区、执行命令或联网，会先问你。</p>
+      <p className="welcome-note">让我们联结群星</p>
     </div>
   )
 }

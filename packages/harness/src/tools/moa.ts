@@ -76,6 +76,18 @@ export function createConsultPanelTool(panel: MoaPanel): ToolDefinition {
           ...(branch.error ? { error: branch.error } : {}),
         })),
         mergedFrom: result.usable,
+        // The seat that merged the rest, recorded with the same numbers it
+        // reported live: a conversation reopened later has to show as many
+        // seats as were asked for, and the progress events are not state.
+        ...(result.aggregator
+          ? {
+              aggregator: {
+                model: result.aggregator.profileId,
+                outputChars: result.aggregator.outputChars,
+                ms: result.aggregator.ms,
+              },
+            }
+          : {}),
         // The aggregator had fewer inputs than seats: the user should know the
         // panel was partial rather than silently differing from what they set up.
         ...(result.usable < result.branches.length ? { partial: true } : {}),

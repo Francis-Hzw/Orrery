@@ -29,8 +29,10 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `apps/desktop/index.html` | `lang="zh-CN"`、只有 `#root` |
 | `src/main.tsx` | 挂 `App`，**开着 `StrictMode`**（dev 下 effect 跑两遍，见 §5.4） |
 | `src/App.tsx` | boot 解析 + 两个兜底屏（`无法连接 harness：…` / `正在启动 harness…`） |
-| `src/features/chat/ChatShell.tsx` | CopilotKit provider + 三栏骨架；reasoning header 的 slot 注入点 |
-| `src/features/chat/ReasoningHeader.tsx` | 只替换思考块**标题**，不重写折叠逻辑 |
+| `src/features/chat/ChatShell.tsx` | CopilotKit provider + 三栏骨架；把 `OrreryChatView` 与 `toolRowRenderer` 交进去 |
+| `src/features/chat/Conversation.tsx` | **对话区本体**（原型 `newchat_and_chat.html` 落地）：会话头（线程标题 + 运行状态）、输入框、两条气泡；转录仍由 CopilotKit 拥有 |
+| `src/features/chat/ToolRow.tsx` | 一次工具调用在卡片里的**一行**（`renderToolCalls` 的通配渲染器） |
+| `src/features/chat/ReasoningHeader.tsx` | 只替换思考块的**标题**，不重写折叠逻辑 |
 | `src/features/shell/LeftRail.tsx` | 导航（新任务 / 新建工作区 / 设置）+ 设置分节 + 会话 + 时间线 |
 | `src/features/shell/RightRail.tsx` | 座位板 + 上下文统计 |
 | `src/features/shell/Disclosure.tsx` | 唯一的折叠容器（真 `<details>`），刷新按钮在 `<summary>` 里 |
@@ -56,17 +58,19 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 
 `src/styles/app.css` 顶部注释列了全部小节标题，按 `/* --- 节名 --- */` 分块：Shell / Panels / Buttons / Nav / Disclosure / Key-value / Fields / Notices / Conversations / Timeline / Model state and sub-agent seats / The model's working-out / Approval card / Context stats / Narrow windows。
 
-**Token（`:root`，app.css:16-36）**
+**Token（`:root`，app.css 顶部）** —— 深色"太阳系"调色板（原型 `newchat_and_chat.html`）：
 
 ```
---bg #f5f5f5  --panel #f9f9fc  --panel-inset #efeff3
---line #dcdce0  --line-strong #c8c8cf
---ink #2a2a2e  --ink-muted #6b6b72  --ink-faint #9a9aa1
---accent #3860a8  --danger #b03a24  --ok #2f7d32
+--bg #060a15  --panel #0d1424  --panel-inset #141d33
+--line #1e2a44  --line-strong #2f3f66
+--ink #e7edfc  --ink-muted #9dabd3  --ink-faint #6270a0
+--accent #8a7cf7  --glow #8a7cf7  --danger #e0574f  --ok #4fbf8b
 --radius 6px  --pad 10px  --gap 10px
 --text 13px  --text-meta 12px  --text-hint 11px
 --mono ui-monospace, "Cascadia Mono", Consolas
 ```
+
+`.app-shell` 上带 `dark` 类，用来选中 CopilotKit 的暗色变量表；app.css 末尾的 `.dark [data-copilotkit]` 再把那套变量重新染成本调色板。**加了新组件却忘了这个继承关系，CopilotKit 的部分就会用 shadcn 的默认色**（历史踩过一次：live 点用的是 shadcn 蓝而不是 `--glow`）。
 
 三条硬规则，改样式前先看：
 
@@ -124,9 +128,9 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 ### 5.5 思考块：只换 header，三层 slot
 
-`CopilotChat` → `chatView` → `messageView` → `reasoningMessage` → `header`。折叠/自动展开/用户手动后不再干预，这些行为留给出厂组件；我们只提供标题（`ReasoningHeader.tsx`）。
+`CopilotChat` → `chatView`（= `OrreryChatView`）→ `messageView` → `reasoningMessage` → `header`。折叠/自动展开/用户手动后不再干预，这些行为留给出厂组件；我们只提供标题（`ReasoningHeader.tsx`，在 `Conversation.tsx` 的 `messageView` 里接进去）。
 
-不要用整个 `reasoningMessage` 组件替换——`SlotValue` 的类型要求你连它的 `Header/Content/Toggle` 静态命名空间一起提供，而折叠逻辑你会重写一遍。
+不要用整个 `reasoningMessage` 组件替换——`SlotValue` 的类型要求你连它的 `Header/Content/Toggle` 静态命名空间一起提供，而折叠逻辑你会重写一遍。（气泡那两侧倒是真替换了，代价见 §5.8。）
 
 ### 5.6 数学公式**不要**指望渲染器
 
@@ -137,6 +141,23 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 ### 5.7 审批卡
 
 `useInterrupt({render})`，真实参数在 `interrupt.metadata`（harness 的 `ApprovalRequest`，定义在 `packages/shared/src/permissions.ts:14`：`callId / toolName / level / gate / reason / summary / preview? / args`）。`summary` 是解析后的路径或命令行而不是模型的转述，`args` 全量展示——**审批不能是盲签**。两个按钮**都不设默认**，Enter 不能凭反射批准一次写入。`cancel()` 语义上等于拒绝，不要当"稍后再说"用。
+
+### 5.8 工具调用行：注册 prop 不够，必须挂载视图
+
+`AssistantBubble` 替换的是 CopilotKit 的 `CopilotChatAssistantMessage`，而**工具调用本来是由那个组件挂载的 `CopilotChatToolCallsView` 画的**。所以替换气泡 = 转录里看不见 agent 做了什么，那一轮只剩一张空卡。
+
+两处都要做，缺一不可：
+
+1. `ChatShell.tsx` 注册通配渲染器：`<CopilotKit renderToolCalls={[toolRowRenderer]}>`（`ToolRow.tsx`，`name:"*"`、`group:false`）。
+2. `Conversation.tsx` 在我们自己的气泡里挂载 `<CopilotChatToolCallsView message={message} messages={messages} />`。
+
+**只做 1 不会有任何显示**——没有挂载点，注册项永远不被调用。这条是实测出来的：改动落地后跑 `read_file`，DOM 里 `.conv-row-assistant` 内容为空、`main` 里 class 含 "tool" 的元素只有审批卡的 `.approval-tool`。
+
+状态词用工具结果自己的标记（`NEEDS_APPROVAL / DENIED / REFUSED / ERROR`）而不是翻译成"完成"：这四件事来自四种不同决定，压成一个成功状态等于告诉用户他说的"不"成功了。
+
+**已知未修缺陷（实时流）**：走"审批→回答"这条路时，工具行的**参数是空的**。数据没丢——检查点里那条 `AIMessage.tool_calls` 带完整 `args`，冷重放的快照也带（实测 `args: ["{\"path\":\"…mark.txt\",\"content\":\"…\"}"]`），只有**当轮实时流**没有。机制在 `packages/harness/src/graph/lead.ts`：`TOOL_CALL_ARGS` 的 args 取自**本次 run 流里的 `tool_call_chunks`**，而恢复运行的那一轮不会重新流式那条 assistant 消息，于是落到 `?? "{}"`。UI 侧的处理是"没有就不显示"，绝不显示 `（无参数）`。
+
+修法（未做，属 harness 层）：run 开始前用 `agent.getState(config)` 把待执行调用的 `args`/`name` 预填进那两个 map——我们本来就在流结束处调一次 `getState` 读挂起审批。
 
 ---
 
@@ -176,7 +197,7 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 
 浏览器打开 **`http://localhost:1420/`**（`localhost` 与 `127.0.0.1` 两个 origin 都已在 `allowedOrigins` 里，实测用前者；`tauri://localhost` 那两个只在打包版里出现）。用 browser-use 时：
 
-1. **判据用 DOM 计数**，不用"看起来对"：`document.querySelectorAll('main [data-message-id]').length`、`.reasoning-head` 的 `aria-expanded`、`body.innerText.includes("Thought for")` 之类。
+1. **判据用 DOM 计数**，不用"看起来对"：`.conv-row`（一轮）、`.tool-row`（一次工具调用）、`.reasoning-head` 的 `aria-expanded`、`.moa-branch-name` 的条数、`body.innerText` 里不该出现的英文串。两条气泡现在都带 `data-message-id`，但**别拿它当轮数**（思考块也带，会多算）。
 2. **服务端事实用 curl 直读**，比看 UI 快且不含糊：SSE 事件数、`GET /api/threads` 的 JSON。
 3. 涉及"跨重启"的行为必须**真的重启 sidecar**（`touch packages/harness/src/index.ts` 让 tsx watch 重启即可），否则你验的是进程内存。
 4. 最后**截图**，并说清哪些部分仍未肉眼验证。
@@ -197,14 +218,17 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 | 侧栏某行点了没反应 / 嵌套按钮无效 | 行必须是"外壳 + 兄弟按钮"，不能按钮套按钮 |
 | 长路径把面板撑成六行 | 用 `.kv-path`（两行等宽 + `title` 看全文），不要新写换行规则 |
 | 公式显示成 `14\frac{1}{4}` | §5.6，别在前端修 |
+| 工具调用那一轮是一张**空卡** | 替换了 assistant 气泡却没挂载 `CopilotChatToolCallsView`（§5.8） |
+| 审批之后工具行没有参数 | 实时流的已知缺陷，§5.8 末；数据在库与重放里都在，别在 UI 里写"（无参数）" |
 | 提示消息指向一个不存在的按钮 | 改了导航项名字却没同步 `SETUP_MESSAGES`（`packages/harness/src/server/app.ts`）——文案与控件名是**两处**，改一处必查另一处 |
+| 新加的组件颜色不对（偏蓝/偏灰） | 忘了 `.app-shell.dark` 与 `.dark [data-copilotkit]` 的变量覆写关系（§3），CopilotKit 在用 shadcn 默认色 |
 
 ---
 
 ## 10. 别做的事
 
-- **不要动 `UI.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
-- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 23 个文件（22 个 TS/TSX + 一个 `app.css`）、一个模块级 store，够了。
+- **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
+- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 25 个文件（24 个 TS/TSX + 一个 `app.css`）、一个模块级 store，够了。
 - 不在 `app.css` 之外写样式，不加新 token；要新颜色先问"它表达状态还是装饰"。
 - 不为了"看起来更满"往栏里加解释性句子（§7）。
-- 不碰 CopilotKit 自带对话外壳的样式（欢迎语、气泡、输入框）——目前只包了容器；要对齐调色板是一次独立的工作。
+- 对话气泡、输入框、会话头**已经是我们的了**（`Conversation.tsx`）；仍属于 CopilotKit 的是转录容器、流式、工具行挂载点、思考块的折叠。空状态欢迎语还是出厂英文（`How can I help you today?`）——那是屏幕上唯一剩下的英文，改法是给 `CopilotChat` 传 `labels.welcomeMessageText`，不是自己画一层。

@@ -2,7 +2,8 @@ import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2"
 import "@copilotkit/react-core/v2/styles.css"
 import { COPILOT_BASE_PATH } from "@orrery/shared"
 import { ApprovalHost } from "../approvals/ApprovalHost"
-import { ReasoningHeader } from "./ReasoningHeader"
+import { OrreryChatView } from "./Conversation"
+import { toolRowRenderer } from "./ToolRow"
 import { LeftRail } from "../shell/LeftRail"
 import { RightRail } from "../shell/RightRail"
 import { moaBranchRenderer } from "../moa/BranchActivityRow"
@@ -29,9 +30,12 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
       // also exactly how `agentId` typechecked and did nothing, so this is
       // verified by looking at the chat rather than by looking at the types.
       renderActivityMessages={[moaBranchRenderer]}
+      renderToolCalls={[toolRowRenderer]}
       showDevConsole={false}
     >
-      <div className="app-shell">
+      {/* `dark` selects CopilotKit's dark variable sheet; app.css re-tints
+          those variables to the solar-system palette. */}
+      <div className="app-shell dark">
         <header className="app-header">
           <span className="app-title">Orrery</span>
         </header>
@@ -39,20 +43,13 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
           <LeftRail boot={boot} />
           <main className="stage">
             {/*
-              Two slots deep, and only the innermost part of it: `CopilotChat`
-              takes a `chatView`, that view takes a `messageView`, and the
-              message view is what renders a reasoning block. The block itself
-              is CopilotKit's - it opens while the model thinks and folds when
-              the answer arrives - and only its header is replaced, because the
-              default one is hardcoded English and times the thinking from when
-              it mounts, which would print "Thought for 0s" on a conversation
-              replayed from the checkpoint. See ReasoningHeader.
+              The conversation area is the newchat_and_chat.html prototype,
+              landed as the `chatView` slot: our header (thread title + live
+              status) and our composer, with CopilotKit still owning the
+              transcript, streaming, tool calls, activity rows and the
+              reasoning fold.
             */}
-            <CopilotChat
-              chatView={(props) => (
-                <CopilotChat.View {...props} messageView={{ reasoningMessage: { header: ReasoningHeader } }} />
-              )}
-            />
+            <CopilotChat chatView={OrreryChatView} />
             <ApprovalHost />
           </main>
           <RightRail boot={boot} />

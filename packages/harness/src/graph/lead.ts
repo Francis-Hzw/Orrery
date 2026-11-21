@@ -226,6 +226,22 @@ export function createLeadRuntime(deps: {
       if (origin?.tags?.includes(DISTILLER_TAG)) continue
 
       if (chunk instanceof AIMessageChunk) {
+        /*
+         * The model's working-out arrives on a different field than its answer:
+         * DeepSeek puts it in `additional_kwargs.reasoning_content`, both for the
+         * provider's own reasoning field and for a `<think>…</think>` span the
+         * adapter re-parses out of the text. Either way what comes through is one
+         * piece at a time, so it is appended rather than treated as the whole.
+         *
+         * Read before the content, because a chunk that carries both is a chunk
+         * that reasoned and then answered, and the answer must not open while the
+         * reasoning block is still the thing on screen.
+         */
+        const reasoning = chunk.additional_kwargs?.reasoning_content
+        if (typeof reasoning === "string" && reasoning.length > 0) {
+          yield { kind: "reasoning", delta: reasoning }
+        }
+
         if (typeof chunk.content === "string" && chunk.content.length > 0) {
           yield { kind: "text", delta: chunk.content }
         }

@@ -9,6 +9,16 @@ import type { BaseEvent, Interrupt } from "@ag-ui/core"
  */
 export type ModelEvent =
   | { kind: "text"; delta: string }
+  /**
+   * The model's own working-out, streamed before the answer it leads to.
+   *
+   * Its own message rather than a prefix on the answer: the answer is what the
+   * user asked for, and text that has to be scrolled past to reach it is a
+   * different thing from text that can be folded away. The client renders a
+   * `reasoning` message as a collapsible block, and keeps it out of the way
+   * once the answer arrives.
+   */
+  | { kind: "reasoning"; delta: string }
   | { kind: "tool-call"; callId: string; name: string; args: string; result: string }
   /**
    * The run paused on a human. It is an event rather than a thrown signal
@@ -54,6 +64,7 @@ export async function* toAguiEvents(
   yield { type: EventType.RUN_STARTED, threadId: ids.threadId, runId: ids.runId }
 
   let openText: string | null = null
+  let openReasoning: string | null = null
   const pending: Interrupt[] = []
 
   const closeText = function* (): Generator<BaseEvent> {
@@ -62,10 +73,39 @@ export async function* toAguiEvents(
     openText = null
   }
 
+  const closeReasoning = function* (): Generator<BaseEvent> {
+    if (openReasoning === null) return
+    yield { type: EventType.REASONING_MESSAGE_END, messageId: openReasoning }
+    yield { type: EventType.REASONING_END, messageId: openReasoning }
+    openReasoning = null
+  }
+
+  const openReasoningMessage = function* (): Generator<BaseEvent> {
+    if (openReasoning !== null) return
+    openReasoning = randomUUID()
+    // Both halves of the opening: `REASONING_START` brackets the span, and
+    // `REASONING_MESSAGE_START` is what makes a message the client can put in
+    // the list. Emitting only the second leaves a reasoning message that never
+    // appears, and nothing in the stream says so.
+    yield { type: EventType.REASONING_START, messageId: openReasoning }
+    yield { type: EventType.REASONING_MESSAGE_START, messageId: openReasoning, role: "reasoning" }
+  }
+
   try {
     for await (const event of source) {
+      if (event.kind === "reasoning") {
+        if (event.delta.length === 0) continue
+        yield* openReasoningMessage()
+        yield { type: EventType.REASONING_MESSAGE_CONTENT, messageId: openReasoning!, delta: event.delta }
+        continue
+      }
+
       if (event.kind === "text") {
         if (event.delta.length === 0) continue
+        // The working-out ends where the answer begins, even if the model kept
+        // talking in both channels: two open messages would leave the client
+        // holding a reasoning block that never collapses.
+        yield* closeReasoning()
         if (openText === null) {
           openText = randomUUID()
           yield { type: EventType.TEXT_MESSAGE_START, messageId: openText, role: "assistant" }
@@ -96,6 +136,7 @@ export async function* toAguiEvents(
         continue
       }
 
+      yield* closeReasoning()
       yield* closeText()
       yield { type: EventType.TOOL_CALL_START, toolCallId: event.callId, toolCallName: event.name }
       yield { type: EventType.TOOL_CALL_ARGS, toolCallId: event.callId, delta: event.args }
@@ -108,6 +149,7 @@ export async function* toAguiEvents(
       }
     }
 
+    yield* closeReasoning()
     yield* closeText()
     yield pending.length > 0
       ? {
@@ -120,6 +162,7 @@ export async function* toAguiEvents(
   } catch (error) {
     // Close what is open before reporting the failure, or the client is left
     // holding a message that never ends.
+    yield* closeReasoning()
     yield* closeText()
     yield {
       type: EventType.RUN_ERROR,

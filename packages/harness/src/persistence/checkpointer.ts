@@ -70,6 +70,7 @@ interface StoredMessageLike {
   status?: string
   tool_call_id?: string
   tool_calls?: Array<{ id?: string; name?: string; args?: unknown }>
+  additional_kwargs?: { reasoning_content?: unknown }
   getType?: () => string
   lc_kwargs?: { type?: string }
 }
@@ -112,6 +113,13 @@ export interface CheckpointedMessage {
   kind: string
   id: string
   text: string
+  /**
+   * The model's working-out, kept in the checkpoint alongside the answer it
+   * produced. Reported separately from `text` because the two are shown
+   * differently on screen, and merged into one they would either hide the
+   * answer or present the reasoning as if the user had asked for it.
+   */
+  reasoning?: string
   name?: string
   toolCallId?: string
   status?: string
@@ -120,11 +128,13 @@ export interface CheckpointedMessage {
 
 function logOf(message: StoredMessageLike): CheckpointedMessage {
   const named = (value: unknown): string => (typeof value === "string" ? value : "")
+  const reasoning = named(message.additional_kwargs?.reasoning_content)
 
   return {
     kind: messageType(message),
     id: named(message.id),
     text: firstText(message.content),
+    ...(reasoning.length > 0 ? { reasoning } : {}),
     ...(message.name === undefined ? {} : { name: message.name }),
     ...(message.tool_call_id === undefined ? {} : { toolCallId: message.tool_call_id }),
     ...(message.status === undefined ? {} : { status: message.status }),

@@ -896,6 +896,42 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
+   The model's working-out
+
+   Only the header is ours - the block, its fold and its content are CopilotKit's
+   - so these rules carry the rail's own vocabulary: a muted label, a drawn
+   caret, and the same pulse the seat rows use while something is running. No
+   accent is spent here: the accent means "interactive" or "currently in
+   effect", and thinking that already happened is neither.
+--------------------------------------------------------------------------- */
+
+.reasoning-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-meta);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.reasoning-head:disabled {
+  cursor: default;
+  color: var(--ink-faint);
+}
+
+.reasoning-label {
+  letter-spacing: 0.02em;
+}
+
+.reasoning-caret {
+  color: var(--ink-faint);
+}
+
+/* ---------------------------------------------------------------------------
    Approval card
 --------------------------------------------------------------------------- */
 

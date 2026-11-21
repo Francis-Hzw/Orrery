@@ -173,3 +173,86 @@ describe("toAguiEvents", () => {
     expect(events.at(-1)?.type).toBe(EventType.RUN_ERROR)
   })
 })
+
+describe("the reasoning stream", () => {
+  const think: ModelEvent = { kind: "reasoning", delta: "先看" }
+
+  it("brackets a reasoning message with both halves of its opening", async () => {
+    const events = await drain(fromList([think, { kind: "reasoning", delta: "要改哪" }]))
+
+    expect(types(events)).toEqual([
+      EventType.RUN_STARTED,
+      EventType.REASONING_START,
+      EventType.REASONING_MESSAGE_START,
+      EventType.REASONING_MESSAGE_CONTENT,
+      EventType.REASONING_MESSAGE_CONTENT,
+      EventType.REASONING_MESSAGE_END,
+      EventType.REASONING_END,
+      EventType.RUN_FINISHED,
+    ])
+
+    // One message, not two: the client folds the deltas by id, and a new id per
+    // delta would paint the thinking as a list of fragments.
+    const ids = new Set(
+      events
+        .filter((event) => String(event.type).startsWith("REASONING"))
+        .map((event) => messageId(event)),
+    )
+    expect(ids.size).toBe(1)
+  })
+
+  it("ends the thinking where the answer begins", async () => {
+    const events = await drain(fromList([think, { kind: "text", delta: "结论" }, { kind: "reasoning", delta: "等等" }]))
+
+    expect(types(events)).toEqual([
+      EventType.RUN_STARTED,
+      EventType.REASONING_START,
+      EventType.REASONING_MESSAGE_START,
+      EventType.REASONING_MESSAGE_CONTENT,
+      EventType.REASONING_MESSAGE_END,
+      EventType.REASONING_END,
+      EventType.TEXT_MESSAGE_START,
+      EventType.TEXT_MESSAGE_CONTENT,
+      // Reasoning that resumes after the answer is a second block, not text
+      // appended to one that has already been closed.
+      EventType.REASONING_START,
+      EventType.REASONING_MESSAGE_START,
+      EventType.REASONING_MESSAGE_CONTENT,
+      EventType.REASONING_MESSAGE_END,
+      EventType.REASONING_END,
+      EventType.TEXT_MESSAGE_END,
+      EventType.RUN_FINISHED,
+    ])
+
+    const opened = events.filter((event) => event.type === EventType.REASONING_START).map(messageId)
+    expect(new Set(opened).size).toBe(2)
+  })
+
+  it("closes the thinking before a tool call starts", async () => {
+    const events = await drain(fromList([think, call]))
+
+    const order = types(events)
+    expect(order.indexOf(EventType.REASONING_END)).toBeLessThan(order.indexOf(EventType.TOOL_CALL_START))
+    expect(order.filter((type) => type === EventType.REASONING_MESSAGE_END)).toHaveLength(1)
+  })
+
+  it("opens nothing for an empty delta", async () => {
+    const events = await drain(fromList([{ kind: "reasoning", delta: "" }]))
+
+    expect(types(events)).toEqual([EventType.RUN_STARTED, EventType.RUN_FINISHED])
+  })
+
+  it("closes an open block when the run fails", async () => {
+    async function* thinkThenBoom(): AsyncGenerator<ModelEvent> {
+      yield think
+      throw new Error("stream died")
+    }
+
+    const events = await drain(thinkThenBoom())
+    const started = types(events).filter((type) => type === EventType.REASONING_START).length
+    const ended = types(events).filter((type) => type === EventType.REASONING_END).length
+
+    expect(started).toBe(ended)
+    expect(events.at(-1)?.type).toBe(EventType.RUN_ERROR)
+  })
+})

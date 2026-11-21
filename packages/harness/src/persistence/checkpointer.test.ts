@@ -233,6 +233,58 @@ describe("NodeSqliteSaver", () => {
       saver.close()
     })
 
+    it("reads the whole message list back, including what the model thought", async () => {
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-log.sqlite"))
+      const thread = "t-log"
+      const long = "行".repeat(400)
+
+      const state = {
+        ...emptyCheckpoint(),
+        id: "1250",
+        ts: "2026-11-21T00:00:00.000Z",
+        channel_values: {
+          messages: [
+            new HumanMessage({ content: "读一下再回答", id: "m-human" }),
+            new AIMessage({
+              content: "",
+              id: "m-think",
+              additional_kwargs: { reasoning_content: "先看有多少行，再决定改哪一行。" },
+              tool_calls: [{ name: "read_file", args: { path: "a.md" }, id: "c1", type: "tool_call" }],
+            }),
+            new ToolMessage({ content: long, tool_call_id: "c1", name: "read_file" }),
+            // No id on this one: the graph did not always assign one, and the
+            // reader has to say so rather than hand back an empty string that
+            // the replay would then merge against every other empty string.
+            new AIMessage({ content: "两行。", additional_kwargs: { reasoning_content: "答案就是 2" } }),
+          ],
+        },
+      }
+
+      await saver.put(config(thread), state, meta(6), {})
+
+      const log = await saver.readMessageLog(thread)
+
+      expect(log.map((entry) => entry.kind)).toEqual(["human", "ai", "tool", "ai"])
+      expect(log[0]).toMatchObject({ id: "m-human", text: "读一下再回答" })
+      expect(log[1]).toMatchObject({ reasoning: "先看有多少行，再决定改哪一行。", toolCalls: [{ id: "c1", name: "read_file", args: { path: "a.md" } }] })
+      expect(log[2]?.toolCallId).toBe("c1")
+      expect(log[3]).toMatchObject({ id: "", reasoning: "答案就是 2", text: "两行。" })
+
+      // Whole rather than previewed: `readState` above clips at 120 characters
+      // because it labels a timeline row, and a transcript rebuilt from those
+      // would end mid-sentence while looking complete.
+      expect(log[2]?.text.length).toBe(400)
+
+      // Newest only: the replay has to agree with the row the user clicked,
+      // which `listThreads` also decides by the greatest checkpoint id.
+      await saver.put(config(thread), { ...state, id: "1251" }, meta(7), {})
+      expect(await saver.readMessageLog(thread)).toHaveLength(4)
+
+      expect(await saver.readMessageLog("t-nothing")).toEqual([])
+
+      saver.close()
+    })
+
     it("reads one step's state as previews, including which tools were called", async () => {
       const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-state.sqlite"))
       const thread = "t-state"

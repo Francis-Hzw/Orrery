@@ -10,6 +10,22 @@ const message = (over: Partial<CheckpointedMessage> & { kind: string }): Checkpo
 })
 
 describe("historyMessages", () => {
+  it("puts the thinking ahead of the turn it produced", () => {
+    const all = historyMessages([
+      message({ kind: "human", id: "m1", text: "有几行？" }),
+      message({ kind: "ai", id: "m2", text: "两行。", reasoning: "先数一下行数，再说结论。" }),
+    ])
+
+    expect(all.map((m) => m.role)).toEqual(["user", "reasoning", "assistant"])
+    expect(all[1]).toMatchObject({ id: "m2-reasoning", content: "先数一下行数，再说结论。" })
+  })
+
+  it("adds no thinking row for a model that did not think out loud", () => {
+    const all = historyMessages([message({ kind: "ai", id: "m1", text: "直接回答。" })])
+
+    expect(all.map((m) => m.role)).toEqual(["assistant"])
+  })
+
   it("puts a tool call and its result back in the order they happened", () => {
     const messages = historyMessages([
       message({ kind: "human", id: "m1", text: "读一下 README" }),

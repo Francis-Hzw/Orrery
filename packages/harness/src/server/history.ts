@@ -59,6 +59,17 @@ export function historyMessages(stored: readonly CheckpointedMessage[]): Message
       // A turn that said nothing and asked for nothing has no place on screen.
       if (message.text.length === 0 && toolCalls.length === 0) continue
 
+      // Its own row, ahead of the turn it produced, because that is where it
+      // appeared live. Absent for a model that does not think out loud, and
+      // never invented for one that did not.
+      if (message.reasoning !== undefined && message.reasoning.length > 0) {
+        messages.push({
+          id: uniqueId(`${id}-reasoning`, index, "reasoning", used),
+          role: "reasoning",
+          content: message.reasoning,
+        })
+      }
+
       messages.push({
         id,
         role: "assistant",

@@ -2,6 +2,7 @@ import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2"
 import "@copilotkit/react-core/v2/styles.css"
 import { COPILOT_BASE_PATH } from "@orrery/shared"
 import { ApprovalHost } from "../approvals/ApprovalHost"
+import { ReasoningHeader } from "./ReasoningHeader"
 import { LeftRail } from "../shell/LeftRail"
 import { RightRail } from "../shell/RightRail"
 import { moaBranchRenderer } from "../moa/BranchActivityRow"
@@ -37,7 +38,21 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
         <div className="app-body">
           <LeftRail boot={boot} />
           <main className="stage">
-            <CopilotChat />
+            {/*
+              Two slots deep, and only the innermost part of it: `CopilotChat`
+              takes a `chatView`, that view takes a `messageView`, and the
+              message view is what renders a reasoning block. The block itself
+              is CopilotKit's - it opens while the model thinks and folds when
+              the answer arrives - and only its header is replaced, because the
+              default one is hardcoded English and times the thinking from when
+              it mounts, which would print "Thought for 0s" on a conversation
+              replayed from the checkpoint. See ReasoningHeader.
+            */}
+            <CopilotChat
+              chatView={(props) => (
+                <CopilotChat.View {...props} messageView={{ reasoningMessage: { header: ReasoningHeader } }} />
+              )}
+            />
             <ApprovalHost />
           </main>
           <RightRail boot={boot} />

@@ -5,8 +5,8 @@
    space, panels cut from the night sky, starlight text - and exactly one
    accent, the violet of a nebula, which everything interactive orbits.
    Status reads as stars: running pulses like a pulsar, success is aurora
-   green, failure is a red giant. One radius, three type sizes - plus one
-   display size, used by the empty state's tagline and by nothing else.
+   green, failure is a red giant. One radius, three type sizes for the
+   interface, and two display sizes that the empty state owns alone.
 
    The accent is spent only on things that are interactive or currently in
    effect, because a minimalist UI that uses colour for decoration stops being
@@ -38,12 +38,41 @@
   --text: 13px;
   --text-meta: 12px;
   --text-hint: 11px;
-  /* The empty state's tagline. A 4-character brand line at 13px reads as body
-     text, so it gets one size of its own - and only that one use, so the count
-     of sizes stays checkable. */
-  --text-display: 22px;
+  /* The empty state's two lines, and nothing else. They sit close in size on
+     purpose: far enough apart and the second reads as a caption of the first,
+     which is what the old 22/12 pairing did. */
+  --text-display: 40px;
+  --text-display-sub: 36px;
 
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  /* The script face, used by the empty state's translation line and nothing
+     else. Bundled, not named: `font-family: "WindSong"` would depend on what
+     fonts happen to be installed, and the packaged app would silently render a
+     different face on every machine - which is not a crash anyone would see,
+     just a brand line that quietly stops being the design. The system faces
+     after it are only a fallback for a failed asset load, and they were
+     measured on this machine ("Segoe Script" and "Ink Free" exist;
+     "Monotype Corsica", "Brush Script MT", "Lucida Handwriting" and the generic
+     `cursive` all fall back to the monospace baseline). */
+  --script: "Orrery Script", "Segoe Script", "Ink Free", cursive;
+}
+
+/*
+ * WindSong Regular - Copyright 2013 The WindSong Project Authors, licensed
+ * under the SIL Open Font License 1.1; the license ships next to the file in
+ * `src/assets/fonts/`, which is what the OFL requires of a redistribution.
+ *
+ * `font-display: block` rather than `swap`: this is one line of brand copy, and
+ * showing it first in a fallback handwriting face and then cutting to WindSong
+ * is a visible change of the design, not a performance win. The file is 240 KB
+ * and local, so the block period is never actually waited out.
+ */
+@font-face {
+  font-family: "Orrery Script";
+  src: url("../assets/fonts/WindSong-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
 }
 
 * {
@@ -354,7 +383,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
   padding: 48px 16px 24px;
   text-align: center;
 }
@@ -367,11 +396,18 @@ body {
   color: var(--ink);
 }
 
+/* Script, not serif: the line is a translation of the tagline, and a hand-cut
+   face marks it as voice rather than as information. No letterspacing - a
+   script face's letters are joined by design, and tracking pulls them apart
+   into separate glyphs. */
 .welcome-note {
   margin: 0;
-  max-width: 34rem;
-  font-size: var(--text-meta);
-  line-height: 1.5;
+  max-width: 40rem;
+  font-family: var(--script);
+  font-size: var(--text-display-sub);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.25;
   color: var(--ink-muted);
 }
 

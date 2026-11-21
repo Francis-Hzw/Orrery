@@ -69,7 +69,10 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 --radius 6px  --pad 10px  --gap 10px
 --text 13px  --text-meta 12px  --text-hint 11px  --text-display 22px
 --mono ui-monospace, "Cascadia Mono", Consolas
+--script "Orrery Script"（= 打包进去的 WindSong-Regular.ttf）→ 系统花体仅作资产加载失败的兜底
 ```
+
+字体是**随应用分发**的，不是"引用本机已装的字体"：`src/assets/fonts/WindSong-Regular.ttf`（240KB，OFL 1.1，© 2013 The WindSong Project Authors），`@font-face` 起名 `Orrery Script`，`font-display: block`。理由写在 app.css 的注释里——依赖系统字体不会报错，只会让品牌字在各台机器上悄悄变成别的字。许可文本放在 **`apps/desktop/public/OFL.txt`**（不是 `src/assets/`），因为 Vite 只把 `public/` 原样复制进发布物，而 OFL 要求分发的副本带上许可本身。
 
 `--text-display` 只有一个用处：空状态的标语。加它是因为 4 个字的标语用 13px 会读成正文；除此之外不要拿它当标题字号用。
 
@@ -187,7 +190,7 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 - 只保留"**删掉会让人误读**"的句子：`按字符估算`（否则估算值被当测量值）、删除前的 `会清掉检查点与缓存正文，不可恢复`、`保存会重启 harness`、每个输入框下面的变量名（那是发现自己在配错供应商的唯一线索）。
 - **数字要么测量、要么标估算**；零状态只报数、不解释原因（它区分不了原因）。
-- 屏幕上**不留英文**（`Thought for …` 这类出厂文案就是因此被换掉的）。
+- 屏幕上**不留英文**（`Thought for …` 这类出厂文案就是因此被换掉的）。**唯一例外是刻意的**：空状态副行是主标语的英文译文，用花体（`--script`）排，读作"声音"而不是"信息"。规则针对的是**没人选择的出厂文案**，不是设计选择的译文——别把它当残留清掉。
 - 220px 的栏里不写从句。状态块要能被竖着扫，而不是读成一段话。
 
 ---
@@ -231,7 +234,8 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 ## 10. 别做的事
 
 - **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
-- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 26 个文件（25 个 TS/TSX + 一个 `app.css`）、一个模块级 store，够了。
+- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 27 个文件（25 个 TS/TSX + `app.css` + 一个打包字体）、一个模块级 store，够了。
+- **字体/图片这类第三方资产：随包分发，不要引用系统安装的东西。** 任何被复制进发布物的资产都必须带上它的许可（字体放 `src/assets/`，许可文本放 `public/`，否则不会进 dist）。
 - 不在 `app.css` 之外写样式，不加新 token；要新颜色先问"它表达状态还是装饰"。
 - 不为了"看起来更满"往栏里加解释性句子（§7）。
 - 对话气泡、输入框、会话头、空状态标语**都已经是我们的了**（`Conversation.tsx` / `Welcome.tsx`）。

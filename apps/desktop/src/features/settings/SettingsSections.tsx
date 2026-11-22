@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import { X } from "lucide-react"
 import type { ProviderSummary } from "@orrery/shared"
 import { pickFolder } from "../../lib/settings"
-import { useSettings } from "../../lib/useSettings"
-import type { BootInfo } from "../../lib/boot"
+import type { SettingsState } from "../../lib/useSettings"
 
+/** Which of the two editable sections is open. */
 export type SettingsSection = "workspace" | "model"
 
 /**
@@ -17,10 +18,16 @@ export type SettingsSection = "workspace" | "model"
  * screenshot, so that someone can see again something they never needed to see
  * twice; an address can carry a key in its query string, which is the same
  * problem in a form nobody worries about.
+ *
+ * Split in two: `SettingsSummaries` stays in the rail and only ever reports,
+ * `SettingsForm` opens in a popover and only ever changes. They take the same
+ * `settings` object from their parent rather than each calling `useSettings`,
+ * because two fetches of the same pair is how the summary and the form end up
+ * disagreeing about which vendor is selected.
  */
-export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open: SettingsSection | null; onOpen: (section: SettingsSection | null) => void }) {
-  const settings = useSettings(boot)
 
+/** The rail's read-only half: what is in effect right now. */
+export function SettingsSummaries({ settings }: { settings: SettingsState }) {
   if (!settings.supported) {
     return (
       <section className="panel">
@@ -42,84 +49,100 @@ export function SettingsSections({ boot, open, onOpen }: { boot: BootInfo; open:
 
   return (
     <>
-      {open === "workspace" ? (
-        <WorkspaceSection
-          current={view.workspace}
-          busy={settings.busy}
-          failure={settings.failure}
-          onSave={async (workspace) => {
-            const ok = await settings.save({ workspace })
-            if (ok) onOpen(null)
-          }}
-          onCancel={() => onOpen(null)}
-        />
-      ) : (
-        <section className="panel">
-          <div className="panel-head">
-            <span className="panel-title">工作区</span>
-            <button type="button" className="btn btn-ghost" onClick={() => onOpen("workspace")}>
-              更改
-            </button>
-          </div>
-          <dl className="kv">
-            <dt>目录</dt>
-            <dd className="kv-path" title={view.workspace}>
-              {view.workspace}
-            </dd>
-          </dl>
-        </section>
-      )}
+      <section className="panel">
+        <div className="panel-head">
+          <span className="panel-title">工作区</span>
+        </div>
+        <dl className="kv">
+          <dt>目录</dt>
+          <dd className="kv-path" title={view.workspace}>
+            {view.workspace}
+          </dd>
+        </dl>
+      </section>
 
-      {open === "model" ? (
-        <ModelSection
-          providers={providers}
-          active={active}
-          envKeys={view.envKeys}
-          busy={settings.busy}
-          failure={settings.failure}
-          onSave={async (patch) => {
-            const ok = await settings.save(patch)
-            if (ok) onOpen(null)
-          }}
-          onCancel={() => onOpen(null)}
-        />
-      ) : (
-        <section className="panel">
-          <div className="panel-head">
-            <span className="panel-title">设置</span>
-            <button type="button" className="btn btn-ghost" onClick={() => onOpen("model")}>
-              更改
-            </button>
-          </div>
-          <dl className="kv">
-            <dt>供应商</dt>
-            <dd className={active ? undefined : "is-warn"}>{active ? active.label : `${providers.active}（未注册）`}</dd>
-            <dt>模型</dt>
-            <dd>{providers.model}</dd>
-            <dt>工具调用</dt>
-            <dd>{providers.toolCallingDeclared ? "已声明" : "未声明"}</dd>
-          </dl>
-          {active && !view.envKeys.includes(active.keyEnv) ? (
-            <p className="warn">该供应商还没有 key。</p>
-          ) : null}
-        </section>
-      )}
+      <section className="panel">
+        <div className="panel-head">
+          <span className="panel-title">设置</span>
+        </div>
+        <dl className="kv">
+          <dt>供应商</dt>
+          <dd className={active ? undefined : "is-warn"}>{active ? active.label : `${providers.active}（未注册）`}</dd>
+          <dt>模型</dt>
+          <dd>{providers.model}</dd>
+          <dt>工具调用</dt>
+          <dd>{providers.toolCallingDeclared ? "已声明" : "未声明"}</dd>
+        </dl>
+        {active && !view.envKeys.includes(active.keyEnv) ? (
+          <p className="warn">该供应商还没有 key。</p>
+        ) : null}
+      </section>
     </>
   )
 }
 
-function WorkspaceSection({
+/** The editable half, mounted inside a `Popover` by whoever opened it. */
+export function SettingsForm({
+  settings,
+  section,
+  onClose,
+}: {
+  settings: SettingsState
+  section: SettingsSection
+  onClose: () => void
+}) {
+  const { view, providers } = settings
+
+  if (view === null || providers === null) {
+    return (
+      <div className="popover-body">
+        <p className="empty">正在读取…</p>
+      </div>
+    )
+  }
+
+  return section === "workspace" ? (
+    <WorkspaceForm
+      current={view.workspace}
+      busy={settings.busy}
+      failure={settings.failure}
+      onSave={async (workspace) => {
+        if (await settings.save({ workspace })) onClose()
+      }}
+      onClose={onClose}
+    />
+  ) : (
+    <ModelForm
+      providers={providers}
+      active={find(providers.providers, providers.active)}
+      envKeys={view.envKeys}
+      busy={settings.busy}
+      failure={settings.failure}
+      onSave={async (patch) => {
+        if (await settings.save(patch)) onClose()
+      }}
+      onClose={onClose}
+    />
+  )
+}
+
+/**
+ * Both forms open with the current values in the fields and keep the draft to
+ * themselves: closing without saving is the point of 取消, and a draft that
+ * leaked into the store would make "cancelled" mean "applied".
+ */
+function WorkspaceForm({
   current,
   busy,
   failure,
   onSave,
-  onCancel,
+  onClose,
 }: {
   current: string
   busy: boolean
   failure: string | null
   onSave: (workspace: string) => Promise<void>
-  onCancel: () => void
+  onClose: () => void
 }) {
   const [path, setPath] = useState(current)
 
@@ -129,55 +152,58 @@ function WorkspaceSection({
   }
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <span className="panel-title">新建工作区</span>
-      </div>
+    <>
+      <PopoverHead title="新建工作区" onClose={onClose} />
 
-      <div className="field">
-        <label className="field-label" htmlFor="workspace-path">
-          项目文件夹
-        </label>
-        <input
-          id="workspace-path"
-          className="field-input"
-          type="text"
-          value={path}
-          onChange={(event) => setPath(event.target.value)}
-          spellCheck={false}
-        />
-      </div>
+      <div className="popover-body">
+        <div className="field">
+          <label className="field-label" htmlFor="workspace-path">
+            项目文件夹
+          </label>
+          <input
+            id="workspace-path"
+            className="field-input"
+            type="text"
+            value={path}
+            onChange={(event) => setPath(event.target.value)}
+            spellCheck={false}
+          />
+        </div>
 
-      <div className="actions">
-        <button type="button" className="btn btn-ghost" onClick={() => void choose()}>
-          选择文件夹
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy || path.trim() === current}
-          onClick={() => void onSave(path.trim())}
-        >
-          {busy ? "保存中…" : "保存并重启"}
-        </button>
-        <button type="button" className="btn" onClick={onCancel}>
-          取消
-        </button>
-      </div>
+        <div className="actions">
+          <button type="button" className="btn btn-ghost" onClick={() => void choose()}>
+            选择文件夹
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || path.trim() === current}
+            onClick={() => void onSave(path.trim())}
+          >
+            {busy ? "保存中…" : "保存并重启"}
+          </button>
+          {/* 取消 stays as a labelled button even though × and Escape do the
+              same thing: the draft is component state, so leaving is what
+              discards it, and that should be written on a button. */}
+          <button type="button" className="btn" onClick={onClose}>
+            取消
+          </button>
+        </div>
 
-      {failure ? <p className="warn">{failure}</p> : null}
-    </section>
+        {failure ? <p className="warn">{failure}</p> : null}
+      </div>
+    </>
   )
 }
 
-function ModelSection({
+function ModelForm({
   providers,
   active,
   envKeys,
   busy,
   failure,
   onSave,
-  onCancel,
+  onClose,
 }: {
   providers: { active: string; model: string; toolCallingDeclared: boolean; providers: ProviderSummary[] }
   active: ProviderSummary | undefined
@@ -185,7 +211,7 @@ function ModelSection({
   busy: boolean
   failure: string | null
   onSave: (patch: { envSet?: Record<string, string>; envClear?: string[] }) => Promise<void>
-  onCancel: () => void
+  onClose: () => void
 }) {
   const [provider, setProvider] = useState(providers.active)
   const [apiKey, setApiKey] = useState("")
@@ -218,108 +244,124 @@ function ModelSection({
   }
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <span className="panel-title">设置</span>
-      </div>
+    <>
+      <PopoverHead title="设置" onClose={onClose} />
 
-      <div className="field">
-        <label className="field-label" htmlFor="provider">
-          供应商
-        </label>
-        <select
-          id="provider"
-          className="field-input"
-          value={provider}
-          onChange={(event) => {
-            setProvider(event.target.value)
-            setApiKey("")
-          }}
-        >
-          {providers.providers.map((entry) => (
-            <option key={entry.id} value={entry.id}>
-              {entry.label}（默认 {entry.defaultModel}）
-            </option>
-          ))}
-          {!draft ? <option value={provider}>{`${provider}（未注册）`}</option> : null}
-        </select>
-      </div>
+      <div className="popover-body">
+        <div className="field">
+          <label className="field-label" htmlFor="provider">
+            供应商
+          </label>
+          <select
+            id="provider"
+            className="field-input"
+            value={provider}
+            onChange={(event) => {
+              setProvider(event.target.value)
+              setApiKey("")
+            }}
+          >
+            {providers.providers.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.label}（默认 {entry.defaultModel}）
+              </option>
+            ))}
+            {!draft ? <option value={provider}>{`${provider}（未注册）`}</option> : null}
+          </select>
+        </div>
 
-      {draft ? (
-        <>
-          <div className="field">
-            <label className="field-label" htmlFor="api-key">
-              {`${draft.label} API key`}
-            </label>
-            <input
-              id="api-key"
-              className="field-input"
-              type="password"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              placeholder={keyStored ? "留空不修改" : "粘贴 key"}
-              spellCheck={false}
-              autoComplete="off"
-            />
-            <span className="field-env">{draft.keyEnv}</span>
-          </div>
-
-          {draft.baseUrlEnv ? (
+        {draft ? (
+          <>
             <div className="field">
-              <label className="field-label" htmlFor="base-url">
-                接口地址（可选）
+              <label className="field-label" htmlFor="api-key">
+                {`${draft.label} API key`}
               </label>
               <input
-                id="base-url"
+                id="api-key"
                 className="field-input"
-                type="text"
-                value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
-                placeholder="留空不修改"
+                type="password"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder={keyStored ? "留空不修改" : "粘贴 key"}
                 spellCheck={false}
+                autoComplete="off"
               />
-              <span className="field-env">{draft.baseUrlEnv}</span>
+              <span className="field-env">{draft.keyEnv}</span>
             </div>
-          ) : null}
-        </>
-      ) : (
-        <p className="warn">该供应商未注册，无法写 key。</p>
-      )}
 
-      <div className="field">
-        <label className="field-label" htmlFor="model-id">
-          模型 id
+            {draft.baseUrlEnv ? (
+              <div className="field">
+                <label className="field-label" htmlFor="base-url">
+                  接口地址（可选）
+                </label>
+                <input
+                  id="base-url"
+                  className="field-input"
+                  type="text"
+                  value={baseUrl}
+                  onChange={(event) => setBaseUrl(event.target.value)}
+                  placeholder="留空不修改"
+                  spellCheck={false}
+                />
+                <span className="field-env">{draft.baseUrlEnv}</span>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <p className="warn">该供应商未注册，无法写 key。</p>
+        )}
+
+        <div className="field">
+          <label className="field-label" htmlFor="model-id">
+            模型 id
+          </label>
+          <input
+            id="model-id"
+            className="field-input"
+            type="text"
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            placeholder={draft ? `默认 ${draft.defaultModel}` : "模型 id"}
+            spellCheck={false}
+          />
+          <span className="field-env">ORRERY_MODEL</span>
+        </div>
+
+        <label className="check">
+          <input type="checkbox" checked={toolCalling} onChange={(event) => setToolCalling(event.target.checked)} />
+          <span>该接口支持工具调用</span>
         </label>
-        <input
-          id="model-id"
-          className="field-input"
-          type="text"
-          value={model}
-          onChange={(event) => setModel(event.target.value)}
-          placeholder={draft ? `默认 ${draft.defaultModel}` : "模型 id"}
-          spellCheck={false}
-        />
-        <span className="field-env">ORRERY_MODEL</span>
+
+        <p className="note">保存会重启 harness。</p>
+
+        <div className="actions">
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
+            {busy ? "保存并重启…" : "保存并重启"}
+          </button>
+          <button type="button" className="btn" onClick={onClose}>
+            取消
+          </button>
+        </div>
+
+        {failure ? <p className="warn">{failure}</p> : null}
       </div>
+    </>
+  )
+}
 
-      <label className="check">
-        <input type="checkbox" checked={toolCalling} onChange={(event) => setToolCalling(event.target.checked)} />
-        <span>该接口支持工具调用</span>
-      </label>
-
-      <p className="note">保存会重启 harness。</p>
-
-      <div className="actions">
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
-          {busy ? "保存并重启…" : "保存并重启"}
-        </button>
-        <button type="button" className="btn" onClick={onCancel}>
-          取消
-        </button>
-      </div>
-
-      {failure ? <p className="warn">{failure}</p> : null}
-    </section>
+/**
+ * The popover's own title row. Closing has two ways in - this button and
+ * Escape or any click outside - because a floating panel that can only be
+ * closed by finding its one small × is a panel the user learns to distrust.
+ */
+function PopoverHead({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <div className="popover-head">
+      <span className="popover-title">{title}</span>
+      <button type="button" className="popover-close" aria-label={`关闭${title}`} onClick={onClose}>
+        <X size={14} aria-hidden="true" />
+      </button>
+    </div>
   )
 }
 

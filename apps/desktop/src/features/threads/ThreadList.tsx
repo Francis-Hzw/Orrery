@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
+import { ChevronDown, ChevronRight, X } from "lucide-react"
 import type { ThreadSummary } from "@orrery/shared"
 import { deleteThread, fetchThreads } from "../../lib/threads"
 import { when } from "../../lib/format"
@@ -158,7 +159,7 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
                 onClick={() => setOpenKey(open ? null : group.key)}
               >
                 <span className="workspace-caret" aria-hidden="true">
-                  {open ? "▾" : "▸"}
+                  {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </span>
                 <span className="workspace-name">{group.label}</span>
                 <span className="workspace-count">{group.threads.length}</span>
@@ -212,7 +213,7 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
                             title="删除这个会话"
                             onClick={() => setConfirming(thread.threadId)}
                           >
-                            ×
+                            <X size={14} aria-hidden="true" />
                           </button>
                         </>
                       )}

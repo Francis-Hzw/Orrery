@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react"
 import { CopilotChat, CopilotChatAssistantMessage, CopilotChatToolCallsView, CopilotChatUserMessage } from "@copilotkit/react-core/v2"
+import { Send, Square } from "lucide-react"
 import type {
   CopilotChatAssistantMessageProps,
   CopilotChatInputProps,
@@ -135,7 +136,7 @@ function ChatComposer(props: CopilotChatInputProps) {
       />
       {running ? (
         <button type="button" className="chat-stop" aria-label="停止" title="停止" onClick={() => props.onStop?.()}>
-          ■
+          <Square size={11} fill="currentColor" strokeWidth={0} aria-hidden="true" />
         </button>
       ) : (
         <button
@@ -146,7 +147,7 @@ function ChatComposer(props: CopilotChatInputProps) {
           disabled={value.trim().length === 0}
           onClick={submit}
         >
-          ↑
+          <Send size={15} strokeWidth={2.2} aria-hidden="true" />
         </button>
       )}
     </div>

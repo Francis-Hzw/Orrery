@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import {
   assertUsableModel,
+  declaredToolCalling,
   providerIds,
   providerSummaries,
   registerProvider,
@@ -234,5 +235,119 @@ describe("the shipped OpenAI-compatible provider", () => {
     // global table would reject it here, which is the mistake the registry
     // exists to remove.
     expect(() => readModelConfig({ ...base, ORRERY_MODEL: "deepseek-chat" })).not.toThrow()
+  })
+})
+
+describe("the domestic vendors", () => {
+  const vendors = ["moonshot", "zai", "dashscope", "ark", "qianfan", "minimax"] as const
+
+  it("register every one, with a credential name of its own", () => {
+    const ids = providerIds()
+    for (const id of vendors) expect(ids).toContain(id)
+
+    // Two vendors sharing a variable would share a key silently, and one of
+    // them would answer with the other's credential. Scoped to the real
+    // catalogue: earlier tests in this file register several fake vendors that
+    // all share FAKE_API_KEY on purpose, and counting them would have made this
+    // assertion fail on the test harness rather than on the code.
+    const registered = [...vendors, "deepseek", "openai"]
+    const summaries = providerSummaries().filter((entry) => registered.includes(entry.id))
+    const keys = summaries.map((entry) => entry.keyEnv)
+    expect(new Set(keys).size).toBe(registered.length)
+    expect(summaries).toHaveLength(registered.length)
+
+    // The panel writes the endpoint into this name; a missing one means the
+    // field has nowhere to go and the vendor looks unconfigurable.
+    for (const id of vendors) {
+      const entry = summaries.find((candidate) => candidate.id === id)
+      expect(entry?.baseUrlEnv).toEqual(expect.any(String))
+      expect(entry?.defaultModel).toEqual(expect.any(String))
+    }
+  })
+
+  /*
+   * The one test that decides whether picking this vendor in the panel gives a
+   * working app or a startup refusal. `capabilities` is asked of the built
+   * instance, so this exercises the whole chain - build, the adapter's own
+   * profile lookup coming back empty for a vendor the SDK does not know, and
+   * the documented-prefix fallback - rather than checking a list against itself.
+   *
+   * A dummy key is safe here: constructing a client performs no request.
+   */
+  it("starts on its own defaults, including every panel seat", () => {
+    for (const id of vendors) {
+      const provider = resolveProvider(id)
+
+      for (const model of [provider.defaultModel, provider.defaultAggregator, ...provider.defaultReferences]) {
+        const built = provider.build(config({ provider: id, model }))
+        expect(provider.capabilities(built).toolCalling).toBe(true)
+      }
+    }
+  })
+
+  it("refuses an unverified id as lead, and still allows it as a panel seat", () => {
+    // The asymmetry is the design, not an oversight, and it is what makes a
+    // narrow `toolCallingModels` list safe to ship: a vendor whose documentation
+    // nobody read cannot become the agent that drives tools, but it can still
+    // sit in the panel, where a model only ever answers text.
+    const provider = resolveProvider("zai")
+    const built = provider.build(config({ provider: "zai", model: "glm-4.5-air" }))
+
+    expect(provider.capabilities(built).toolCalling).toBeNull()
+    expect(() => createChatModel(config({ provider: "zai", model: "glm-4.5-air" }))).toThrow(ModelCannotDriveTools)
+
+    const lineup = readMoaLineup({ ORRERY_PROVIDER: "zai", ZAI_API_KEY: "k", ORRERY_MOA_REFERENCES: "glm-4.5-air" })
+    expect(lineup?.references.map((role) => role.config.model)).toEqual(["glm-4.5-air"])
+  })
+
+  it("lets the adapter's own answer win over the declared list", () => {
+    // `gpt-4.1-mini` is in no `toolCallingModels` array; the OpenAI client
+    // publishes a profile for it. If the declared table ever overrode a
+    // measured answer, a vendor could talk its way into a capability its
+    // endpoint does not have.
+    const provider = resolveProvider("openai")
+    const built = provider.build(config({ provider: "openai", model: "gpt-4.1-mini" }))
+
+    expect(provider.capabilities(built).toolCalling).toBe(true)
+  })
+
+  /*
+   * The ordering rule stated directly, because the test above cannot reach it:
+   * `openaiCompatible` has no declared list at all, so swapping the two branches
+   * would leave it passing while the domestic vendors changed behaviour.
+   */
+  it("reads the adapter first and the vendor list second", () => {
+    // Measured "cannot" stays "cannot" even when the vendor's documentation
+    // table covers the id - a list must not upgrade what the client reports.
+    const refuses = { model: "glm-5.3", profile: { toolCalling: false } } as unknown as BaseChatModel
+    expect(declaredToolCalling(refuses, ["glm-5.3"])).toBe(false)
+
+    // Measured "can" stays "can" the same way.
+    const agrees = { model: "glm-5.3", profile: { toolCalling: true } } as unknown as BaseChatModel
+    expect(declaredToolCalling(agrees, ["qwen"])).toBe(true)
+
+    // Nothing published, id documented: the list answers.
+    const silent = { model: "glm-5.3", profile: {} } as unknown as BaseChatModel
+    expect(declaredToolCalling(silent, ["glm-5.3"])).toBe(true)
+
+    // Nothing published, id not documented: null, which is a refusal by name -
+    // not a guess, and not a silent "can".
+    expect(declaredToolCalling({ model: "glm-4.5-air" } as unknown as BaseChatModel, ["glm-5.3"])).toBeNull()
+  })
+
+  it("rejects the ids their vendors retired", () => {
+    // Not a style preference: these still resolve in the SDK's tables, so they
+    // construct happily and fail mid-request.
+    expect(() => assertUsableModel(resolveProvider("minimax"), "MiniMax-M2.5", "ORRERY_MODEL")).toThrow(/retired/)
+    expect(() => assertUsableModel(resolveProvider("moonshot"), "moonshot-v1-8k", "ORRERY_MODEL")).toThrow(/retired/)
+  })
+
+  it("keeps a region-bound vendor reachable on its other host", () => {
+    const provider = resolveProvider("minimax")
+
+    expect(readModelConfig({ ORRERY_PROVIDER: "minimax", MINIMAX_API_KEY: "k", MINIMAX_BASE_URL: "https://api.minimax.io/v1" })).toMatchObject({
+      baseURL: "https://api.minimax.io/v1",
+    })
+    expect(readModelConfig({ ORRERY_PROVIDER: "minimax", MINIMAX_API_KEY: "k" }).baseURL).toBe(provider.defaultBaseUrl)
   })
 })

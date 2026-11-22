@@ -40,6 +40,36 @@ function profileToolCalling(model: BaseChatModel): boolean | null {
 }
 
 /**
+ * The tool-calling answer for a vendor whose model ids the SDK has never heard
+ * of - which is every one of them below `openaiCompatible`.
+ *
+ * `profileToolCalling` returns `null` for `glm-5.3` or `qwen4-max` because the
+ * OpenAI client only publishes a table for OpenAI's own catalogue, and `null`
+ * is refused at startup. That refusal is the right default for an anonymous
+ * gateway; it is wrong for a vendor whose documentation states tool support for
+ * the ids it ships, because then the app would refuse its own defaults.
+ *
+ * So the order is: **what the adapter measured wins**, then the vendor's
+ * documented ids (prefix-matched, because these vendors add dated variants under
+ * the same family name), then `null` - unknown stays unknown and stays refused,
+ * with the one line that overrides it.
+ *
+ * The list is deliberately narrow. It contains only ids whose tool support was
+ * read from that vendor's own documentation, not "everything starting with glm",
+ * because a family name covering an unverified member would turn a documented
+ * fact into a guess at the far end.
+ */
+export function declaredToolCalling(model: BaseChatModel, declared: readonly string[]): boolean | null {
+  const measured = profileToolCalling(model)
+  if (measured !== null) return measured
+
+  const id = (model as { model?: string }).model ?? ""
+  if (id.length === 0) return null
+
+  return declared.some((prefix) => id.startsWith(prefix)) ? true : null
+}
+
+/**
  * The neutral per-model settings. `provider` is part of the identity because the
  * MoA panel hands these around as values: a role that lost its provider would
  * silently answer from a different vendor than the one configured.
@@ -81,6 +111,11 @@ export interface ProviderProfile {
    * will not fail to construct, it will fail mid-request.
    */
   retiredModels: string[]
+  /**
+   * Id prefixes this vendor documents as supporting tool calling, used only
+   * when the adapter itself has nothing to say. See `declaredToolCalling`.
+   */
+  toolCallingModels?: readonly string[]
   /**
    * Asked of the built instance, so the answer comes from the adapter that will
    * serve the request rather than from a table someone forgot to update.
@@ -158,9 +193,211 @@ const openaiCompatible: ProviderProfile = {
   },
 }
 
+/**
+ * The shape shared by every vendor that speaks the OpenAI chat-completions
+ * protocol from its own fixed endpoint - which is all of the Chinese ones.
+ *
+ * A factory rather than six copies because the only difference between them is
+ * data: the credential's variable, the endpoint, the catalogue, and which ids
+ * are documented to take tools. `build` is the same eleven lines each time, and
+ * four copies of a constructor is four places to forget a `timeout`.
+ *
+ * The endpoint is a **default, not a constant**: `baseUrlEnv` lets an operator
+ * point a vendor at its other region (MiniMax has two documented hosts, Ark has
+ * a workspace-scoped form). The rule that keeps `consult_panel` at `read` risk
+ * still holds - the address is read once at startup from the environment the
+ * shell was given, never from a tool argument or a MoA list.
+ */
+interface OpenAiVendor {
+  id: string
+  label: string
+  keyEnv: string
+  baseUrlEnv: string
+  defaultBaseUrl: string
+  defaultModel: string
+  defaultReferences: string[]
+  defaultAggregator: string
+  toolCallingModels: readonly string[]
+  retiredModels: string[]
+}
+
+function openAiVendor(vendor: OpenAiVendor): ProviderProfile {
+  return {
+    ...vendor,
+    capabilities: (model) => ({ toolCalling: declaredToolCalling(model, vendor.toolCallingModels) }),
+    build(config) {
+      return new ChatOpenAI({
+        model: config.model,
+        apiKey: config.apiKey,
+        ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
+        ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
+        timeout: config.timeoutMs,
+        maxRetries: config.maxRetries,
+        streaming: true,
+      })
+    },
+  }
+}
+
+/*
+ * Every value below was read from the vendor's own documentation and re-checked
+ * against the page it came from, and every `defaultBaseUrl` was probed with an
+ * invalid key: a real endpoint answers with its own authentication error, and
+ * that is the only kind of proof this file can get without a paid key per
+ * vendor. The doc URL is recorded per vendor so the next person can re-check
+ * instead of re-guessing. Model catalogues here move every few months - when
+ * you edit one, re-run the probe, do not trust the comment.
+ */
+
+/** https://platform.kimi.com/docs/api/overview.md + /docs/models.md */
+const moonshot = openAiVendor({
+  id: "moonshot",
+  label: "Moonshot (Kimi)",
+  keyEnv: "MOONSHOT_API_KEY",
+  baseUrlEnv: "MOONSHOT_BASE_URL",
+  defaultBaseUrl: "https://api.moonshot.cn/v1",
+  defaultModel: "kimi-k3.1-pro",
+  // The catalogue is three models deep, and the cheap tier is gone: the
+  // `moonshot-v1-*` and `kimi-k2-*` families are listed as 已下线 and the K2.7
+  // code models stop serving new accounts in 2026-12. `highspeed` is a faster
+  // route to the same flagship, not a cheaper one.
+  defaultReferences: ["kimi-k3", "kimi-k3.1-pro-highspeed"],
+  defaultAggregator: "kimi-k3.1-pro",
+  toolCallingModels: ["kimi-k3"],
+  retiredModels: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-k2.6", "kimi-latest"],
+})
+
+/** https://docs.z.ai/api-reference/introduction.md + /guides/overview/overview.md */
+const zai = openAiVendor({
+  id: "zai",
+  label: "智谱 Z.ai (GLM)",
+  keyEnv: "ZAI_API_KEY",
+  baseUrlEnv: "ZAI_BASE_URL",
+  // Z.ai's own docs give this as the general endpoint; open.bigmodel.cn is the
+  // older host and still appears in third-party examples, which is exactly the
+  // kind of near-miss worth naming the source for.
+  defaultBaseUrl: "https://api.z.ai/api/paas/v4",
+  defaultModel: "glm-5.3",
+  defaultReferences: ["glm-5.3-flash", "glm-5.3-flashx"],
+  defaultAggregator: "glm-5.3",
+  // Only the 5.3 family is documented as supporting function calling in the
+  // pages read here. Earlier GLMs very likely do, but "likely" is what the
+  // `null` branch and ORRERY_MODEL_TOOL_CALLING exist for.
+  toolCallingModels: ["glm-5.3"],
+  retiredModels: [],
+})
+
+/** https://help.aliyun.com/zh/model-studio/text-generation-model + /en/model-studio/compatibility-of-openai-with-dashscope */
+const dashscope = openAiVendor({
+  id: "dashscope",
+  label: "阿里云百炼 (Qwen)",
+  keyEnv: "DASHSCOPE_API_KEY",
+  baseUrlEnv: "DASHSCOPE_BASE_URL",
+  // The compatibility page now documents a workspace-scoped host
+  // (`https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`)
+  // and states that the original `dashscope.aliyuncs.com` domain still works.
+  // The shared host is the one default that does not require the operator to
+  // paste a workspace id into an endpoint; the env override covers the other.
+  defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  defaultModel: "qwen3.7-plus",
+  // 均衡之选 as the working default, 成本优先 as a reference, 效果优先 merging.
+  // `qwen3-coder-flash` still supports tools but sits under 旧版模型, and the
+  // Qwen-Coder page now recommends a general model over it - so it is not the
+  // default here even though the name is tempting for a coding agent.
+  defaultReferences: ["qwen3.8-flash", "qwen3-coder-flash"],
+  defaultAggregator: "qwen4-max",
+  toolCallingModels: ["qwen4-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3-coder-flash"],
+  retiredModels: [],
+})
+
+/** https://docs.volcengine.com/docs/ark/model-list + /docs/ark/function-calling */
+const ark = openAiVendor({
+  id: "ark",
+  label: "火山方舟 (豆包)",
+  keyEnv: "ARK_API_KEY",
+  baseUrlEnv: "ARK_BASE_URL",
+  defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+  // Ark names carry release dates (`doubao-seed-2-1-pro-260915`), so the ids
+  // below age faster than the rest of this file. The 2-0 family is marked
+  // 即将下线 but still serves, which is why it is NOT in `retiredModels`:
+  // that list is a startup refusal, and refusing a working model would be
+  // worse than the doc's own warning.
+  defaultModel: "doubao-seed-evolving",
+  defaultReferences: ["doubao-seed-2-1-lite-260915", "doubao-seed-2-1-turbo-260628"],
+  defaultAggregator: "doubao-seed-2-1-pro-260915",
+  toolCallingModels: ["doubao-seed-evolving", "doubao-seed-2-1"],
+  retiredModels: [],
+})
+
+/** https://cloud.baidu.com/doc/qianfan-docs/s/7m95lyy43 (模型列表) + /s/Mm8r1mejk */
+const qianfan = openAiVendor({
+  id: "qianfan",
+  label: "百度千帆 (ERNIE)",
+  // Qianfan's docs never name an environment variable for the key - they put a
+  // literal `api_key="your_APIKey"` in every example. This name is ours, chosen
+  // to match the pattern the rest of the registry uses, and it is documented
+  // here rather than implied.
+  keyEnv: "QIANFAN_API_KEY",
+  baseUrlEnv: "QIANFAN_BASE_URL",
+  defaultBaseUrl: "https://qianfan.baidubce.com/v2",
+  defaultModel: "ernie-5.1",
+  defaultReferences: ["ernie-light-dt-1.0", "ernie-5.1"],
+  defaultAggregator: "ernie-5.5-flash-preview",
+  // Exactly the three ids the function-calling page lists under 支持模型范围.
+  // `ernie-3.5-8k` and friends still appear in stale quickstarts but are absent
+  // from the model list, so they are not claimed here.
+  toolCallingModels: ["ernie-5.1", "ernie-5.5-flash-preview", "ernie-light-dt-1.0"],
+  retiredModels: [],
+})
+
+/** https://platform.minimax.io/docs/faq/models.md + /docs/api-reference/text-openai-api */
+const minimax = openAiVendor({
+  id: "minimax",
+  label: "MiniMax",
+  keyEnv: "MINIMAX_API_KEY",
+  baseUrlEnv: "MINIMAX_BASE_URL",
+  /*
+   * Two documented regions: `api.minimax.io/v1` (international) and
+   * `api.minimax.cn/v1` (mainland). The mainland host is the default for a
+   * Chinese-market app, and the key is region-bound, so switching host means
+   * switching key - which is what MINIMAX_BASE_URL is for.
+   *
+   * NOT probed. Both API hosts failed the TLS handshake from the machine this
+   * was written on (curl exit 35, no DNS answer), while the documentation host
+   * returned 200. So the endpoint here rests on the docs alone; on a network
+   * that can reach them, re-run the invalid-key probe before trusting it.
+   */
+  defaultBaseUrl: "https://api.minimax.cn/v1",
+  defaultModel: "MiniMax-M3.1-Flash",
+  // The catalogue is two models wide - M2.x, M2.1 and M2 were all retired on
+  // 2026-11-18 - so there is no cheap third seat. One reference plus the
+  // aggregator is the honest panel, not an invented three.
+  defaultReferences: ["MiniMax-M3"],
+  defaultAggregator: "MiniMax-M3.1-Flash",
+  toolCallingModels: ["MiniMax-M3"],
+  // The seven ids under the retirement notice, copied from the page rather
+  // than from the family name: `MiniMax-Text-01` is absent from both the
+  // available and the retired tables, so it is not claimed here either way.
+  retiredModels: [
+    "MiniMax-M2",
+    "MiniMax-M2.1",
+    "MiniMax-M2.1-highspeed",
+    "MiniMax-M2.5",
+    "MiniMax-M2.5-highspeed",
+    "MiniMax-M2.7",
+    "MiniMax-M2.7-highspeed",
+  ],
+})
+
 const registry = new Map<string, ProviderProfile>([
   [deepseek.id, deepseek],
   [openaiCompatible.id, openaiCompatible],
+  [moonshot.id, moonshot],
+  [zai.id, zai],
+  [dashscope.id, dashscope],
+  [ark.id, ark],
+  [qianfan.id, qianfan],
+  [minimax.id, minimax],
 ])
 const DEFAULT_PROVIDER = deepseek.id
 

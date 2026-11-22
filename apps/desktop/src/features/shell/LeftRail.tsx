@@ -1,7 +1,7 @@
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import { SettingsForm, SettingsSummaries, type SettingsSection } from "../settings/SettingsSections"
-import { Popover } from "./Popover"
+import { Dialog } from "./Dialog"
 import { ThreadList } from "../threads/ThreadList"
 import { CheckpointTimeline } from "../threads/CheckpointTimeline"
 import { useRunNonce } from "../../lib/useRunNonce"
@@ -13,14 +13,11 @@ import type { BootInfo } from "../../lib/boot"
  * exist, and where this one has been.
  *
  * Three entry points: start a task, choose the folder it works in, or configure
- * the model that answers. The last two open a popover anchored to the button
- * that was pressed - the panel appears under the control, so the connection
- * between the click and what it changed stays visible, and the rail itself
- * keeps showing the current values rather than swapping them out for a form.
- *
- * It is not a modal: the conversation stays readable and the rail stays
- * readable behind it, and nothing needs to be dismissed before something else
- * can be looked at.
+ * the model that answers. The last two open a small window in the middle of the
+ * screen over a dimmed app. The rail keeps showing what is currently in effect
+ * while the window edits it, so the value being changed stays on screen rather
+ * than being swapped out for a form - and the dimming says the panel wants an
+ * answer before the rest of the app continues.
  *
  * `useSettings` is called here, once, and handed to both halves. Two calls
  * would be two fetches of the settings file and the running harness, which is
@@ -31,18 +28,12 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
   const settings = useSettings(boot)
   const runNonce = useRunNonce()
   const [open, setOpen] = useState<SettingsSection | null>(null)
-  const workspaceRef = useRef<HTMLButtonElement | null>(null)
-  const modelRef = useRef<HTMLButtonElement | null>(null)
 
   const close = (): void => setOpen(null)
 
   function toggle(section: SettingsSection) {
     setOpen((current) => (current === section ? null : section))
   }
-
-  // Which button the panel belongs to. Read from the ref during render, which
-  // is safe here because both buttons are mounted before either can be clicked.
-  const anchor = open === "workspace" ? workspaceRef.current : open === "model" ? modelRef.current : null
 
   return (
     <nav className="rail rail-left" aria-label="主导航">
@@ -59,10 +50,8 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
             新任务
           </button>
           <button
-            ref={workspaceRef}
             type="button"
             className="nav-item"
-            aria-current={open === "workspace"}
             aria-haspopup="dialog"
             aria-expanded={open === "workspace"}
             disabled={!settings.supported}
@@ -72,10 +61,8 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
             新建工作区
           </button>
           <button
-            ref={modelRef}
             type="button"
             className="nav-item"
-            aria-current={open === "model"}
             aria-haspopup="dialog"
             aria-expanded={open === "model"}
             disabled={!settings.supported}
@@ -95,10 +82,10 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
         <CheckpointTimeline boot={boot} threadId={chat.threadId} runNonce={runNonce} />
       ) : null}
 
-      {open !== null && anchor !== null ? (
-        <Popover label={open === "workspace" ? "新建工作区" : "设置"} anchor={anchor} onClose={close}>
+      {open !== null ? (
+        <Dialog label={open === "workspace" ? "新建工作区" : "设置"} onClose={close}>
           <SettingsForm settings={settings} section={open} onClose={close} />
-        </Popover>
+        </Dialog>
       ) : null}
     </nav>
   )

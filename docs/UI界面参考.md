@@ -34,8 +34,8 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `src/features/chat/Welcome.tsx` | 空状态两行都是品牌语（「拨动星轨」/「让我们联结群星」），不承载说明。只接 `welcomeScreen.welcomeMessage`，输入框与建议词条仍由出厂屏渲染 |
 | `src/features/chat/ToolRow.tsx` | 一次工具调用在卡片里的**一行**（`renderToolCalls` 的通配渲染器） |
 | `src/features/chat/ReasoningHeader.tsx` | 只替换思考块的**标题**，不重写折叠逻辑 |
-| `src/features/shell/LeftRail.tsx` | 导航（新任务 / 新建工作区 / 设置）+ 摘要面板 + 会话 + 时间线；**持有 `useSettings` 并把它交给摘要与表单两边**；打开弹层 |
-| `src/features/shell/Popover.tsx` | 锚定式浮层（portal 到 body、Escape / 外部点击关闭、焦点进出、不改模态） |
+| `src/features/shell/LeftRail.tsx` | 导航（新任务 / 新建工作区 / 设置）+ 摘要面板 + 会话 + 时间线；**持有 `useSettings` 并把它交给摘要与表单两边**；打开设置窗口 |
+| `src/features/shell/Dialog.tsx` | 居中小窗口（portal 到 body、遮罩、打开时 `#root` 置 `inert`、Escape / 遮罩 / × 关闭、焦点进出） |
 | `src/features/shell/RightRail.tsx` | 座位板 + 上下文统计 |
 | `src/features/shell/Disclosure.tsx` | 唯一的折叠容器（真 `<details>`），刷新按钮在 `<summary>` 里 |
 | `src/features/threads/ThreadList.tsx` | 会话导航，**两级**：工作区行 → 点开才列该工作区的会话；行内删除确认 |
@@ -180,23 +180,23 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 对 UI 的含义：`args` 可能为空是**有信息量的**——它只在该工具真的不带参数时为空。所以 `ToolRow` 的做法是"没有就不画这一段"，绝不画 `（无参数）`。实测两条恢复路径都带参数回来：拒绝那次 `write_file | path=… content=… createParents=true | DENIED`，批准那次 `shell | command=ls -la … | 完成`。
 
-### 5.9 配置弹层（不是模态）
+### 5.9 配置窗口（模态，居中）
 
-「新建工作区」和「设置」开的是**锚定浮层**：贴在按钮下方、宽 380px、不遮挡对话、背后仍可操作。四条实现约束，每条都对应一个会静默发生的坏结果：
+「新建工作区」和「设置」开的是**屏幕正中的小窗口**，宽 420px、背后压一层 `rgba(0,0,0,.55)` 遮罩，打开期间 `#root` 被置 `inert`。四条实现约束，每条都对应一个会静默发生的坏结果：
 
-- **必须 portal 到 `document.body`。** 左栏是 `overflow: auto` 的滚动列，绝对定位的子元素会被它裁掉；而且 220px 的栏也装不下 Windows 路径那么长的输入框。
-- **焦点进入要用 callback ref，不能在 effect 里读 `ref.current`。** 位置是在 effect 里量出来的，所以第一次渲染时节点还不存在——`ref.current` 恒为 null，弹层开着的却没有焦点，而注释会声称相反。这条是实测抓出来的（`focusedInside: false`），修完为 `true`。
-- **点"打开它的那个按钮"要交给按钮处理。** 否则 outside-click 先关，`toggle` 看到已关闭又把它打开，表现为"按钮失灵"。
-- **dev 模式下这两个按钮是 disabled 的**（`inTauri()` 为 false → 没有 IPC → 配置只读）。所以**在浏览器里根本打不开弹层，任何"我在 vite 页面验证过弹层"的说法都不可信**——要验就得跑打包版：
+- **必须 portal 到 `document.body`。** 两个理由：左栏是 `overflow: auto` 的滚动列会裁掉子元素；更关键的是打开时整个 `#root` 是 inert 的——**对话框若留在 `#root` 里，就会连自己一起被禁掉**，点什么都没反应。
+- **焦点进入用 callback ref，不能在 effect 里读 `ref.current`。** 节点晚一次渲染才存在，effect 里读到的一直是 null，于是"窗口开着但焦点不在里面"，而注释会声称相反。这条是实测抓出来的（`focusedInside: false` → 修完 `true`）。
+- **`inert` 顺手把焦点陷阱做完了。** 背景整棵子树不可聚焦，Tab 就走不出去，因此**不需要**自己写 trap——自己写的 trap 迟早和窗口里实际有什么脱节。卸载时**先摘 `inert` 再还原焦点**：给 inert 子树里的元素 focus 是空操作，键盘用户会失去光标。
+- **dev 模式下这两个按钮是 disabled 的**（`inTauri()` 为 false → 没有 IPC → 配置只读）。所以**在浏览器里根本打不开这个窗口，任何"我在 vite 页面验证过对话框"的说法都不可信**——要验就得跑打包版：
 
   ```bash
   pnpm --filter @orrery/desktop exec tauri build --no-bundle
   cp -r apps/desktop/src-tauri/harness apps/desktop/src-tauri/target/release/   # --no-bundle 不复制资源
   (cd apps/desktop/src-tauri/target/release && WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" ./orrery-desktop.exe &)
-  node scripts/probe-popover.mjs
+  node scripts/probe-dialog.mjs
   ```
 
-  `scripts/probe-popover.mjs` 走 WebView2 CDP，量七件事：锚定位置/视口内/role、取消后草稿是否丢弃、Escape、**开着时再点同一按钮不该重开**、外部点击、焦点是否真的进入弹层。它**不点保存**——`set_settings` 会重启 harness 并改写用户的设置文件。
+  `scripts/probe-dialog.mjs` 走 WebView2 CDP，量：居中（X/Y 偏差 <2px）、在视口内、`role=dialog` + `aria-modal` + 标签、`#root` 的 inert 开时置上关时摘掉、焦点真的进了窗口、遮罩确实接住背后的点击（`elementFromPoint` 返回 backdrop）、取消/Escape/遮罩/× 四条出路各能关闭、取消后草稿不残留。**它先断言基线干净**：新页面不该已经有窗口开着——有一次我连到了上一个残留实例的页面，基线显示"设置窗口已开、焦点在 × 上"，那轮所有数字描述的都是别人家的状态。它**不点保存**：`set_settings` 会重启 harness 并改写用户的设置文件。
 
 ---
 

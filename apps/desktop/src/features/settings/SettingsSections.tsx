@@ -20,7 +20,7 @@ export type SettingsSection = "workspace" | "model"
  * problem in a form nobody worries about.
  *
  * Split in two: `SettingsSummaries` stays in the rail and only ever reports,
- * `SettingsForm` opens in a popover and only ever changes. They take the same
+ * `SettingsForm` opens in a modal window and only ever changes. They take the same
  * `settings` object from their parent rather than each calling `useSettings`,
  * because two fetches of the same pair is how the summary and the form end up
  * disagreeing about which vendor is selected.
@@ -81,7 +81,7 @@ export function SettingsSummaries({ settings }: { settings: SettingsState }) {
   )
 }
 
-/** The editable half, mounted inside a `Popover` by whoever opened it. */
+/** The editable half, mounted inside a `Dialog` by whoever opened it. */
 export function SettingsForm({
   settings,
   section,
@@ -95,7 +95,7 @@ export function SettingsForm({
 
   if (view === null || providers === null) {
     return (
-      <div className="popover-body">
+      <div className="dialog-body">
         <p className="empty">正在读取…</p>
       </div>
     )
@@ -153,9 +153,9 @@ function WorkspaceForm({
 
   return (
     <>
-      <PopoverHead title="新建工作区" onClose={onClose} />
+      <DialogHead title="新建工作区" onClose={onClose} />
 
-      <div className="popover-body">
+      <div className="dialog-body">
         <div className="field">
           <label className="field-label" htmlFor="workspace-path">
             项目文件夹
@@ -245,9 +245,9 @@ function ModelForm({
 
   return (
     <>
-      <PopoverHead title="设置" onClose={onClose} />
+      <DialogHead title="设置" onClose={onClose} />
 
-      <div className="popover-body">
+      <div className="dialog-body">
         <div className="field">
           <label className="field-label" htmlFor="provider">
             供应商
@@ -350,15 +350,15 @@ function ModelForm({
 }
 
 /**
- * The popover's own title row. Closing has two ways in - this button and
- * Escape or any click outside - because a floating panel that can only be
- * closed by finding its one small × is a panel the user learns to distrust.
+ * The dialog's own title row. Closing has two ways in - this button and
+ * Escape or a click on the dimmed area - because a modal that can only be
+ * closed by finding its one small × is a modal the user learns to distrust.
  */
-function PopoverHead({ title, onClose }: { title: string; onClose: () => void }) {
+function DialogHead({ title, onClose }: { title: string; onClose: () => void }) {
   return (
-    <div className="popover-head">
-      <span className="popover-title">{title}</span>
-      <button type="button" className="popover-close" aria-label={`关闭${title}`} onClick={onClose}>
+    <div className="dialog-head">
+      <span className="dialog-title">{title}</span>
+      <button type="button" className="dialog-close" aria-label={`关闭${title}`} onClick={onClose}>
         <X size={14} aria-hidden="true" />
       </button>
     </div>

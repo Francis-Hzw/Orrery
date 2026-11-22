@@ -680,11 +680,8 @@ body {
    Disclosure - the template's <details> pattern, kept as a real element so
    keyboard and screen-reader behaviour comes free.
 
-   The chevron is drawn, not an emoji, and rotates: open/closed is legible
-   before the text is. This holds for the Disclosure chevron only - the carets
-   inside a section (workspace rows, the reasoning block) are lucide SVGs, so
-   there are two chevron systems in the app and this sentence is not a
-   whole-app rule.
+   The chevron is the shared `.caret` (see below): a lucide SVG that rotates,
+   the same one every foldable row in the app uses.
 --------------------------------------------------------------------------- */
 
 .disclosure {
@@ -716,17 +713,29 @@ body {
   display: none;
 }
 
-.disclosure > summary::before {
-  width: 0;
-  height: 0;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  border-left: 5px solid currentColor;
-  content: "";
+/*
+ * One chevron for the whole app: a lucide right-pointing chevron that turns a
+ * quarter turn when its section opens. It was two systems - a border-drawn
+ * triangle on the Disclosure and a swapping ▸/▾ SVG inside the panels - which
+ * read as two different kinds of control that do the same thing.
+ *
+ * Rotation rather than a shape swap, because the mark staying the same while
+ * its angle changes is what makes the state legible before the text is, and it
+ * is the one thing the drawn triangle already did well.
+ *
+ * Two selectors because the state lives in two places: `details[open]` for the
+ * Disclosure (a real element, so keyboard and screen-reader behaviour comes
+ * free), and `aria-expanded` for the rows that are buttons.
+ */
+.caret {
+  display: inline-flex;
+  flex: none;
+  color: var(--ink-faint);
   transition: transform 0.15s ease;
 }
 
-.disclosure[open] > summary::before {
+.disclosure[open] > summary .caret,
+[aria-expanded="true"] .caret {
   transform: rotate(90deg);
 }
 
@@ -981,12 +990,6 @@ body {
 .workspace-row.is-current {
   color: var(--ink);
   font-weight: 600;
-}
-
-.workspace-caret {
-  display: inline-flex;
-  flex: none;
-  color: var(--ink-faint);
 }
 
 /* Paths share long prefixes, so the row shows the tail and hover shows all. */
@@ -1265,6 +1268,10 @@ body {
   .disclosure-body {
     animation: none;
   }
+  /* The angle still says open or closed; only the travel goes. */
+  .caret {
+    transition: none;
+  }
 }
 
 .seat {
@@ -1375,11 +1382,6 @@ body {
 
 .reasoning-label {
   letter-spacing: 0.02em;
-}
-
-.reasoning-caret {
-  display: inline-flex;
-  color: var(--ink-faint);
 }
 
 /* ---------------------------------------------------------------------------

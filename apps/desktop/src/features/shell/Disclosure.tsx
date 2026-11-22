@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { ChevronRight } from "lucide-react"
 
 /**
  * One disclosure for every list in the rails.
@@ -28,6 +29,9 @@ export function Disclosure({
   return (
     <details className="disclosure" {...(open === undefined ? {} : { open })}>
       <summary>
+        <span className="caret" aria-hidden="true">
+          <ChevronRight size={12} />
+        </span>
         {title}
         {count !== undefined && count !== null ? <span className="disclosure-count">{count}</span> : null}
         {onRefresh ? (

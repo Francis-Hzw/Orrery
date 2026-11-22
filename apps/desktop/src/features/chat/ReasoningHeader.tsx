@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 
 /**
  * The header of the model's working-out block.
@@ -41,8 +41,8 @@ export function ReasoningHeader({
     >
       {isStreaming ? <span className="dot dot-running" aria-hidden="true" /> : null}
       <span className="reasoning-label">{isStreaming ? "思考中" : "思考过程"}</span>
-      <span className="reasoning-caret" aria-hidden="true">
-        {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      <span className="caret" aria-hidden="true">
+        <ChevronRight size={12} />
       </span>
     </button>
   )

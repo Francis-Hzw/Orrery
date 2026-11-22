@@ -72,13 +72,32 @@ export interface OffloadReport {
 const DEFAULT_THRESHOLD = 1_500
 const DEFAULT_LIVE_WINDOW = 3
 
+/**
+ * What a message's content is worth *showing to a model or to the store*.
+ *
+ * Structured blocks that are not text are kept as JSON, because a tool result
+ * with an object in it is information the lead cannot recover any other way.
+ * A model's working-out is the one exception: measured on `provider=custom` with
+ * `protocol=anthropic`, a seat's answer arrives as
+ * `[{type:"thinking",…},{type:"text",…}]`, and without this exclusion every
+ * panel answer the lead reads carries a JSON dump of the seat's reasoning in
+ * front of its answer - and the distiller's `parseEntry` fails on the same
+ * string, silently downgrading every index entry to the mechanical summary.
+ *
+ * Reasoning is not part of what another model is being asked to use.
+ */
 export function textContent(content: unknown): string {
   if (typeof content === "string") return content
   if (Array.isArray(content)) {
     return content
-      .map((part) =>
-        typeof part === "string" ? part : ((part as { text?: string }).text ?? JSON.stringify(part)),
-      )
+      .map((part) => {
+        if (typeof part === "string") return part
+
+        const block = part as { type?: unknown; text?: unknown } | null
+        if (block?.type === "thinking" || block?.type === "redacted_thinking") return ""
+
+        return typeof block?.text === "string" ? block.text : JSON.stringify(part)
+      })
       .join("")
   }
   return JSON.stringify(content ?? "")

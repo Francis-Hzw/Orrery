@@ -21,6 +21,7 @@ import {
   createChatModel,
   MissingProviderKey,
   ModelCannotDriveTools,
+  ProviderNeedsConfiguration,
   providerIds,
   readModelConfig,
   readMoaLineup,
@@ -92,6 +93,7 @@ function askHuman(request: ApprovalRequest): ApprovalDecision {
 export type LeadUnavailability =
   | "no-provider-key"
   | "unknown-provider"
+  | "provider-needs-configuration"
   | "model-cannot-drive-tools"
   | "no-context-store"
   | "startup-failed"
@@ -290,6 +292,25 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       }
     }
 
+    if (error instanceof ProviderNeedsConfiguration) {
+      // The 自定义 endpoint case: a profile with nothing to fall back on and a
+      // blank field. It reads as a filled-in configuration that silently used
+      // an SDK default instead - a different vendor, a different model - so it
+      // is refused by variable name, and the message is the fix.
+      log.warn("lead agent disabled: provider needs configuration", { detail: error.message })
+      return {
+        lead: null,
+        leadUnavailable: "provider-needs-configuration",
+        listThreads,
+        durable,
+        checkpoints,
+        messageLog,
+        pendingInterrupts,
+        removeThread,
+        contextStats,
+      }
+    }
+
     log.error("lead agent disabled", { detail: String(error) })
     return {
       lead: null,
@@ -385,6 +406,24 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       return {
         lead: null,
         leadUnavailable: "model-cannot-drive-tools",
+        listThreads,
+        durable,
+        checkpoints,
+        messageLog,
+        pendingInterrupts,
+        removeThread,
+        contextStats,
+      }
+    }
+
+    if (error instanceof ProviderNeedsConfiguration) {
+      // Reachable again here rather than only in the first try, and not by
+      // repetition: this one comes from the panel's own variables, which
+      // `readMoaLineup` reads after the lead's model has already been accepted.
+      log.warn("lead agent disabled: provider needs configuration", { detail: error.message })
+      return {
+        lead: null,
+        leadUnavailable: "provider-needs-configuration",
         listThreads,
         durable,
         checkpoints,

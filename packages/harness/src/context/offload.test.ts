@@ -4,7 +4,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
-import { renderForModel } from "./offload"
+import { renderForModel, textContent } from "./offload"
 import { fileSubject } from "./coverage"
 import { ContextStore } from "./store"
 
@@ -547,5 +547,31 @@ describe("the coverage handed to the write guard", () => {
     ])
 
     expect(report.coverage.has(subject("src/authored.ts"))).toBe(false)
+  })
+})
+
+/**
+ * `textContent` is what the panel hands the lead and what the distiller tries
+ * to parse, so its job is to say what a message *content* is worth showing to a
+ * model - and a model's working-out is not. The array shape below is the one
+ * measured off `provider=custom` + `protocol=anthropic`.
+ */
+describe("textContent", () => {
+  it("keeps the answer out of a seat's reasoning", () => {
+    expect(textContent([{ type: "thinking", thinking: "先想一下" }, { type: "text", text: "9.9 更大" }])).toBe("9.9 更大")
+    expect(textContent([{ type: "redacted_thinking", data: "AQoe2n…" }])).toBe("")
+  })
+
+  it("still shows a structured block that is not reasoning", () => {
+    // The JSON fallback is the point for tool bodies: an object the lead cannot
+    // recover any other way must not be replaced by nothing.
+    expect(textContent([{ type: "json", rows: 3 }])).toBe('{"type":"json","rows":3}')
+    expect(textContent(["a", "b"])).toBe("ab")
+    // Pinned as it behaves, not as it might read better: `content` that is
+    // neither string nor array falls through `JSON.stringify`, so an absent
+    // body comes back as two quote characters. Pre-existing, untouched by the
+    // reasoning exclusion above, and worth knowing before anyone builds a
+    // "nothing to show" branch on `textContent(...) === ""`.
+    expect(textContent(undefined)).toBe('""')
   })
 })

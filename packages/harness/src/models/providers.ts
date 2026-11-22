@@ -1,7 +1,8 @@
+import { ChatAnthropic } from "@langchain/anthropic"
 import { ChatDeepSeek } from "@langchain/deepseek"
 import { ChatOpenAI } from "@langchain/openai"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
-import type { ProviderListResponse, ProviderSummary } from "@orrery/shared"
+import type { ProviderListResponse, ProviderProtocol, ProviderSummary } from "@orrery/shared"
 
 /**
  * A vendor's facts, in one place.
@@ -79,6 +80,16 @@ export interface ModelConfig {
   apiKey: string
   model: string
   baseURL?: string
+  /**
+   * Which dialect to speak to `baseURL`, for the one profile that can speak two.
+   *
+   * Deliberately not derived from the address: `https://api.deepseek.com/v1` and
+   * `https://api.deepseek.com/anthropic` are the same vendor at the same host,
+   * and the difference between them is which request body the far end parses.
+   * A guess from a host name would be wrong for exactly the gateways this
+   * profile exists for, whose paths are whatever an operator named.
+   */
+  protocol?: ProviderProtocol
   maxTokens?: number
   /**
    * Per-request ceiling. Without one the SDK sat on an unreachable host for
@@ -98,6 +109,7 @@ export interface ProviderProfile {
   /** Environment variable holding an override endpoint, if the vendor speaks one. */
   baseUrlEnv?: string
   defaultBaseUrl?: string
+  /** Empty for a profile that cannot name one honestly - see `endpointRequired`. */
   defaultModel: string
   /**
    * Panel defaults, because "two references and a stronger aggregator" is a
@@ -116,6 +128,22 @@ export interface ProviderProfile {
    * when the adapter itself has nothing to say. See `declaredToolCalling`.
    */
   toolCallingModels?: readonly string[]
+  /**
+   * The variable holding the wire dialect, for the one profile that speaks more
+   * than one. Optional because a vendor's dialect is otherwise a fact about it -
+   * Moonshot serves OpenAI chat-completions and nothing else - while `custom`
+   * is a *shape*, and its dialect belongs to whatever the operator pointed it at.
+   */
+  protocolEnv?: string
+  /** Dialects `protocolEnv` accepts; the first is used when the variable is unset. */
+  protocols?: readonly ProviderProtocol[]
+  /**
+   * No compiled-in endpoint and no default model, so blank fields are not
+   * "unchanged" - they are an address the harness will refuse at startup, by
+   * variable name. Kept as data rather than a special case in the form, because
+   * the form otherwise promises 留空不修改 for a field the app cannot start without.
+   */
+  endpointRequired?: boolean
   /**
    * Asked of the built instance, so the answer comes from the adapter that will
    * serve the request rather than from a table someone forgot to update.
@@ -181,6 +209,83 @@ const openaiCompatible: ProviderProfile = {
   capabilities: (model) => ({ toolCalling: profileToolCalling(model) }),
 
   build(config) {
+    return new ChatOpenAI({
+      model: config.model,
+      apiKey: config.apiKey,
+      ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
+      ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
+      timeout: config.timeoutMs,
+      maxRetries: config.maxRetries,
+      streaming: true,
+    })
+  },
+}
+
+/**
+ * An endpoint that is not in this registry, reachable in either of the two
+ * dialects the industry converged on.
+ *
+ * Nothing about it can be defaulted, and that is the design rather than a gap.
+ * `defaultModel` is empty because we cannot know a gateway's catalogue, and the
+ * panel stays off for the same reason `openaiCompatible` has no seats: a model
+ * that is not there does not fail at startup, it fails the first time the lead
+ * asks for a second opinion. (`defaultAggregator` is also empty, and unreachable
+ * - `readMoaLineup` returns on the empty reference list before reading it.)
+ *
+ * The credential is named in the `ORRERY_` namespace rather than after a vendor,
+ * because there is no vendor to name. That is safe here only because the child
+ * environment is an explicit allowlist of system variables (`tools/shell.ts`),
+ * not an `ORRERY_*` prefix: a prefix rule would hand this key to every `git` the
+ * agent runs.
+ */
+const custom: ProviderProfile = {
+  id: "custom",
+  label: "自定义 endpoint",
+  keyEnv: "ORRERY_CUSTOM_API_KEY",
+  baseUrlEnv: "ORRERY_CUSTOM_BASE_URL",
+  protocolEnv: "ORRERY_CUSTOM_PROTOCOL",
+  protocols: ["openai", "anthropic"],
+  endpointRequired: true,
+  defaultModel: "",
+  defaultReferences: [],
+  defaultAggregator: "",
+  retiredModels: [],
+
+  // The adapter's own table, same as the two generic profiles: an id nobody has
+  // heard of reports `null` and is refused by name, with the override line.
+  capabilities: (model) => ({ toolCalling: profileToolCalling(model) }),
+
+  build(config) {
+    if (config.protocol === "anthropic") {
+      /*
+       * `anthropicApiUrl` is a *base*: the SDK appends `/v1/messages` to it.
+       * Measured, not remembered - `https://api.moonshot.cn/v1` was asked for
+       * `https://api.moonshot.cn/v1/v1/messages` and got `url.not_found`, while
+       * `https://api.deepseek.com/anthropic` answered with an Anthropic-shaped
+       * 401. So the address an operator pastes here is the vendor's Anthropic
+       * prefix, `/v1` and all, and `readModelConfig` refuses the one shape that
+       * provably cannot work.
+       */
+      return new ChatAnthropic({
+        model: config.model,
+        apiKey: config.apiKey,
+        ...(config.baseURL ? { anthropicApiUrl: config.baseURL } : {}),
+        ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
+        /*
+         * Two layers, and both need naming: this adapter has no top-level
+         * `timeout`, so the per-request ceiling goes through the SDK client
+         * (`clientOptions.timeout`), while the retry budget around it is the
+         * base model's own `maxRetries` - measured, because leaving that one out
+         * keeps LangChain's default of 6 and turns one unreachable address into
+         * nine attempts. `ChatOpenAI` takes both as plain fields; the numbers
+         * here are the same numbers that get there.
+         */
+        maxRetries: config.maxRetries,
+        clientOptions: { timeout: config.timeoutMs, maxRetries: config.maxRetries },
+        streaming: true,
+      })
+    }
+
     return new ChatOpenAI({
       model: config.model,
       apiKey: config.apiKey,
@@ -403,6 +508,9 @@ const registry = new Map<string, ProviderProfile>([
   [ark.id, ark],
   [qianfan.id, qianfan],
   [minimax.id, minimax],
+  // Last on purpose: this is the list the settings dropdown renders in order,
+  // and "none of the above" belongs under the names a person is choosing between.
+  [custom.id, custom],
 ])
 const DEFAULT_PROVIDER = deepseek.id
 
@@ -413,12 +521,15 @@ const DEFAULT_PROVIDER = deepseek.id
  * reads it over HTTP and both ends must agree on the credential's variable name.
  */
 export function providerSummaries(): ProviderSummary[] {
-  return [...registry.values()].map(({ id, label, keyEnv, baseUrlEnv, defaultModel }) => ({
+  return [...registry.values()].map(({ id, label, keyEnv, baseUrlEnv, defaultModel, protocolEnv, protocols, endpointRequired }) => ({
     id,
     label,
     keyEnv,
     baseUrlEnv: baseUrlEnv ?? null,
     defaultModel,
+    protocolEnv: protocolEnv ?? null,
+    protocols: [...(protocols ?? [])],
+    endpointRequired: endpointRequired ?? false,
   }))
 }
 
@@ -438,10 +549,26 @@ export function providerList(env: NodeJS.ProcessEnv = process.env): ProviderList
   const active = selectedProviderId(env)
   const provider = findProvider(active)
 
+  /*
+   * The dialect, reported rather than validated - the same contract as `active`
+   * above, which shows an unregistered name instead of hiding it. A value that
+   * matches nothing the profile accepts comes back as written, so the panel can
+   * say what is wrong; refusing it is `readModelConfig`'s job.
+   *
+   * Lower-cased here and there, so the two ends cannot drift on what `Anthropic`
+   * means.
+   */
+  const declared = provider?.protocolEnv ? env[provider.protocolEnv]?.trim().toLowerCase() : undefined
+  const protocol =
+    provider?.protocolEnv && provider.protocols && provider.protocols.length > 0
+      ? (declared || provider.protocols[0])
+      : null
+
   return {
     active,
     model: env.ORRERY_MODEL?.trim() || provider?.defaultModel || "",
     toolCallingDeclared: env.ORRERY_MODEL_TOOL_CALLING?.trim() === "1",
+    protocol: protocol ?? null,
     providers: providerSummaries(),
   }
 }

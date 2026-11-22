@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
+import { ChatAnthropic } from "@langchain/anthropic"
+import { ChatDeepSeek } from "@langchain/deepseek"
+import { ChatOpenAI } from "@langchain/openai"
 import {
   assertUsableModel,
   declaredToolCalling,
   providerIds,
+  providerList,
   providerSummaries,
   registerProvider,
   resolveProvider,
@@ -17,6 +21,7 @@ import {
   createChatModel,
   MissingProviderKey,
   ModelCannotDriveTools,
+  ProviderNeedsConfiguration,
   readModelConfig,
   readMoaLineup,
 } from "./registry"
@@ -349,5 +354,171 @@ describe("the domestic vendors", () => {
       baseURL: "https://api.minimax.io/v1",
     })
     expect(readModelConfig({ ORRERY_PROVIDER: "minimax", MINIMAX_API_KEY: "k" }).baseURL).toBe(provider.defaultBaseUrl)
+  })
+})
+
+/**
+ * The provider with no facts of its own.
+ *
+ * Every assertion here is the negative of a default: what this file keeps
+ * listing is the thing the SDKs would happily substitute. A gateway address that
+ * is not there does not fail loudly - `ChatOpenAI` picks api.openai.com and its
+ * own model catalogue, so the conversation leaves for a vendor nobody chose and
+ * comes back as an authentication error blamed on the key.
+ */
+describe("the custom endpoint provider", () => {
+  const CUSTOM = { ORRERY_PROVIDER: "custom", ORRERY_CUSTOM_API_KEY: "k" }
+
+  it("names its own credential, endpoint and dialect variables", () => {
+    const provider = resolveProvider("custom")
+
+    expect(provider.keyEnv).toBe("ORRERY_CUSTOM_API_KEY")
+    expect(provider.baseUrlEnv).toBe("ORRERY_CUSTOM_BASE_URL")
+    expect(provider.protocolEnv).toBe("ORRERY_CUSTOM_PROTOCOL")
+    expect(provider.protocols).toEqual(["openai", "anthropic"])
+    expect(provider.endpointRequired).toBe(true)
+
+    // The two empties are the design, not a gap: no default model to fall back
+    // on, and no panel of invented seats.
+    expect(provider.defaultModel).toBe("")
+    expect(provider.defaultReferences).toEqual([])
+  })
+
+  it("asks for its own key, not a vendor's", () => {
+    expect(() => readModelConfig({ ORRERY_PROVIDER: "custom", DEEPSEEK_API_KEY: "k" })).toThrow(MissingProviderKey)
+    expect(() => readModelConfig({ ORRERY_PROVIDER: "custom", DEEPSEEK_API_KEY: "k" })).toThrow(
+      /ORRERY_CUSTOM_API_KEY/,
+    )
+  })
+
+  it("refuses a missing endpoint by variable name instead of using api.openai.com", () => {
+    expect(() => readModelConfig(CUSTOM)).toThrow(ProviderNeedsConfiguration)
+    expect(() => readModelConfig(CUSTOM)).toThrow(/ORRERY_CUSTOM_BASE_URL/)
+    expect(() => readModelConfig({ ...CUSTOM, ORRERY_MODEL: "m" })).toThrow(/ORRERY_CUSTOM_BASE_URL/)
+  })
+
+  it("refuses an empty model id instead of letting the SDK pick one", () => {
+    expect(() => readModelConfig({ ...CUSTOM, ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/v1" })).toThrow(
+      ProviderNeedsConfiguration,
+    )
+    expect(() => readModelConfig({ ...CUSTOM, ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/v1" })).toThrow(/ORRERY_MODEL/)
+  })
+
+  it("speaks OpenAI unless told otherwise, and Anthropic when told", () => {
+    const openai = createAnswerModel(
+      readModelConfig({ ...CUSTOM, ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/v1", ORRERY_MODEL: "some-model" }),
+    )
+    const anthropic = createAnswerModel(
+      readModelConfig({
+        ...CUSTOM,
+        ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/anthropic",
+        ORRERY_CUSTOM_PROTOCOL: "anthropic",
+        ORRERY_MODEL: "some-model",
+      }),
+    )
+
+    expect(openai).toBeInstanceOf(ChatOpenAI)
+    expect(anthropic).toBeInstanceOf(ChatAnthropic)
+    expect((anthropic as { model?: string }).model).toBe("some-model")
+  })
+
+  it("gives the Anthropic path the same timeout and retry budget the OpenAI path has", () => {
+    /*
+     * Asserted against the fields the adapters actually keep, measured rather
+     * than remembered: `clientOptions.timeout` is where a per-request ceiling
+     * lives on this adapter (there is no top-level `timeout`), and `caller.maxRetries`
+     * is where the retry budget around it lands - left at its default of 6, one
+     * unreachable address becomes nine attempts and the UI spins with no error,
+     * which is the failure `ORRERY_MODEL_TIMEOUT_MS` was introduced to stop.
+     */
+    const anthropic = createAnswerModel(
+      readModelConfig({
+        ...CUSTOM,
+        ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/anthropic",
+        ORRERY_CUSTOM_PROTOCOL: "anthropic",
+        ORRERY_MODEL: "m",
+        ORRERY_MODEL_TIMEOUT_MS: "4000",
+        ORRERY_MODEL_MAX_RETRIES: "1",
+      }),
+    ) as unknown as { apiUrl?: string; clientOptions?: Record<string, unknown>; caller?: { maxRetries?: number } }
+
+    expect(anthropic.apiUrl).toBe("https://gw.invalid/anthropic")
+    expect(anthropic.clientOptions?.timeout).toBe(4_000)
+    expect(anthropic.caller?.maxRetries).toBe(1)
+  })
+
+  it("refuses a /v1 base under Anthropic, and accepts it under OpenAI", () => {
+    // Measured, not superstitious: the client appends /v1/messages to the base,
+    // so a base ending in /v1 asks for /v1/v1/messages and a live service
+    // answers 404. The asymmetry is the assertion - the same string is correct
+    // on the other dialect, so this cannot be a general rule about addresses.
+    const env = { ...CUSTOM, ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/v1", ORRERY_MODEL: "m" }
+
+    expect(() => readModelConfig({ ...env, ORRERY_CUSTOM_PROTOCOL: "anthropic" })).toThrow(/ends in \/v1/)
+    expect(() => readModelConfig({ ...env, ORRERY_CUSTOM_PROTOCOL: "anthropic" })).toThrow(
+      ProviderNeedsConfiguration,
+    )
+    expect(readModelConfig(env).baseURL).toBe("https://gw.invalid/v1")
+    expect(readModelConfig({ ...env, ORRERY_CUSTOM_PROTOCOL: "openai" }).protocol).toBe("openai")
+  })
+
+  it("folds the case of a dialect, but refuses one it does not speak", () => {
+    const env = { ...CUSTOM, ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/a", ORRERY_MODEL: "m" }
+
+    expect(readModelConfig({ ...env, ORRERY_CUSTOM_PROTOCOL: "Anthropic" }).protocol).toBe("anthropic")
+    expect(() => readModelConfig({ ...env, ORRERY_CUSTOM_PROTOCOL: "gruick" })).toThrow(/ORRERY_CUSTOM_PROTOCOL/)
+    expect(() => readModelConfig({ ...env, ORRERY_CUSTOM_PROTOCOL: "gruick" })).toThrow(/openai, anthropic/)
+  })
+
+  it("leaves every other provider alone when the dialect variable is set", () => {
+    // The variable is the custom profile's, so a leftover value must not be able
+    // to put an Anthropic client behind a DeepSeek key.
+    expect(readModelConfig({ DEEPSEEK_API_KEY: "k", ORRERY_CUSTOM_PROTOCOL: "anthropic" }).protocol).toBeUndefined()
+    expect(createChatModel(readModelConfig({ DEEPSEEK_API_KEY: "test-key", ORRERY_CUSTOM_PROTOCOL: "anthropic" }))).toBeInstanceOf(ChatDeepSeek)
+  })
+
+  it("has no panel of its own, and refuses seats without a merger", () => {
+    const env = { ...CUSTOM, ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/v1", ORRERY_MODEL: "m" }
+
+    expect(readMoaLineup(env)).toBeUndefined()
+
+    // Named seats and no aggregator is not "no panel": the empty default would
+    // become whatever model the SDK falls back to, and that model is the one
+    // deciding how the answers get merged.
+    expect(() => readMoaLineup({ ...env, ORRERY_MOA_REFERENCES: "seat-a,seat-b" })).toThrow(
+      ProviderNeedsConfiguration,
+    )
+    expect(() => readMoaLineup({ ...env, ORRERY_MOA_REFERENCES: "seat-a,seat-b" })).toThrow(/ORRERY_MOA_AGGREGATOR/)
+
+    const lineup = readMoaLineup({ ...env, ORRERY_MOA_REFERENCES: "seat-a,seat-b", ORRERY_MOA_AGGREGATOR: "merger" })
+    expect(lineup?.aggregator.profileId).toBe("merger")
+    // The seats keep the dialect, or a gateway panel would ask an Anthropic
+    // endpoint to speak OpenAI as soon as it had more than one seat.
+    expect(lineup?.references[0]?.config.protocol).toBe("openai")
+  })
+
+  it("reports the dialect it was given, including one that names nothing", () => {
+    const env = { ...CUSTOM, ORRERY_CUSTOM_BASE_URL: "https://gw.invalid/v1", ORRERY_MODEL: "m" }
+
+    expect(providerList(env).protocol).toBe("openai")
+    expect(providerList({ ...env, ORRERY_CUSTOM_PROTOCOL: "ANTHROPIC" }).protocol).toBe("anthropic")
+    expect(providerList({ ...env, ORRERY_CUSTOM_PROTOCOL: "gruick" }).protocol).toBe("gruick")
+    expect(providerList({ DEEPSEEK_API_KEY: "k" }).protocol).toBeNull()
+  })
+
+  it("tells the settings panel which fields have no default", () => {
+    const summaries = providerSummaries()
+    const entry = summaries.find((provider) => provider.id === "custom")
+    const moonshot = summaries.find((provider) => provider.id === "moonshot")
+
+    expect(entry).toMatchObject({
+      protocolEnv: "ORRERY_CUSTOM_PROTOCOL",
+      protocols: ["openai", "anthropic"],
+      endpointRequired: true,
+      defaultModel: "",
+    })
+    // A vendor that speaks one dialect and ships a default model says so, or the
+    // form would demand fields that do not exist.
+    expect(moonshot).toMatchObject({ protocolEnv: null, protocols: [], endpointRequired: false })
   })
 })

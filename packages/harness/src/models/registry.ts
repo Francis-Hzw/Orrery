@@ -1,5 +1,6 @@
 import process from "node:process"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
+import type { ProviderProtocol } from "@orrery/shared"
 import { assertUsableModel, resolveProvider, type ModelConfig } from "./providers"
 
 export type { ModelCapabilities, ModelConfig, ProviderProfile } from "./providers"
@@ -27,6 +28,20 @@ export class MissingProviderKey extends Error {}
  */
 export class ModelCannotDriveTools extends Error {}
 
+/**
+ * Thrown when a profile has nothing to fall back on and the operator has not
+ * filled it in: a missing endpoint, an empty model id, or a dialect name that
+ * matches nothing the profile accepts.
+ *
+ * Its own class because its fix is a field in a form, not a line in a log. The
+ * alternative is worse than an error: both adapters carry a default host *and*
+ * a default model of their own - `api.openai.com` with one of OpenAI's ids,
+ * `api.anthropic.com` with one of Anthropic's - so an unset custom endpoint does
+ * not fail, it sends the conversation to a vendor nobody chose, with a key that
+ * cannot authenticate there, and the answer comes back blaming the key.
+ */
+export class ProviderNeedsConfiguration extends Error {}
+
 export function readModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
   const provider = resolveProvider(env.ORRERY_PROVIDER)
   const apiKey = env[provider.keyEnv]?.trim()
@@ -42,19 +57,80 @@ export function readModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConf
     )
   }
 
-  const model = env.ORRERY_MODEL?.trim() || provider.defaultModel
-  assertUsableModel(provider, model, "ORRERY_MODEL")
-
+  // Read before the endpoint: an Anthropic base has a different shape than an
+  // OpenAI one, so which dialect is wanted decides what counts as a mistake.
+  const protocol = readProtocol(provider, env)
   const baseURL = (provider.baseUrlEnv ? env[provider.baseUrlEnv]?.trim() : undefined) || provider.defaultBaseUrl
+
+  if (provider.endpointRequired && !baseURL) {
+    throw new ProviderNeedsConfiguration(
+      `provider "${provider.id}" has no built-in endpoint, so ${provider.baseUrlEnv} is not optional. ` +
+        "Set it to the address of the service you are pointing at.",
+    )
+  }
+
+  // Measured, not superstitious: the Anthropic client appends `/v1/messages` to
+  // whatever base it is given, so a base ending in `/v1` asks for
+  // `/v1/v1/messages` and a live service answers 404. Caught here because the
+  // alternative is a 404 arriving as a mid-conversation model error three
+  // seconds after the user pressed send, with the address looking fine.
+  if (protocol === "anthropic" && baseURL?.endsWith("/v1")) {
+    throw new ProviderNeedsConfiguration(
+      `${provider.baseUrlEnv}="${baseURL}" ends in /v1 while the protocol is anthropic. ` +
+        "The Anthropic client appends /v1/messages to the base, which was measured returning 404. " +
+        "Use the service's Anthropic prefix instead - for DeepSeek, https://api.deepseek.com/anthropic.",
+    )
+  }
+
+  const model = env.ORRERY_MODEL?.trim() || provider.defaultModel
+
+  if (model.length === 0) {
+    throw new ProviderNeedsConfiguration(
+      `provider "${provider.id}" has no default model, so ORRERY_MODEL is not optional - name the model id ` +
+        "the endpoint serves. Nothing was used in its place, because an SDK default would quietly ask the " +
+        "vendor's own catalogue for a model you did not choose.",
+    )
+  }
+
+  assertUsableModel(provider, model, "ORRERY_MODEL")
 
   return {
     provider: provider.id,
     apiKey,
     model,
     ...(baseURL ? { baseURL } : {}),
+    ...(protocol ? { protocol } : {}),
     timeoutMs: positiveInt(env.ORRERY_MODEL_TIMEOUT_MS, 30_000),
     maxRetries: positiveInt(env.ORRERY_MODEL_MAX_RETRIES, 2),
   }
+}
+
+/**
+ * The dialect a profile is asked to speak, or `undefined` when it speaks one.
+ *
+ * Case-folded, because `Anthropic` is a capitalisation slip and not a config
+ * state worth refusing over. Anything else that is not on the profile's list is
+ * refused by name: defaulting it to `openai` would point an Anthropic address at
+ * a request body it does not parse, and the failure would look like the vendor
+ * being broken.
+ */
+export function readProtocol(
+  provider: { protocolEnv?: string; protocols?: readonly ProviderProtocol[] },
+  env: NodeJS.ProcessEnv = process.env,
+): ProviderProtocol | undefined {
+  const { protocolEnv, protocols } = provider
+  if (!protocolEnv || !protocols || protocols.length === 0) return undefined
+
+  const raw = env[protocolEnv]?.trim().toLowerCase() ?? ""
+  if (raw === "") return protocols[0]
+
+  if (!(protocols as readonly string[]).includes(raw)) {
+    throw new ProviderNeedsConfiguration(
+      `${protocolEnv}="${env[protocolEnv]}" is not a protocol this provider accepts. Use one of: ${protocols.join(", ")}.`,
+    )
+  }
+
+  return raw as ProviderProtocol
 }
 
 /** An unparsable or non-positive tuning value falls back rather than disabling the timeout. */
@@ -163,6 +239,19 @@ export function readMoaLineup(env: NodeJS.ProcessEnv = process.env): MoaLineup |
   })
 
   const aggregatorModel = env.ORRERY_MOA_AGGREGATOR?.trim() || provider.defaultAggregator
+
+  // Refused rather than defaulted, and refused loudly rather than by dropping
+  // the panel: an operator who named seats asked for a second opinion, and an
+  // empty aggregator id would hand the merging step to whatever model the SDK
+  // falls back to - a vendor's own catalogue deciding how the panel's answers
+  // get combined.
+  if (aggregatorModel.length === 0) {
+    throw new ProviderNeedsConfiguration(
+      `${provider.label} has no default aggregator model, so ORRERY_MOA_AGGREGATOR is not optional once ` +
+        "ORRERY_MOA_REFERENCES names seats - say which model merges their answers.",
+    )
+  }
+
   assertUsableModel(provider, aggregatorModel, "ORRERY_MOA_AGGREGATOR")
 
   return {

@@ -1,11 +1,22 @@
 import { useState } from "react"
 import { X } from "lucide-react"
-import type { ProviderSummary } from "@orrery/shared"
+import type { ProviderProtocol, ProviderSummary } from "@orrery/shared"
 import { pickFolder } from "../../lib/settings"
 import type { SettingsState } from "../../lib/useSettings"
 
 /** Which of the two editable sections is open. */
 export type SettingsSection = "workspace" | "model"
+
+/**
+ * What each wire dialect is called in the form, naming the request path it
+ * implies. The paths are the point: an operator choosing between the two is
+ * deciding what to paste into the address field, and `/v1/messages` is appended
+ * by the client rather than typed by them.
+ */
+const PROTOCOL_LABELS: Record<string, string> = {
+  openai: "OpenAI 兼容（/chat/completions）",
+  anthropic: "Anthropic 兼容（/v1/messages）",
+}
 
 /**
  * The two things the packaged app cannot guess: which folder the agent works
@@ -69,7 +80,16 @@ export function SettingsSummaries({ settings }: { settings: SettingsState }) {
           <dt>供应商</dt>
           <dd className={active ? undefined : "is-warn"}>{active ? active.label : `${providers.active}（未注册）`}</dd>
           <dt>模型</dt>
-          <dd>{providers.model}</dd>
+          <dd>{providers.model === "" ? "未填" : providers.model}</dd>
+          {providers.protocol !== null ? (
+            <>
+              <dt>协议</dt>
+              <dd className={isKnownProtocol(active, providers.protocol) ? undefined : "is-warn"}>
+                {providers.protocol}
+                {isKnownProtocol(active, providers.protocol) ? "" : "（不认识）"}
+              </dd>
+            </>
+          ) : null}
           <dt>工具调用</dt>
           <dd>{providers.toolCallingDeclared ? "已声明" : "未声明"}</dd>
         </dl>
@@ -205,7 +225,13 @@ function ModelForm({
   onSave,
   onClose,
 }: {
-  providers: { active: string; model: string; toolCallingDeclared: boolean; providers: ProviderSummary[] }
+  providers: {
+    active: string
+    model: string
+    toolCallingDeclared: boolean
+    protocol: string | null
+    providers: ProviderSummary[]
+  }
   active: ProviderSummary | undefined
   envKeys: string[]
   busy: boolean
@@ -218,9 +244,38 @@ function ModelForm({
   const [baseUrl, setBaseUrl] = useState("")
   const [model, setModel] = useState(providers.model)
   const [toolCalling, setToolCalling] = useState(providers.toolCallingDeclared)
+  // Seeded from what is in effect when the selected vendor has a switch, and
+  // from that vendor's first listed dialect otherwise - so opening the form on a
+  // registered vendor and saving it without touching anything cannot write a
+  // protocol variable that vendor never reads.
+  const [protocol, setProtocol] = useState(
+    active?.protocolEnv ? (providers.protocol ?? active.protocols[0] ?? "") : (active?.protocols[0] ?? ""),
+  )
 
   const draft = find(providers.providers, provider)
   const keyStored = draft ? envKeys.includes(draft.keyEnv) : false
+  const endpointStored = draft?.baseUrlEnv ? envKeys.includes(draft.baseUrlEnv) : true
+  /*
+   * The dialect being edited, derived rather than trusted from the state.
+   *
+   * Two failures to avoid. Switching the vendor dropdown can leave the draft
+   * naming a dialect the newly selected vendor does not accept, and a `<select>`
+   * whose value matches no option renders empty - which reads as the app having
+   * forgotten what was set; so fall back to that vendor's own first dialect,
+   * which is what selecting it already means at the harness. But a *reported*
+   * value that names nothing keeps its place as its own option instead of being
+   * quietly replaced: an operator who typed `gruick` should see `gruick`, the
+   * way an unregistered provider name is shown rather than hidden behind
+   * whichever vendor happens to be installed.
+   */
+  const listed = draft?.protocols ?? []
+  const declaredUnknown =
+    provider === providers.active && providers.protocol !== null && !listed.includes(providers.protocol as ProviderProtocol)
+  const protocolValue: string = declaredUnknown
+    ? (providers.protocol as string)
+    : listed.length > 0
+      ? (listed.find((entry) => entry === protocol) ?? listed[0] ?? "")
+      : ""
 
   async function submit() {
     const envSet: Record<string, string> = {}
@@ -234,6 +289,13 @@ function ModelForm({
     // looked set and the gateway came back on its own default instead.
     if (model.trim().length > 0 && model.trim() !== (draft?.defaultModel ?? "")) envSet.ORRERY_MODEL = model.trim()
     if (baseUrl.trim().length > 0 && draft?.baseUrlEnv) envSet[draft.baseUrlEnv] = baseUrl.trim()
+    // Same rule one field down: the dialect being *edited* decides what
+    // "unchanged" means. For the vendor in effect that is the running value; for
+    // any other it is that vendor's own first listed dialect, which is what
+    // selecting it would already give you.
+    if (draft?.protocolEnv && protocolValue !== (provider === providers.active ? providers.protocol : draft.protocols[0])) {
+      envSet[draft.protocolEnv] = protocolValue
+    }
     if (toolCalling) envSet.ORRERY_MODEL_TOOL_CALLING = "1"
     else if (providers.toolCallingDeclared) envClear.push("ORRERY_MODEL_TOOL_CALLING")
 
@@ -263,7 +325,8 @@ function ModelForm({
           >
             {providers.providers.map((entry) => (
               <option key={entry.id} value={entry.id}>
-                {entry.label}（默认 {entry.defaultModel}）
+                {entry.label}
+                {entry.defaultModel.length > 0 ? `（默认 ${entry.defaultModel}）` : "（模型 id 需自行填写）"}
               </option>
             ))}
             {!draft ? <option value={provider}>{`${provider}（未注册）`}</option> : null}
@@ -289,10 +352,40 @@ function ModelForm({
               <span className="field-env">{draft.keyEnv}</span>
             </div>
 
+            {draft.protocolEnv && draft.protocols.length > 0 ? (
+              <div className="field">
+                <label className="field-label" htmlFor="protocol">
+                  协议
+                </label>
+                <select
+                  id="protocol"
+                  className="field-input"
+                  value={protocolValue}
+                  onChange={(event) => setProtocol(event.target.value)}
+                >
+                  {draft.protocols.map((entry) => (
+                    <option key={entry} value={entry}>
+                      {PROTOCOL_LABELS[entry] ?? entry}
+                    </option>
+                  ))}
+                  {declaredUnknown ? (
+                    <option value={providers.protocol as string}>{`${providers.protocol}（不认识）`}</option>
+                  ) : null}
+                </select>
+                <span className="field-env">{draft.protocolEnv}</span>
+                {protocolValue === "anthropic" ? (
+                  <p className="note">
+                    Anthropic 协议下接口地址写到服务的 Anthropic 前缀那一层，结尾不要带 <code>/v1</code>：客户端会自己补
+                    <code>/v1/messages</code>，带上了就是实测过的 404。
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
             {draft.baseUrlEnv ? (
               <div className="field">
                 <label className="field-label" htmlFor="base-url">
-                  接口地址（可选）
+                  {draft.endpointRequired ? "接口地址（必填）" : "接口地址（可选）"}
                 </label>
                 <input
                   id="base-url"
@@ -300,10 +393,13 @@ function ModelForm({
                   type="text"
                   value={baseUrl}
                   onChange={(event) => setBaseUrl(event.target.value)}
-                  placeholder="留空不修改"
+                  placeholder={draft.endpointRequired ? "https://api.example.com/…" : "留空不修改"}
                   spellCheck={false}
                 />
                 <span className="field-env">{draft.baseUrlEnv}</span>
+                {draft.endpointRequired && !endpointStored ? (
+                  <p className="warn">这个地址还没有配置过。留空保存的话 harness 不会猜一个默认地址，它会拒绝启动并说明缺哪一项。</p>
+                ) : null}
               </div>
             ) : null}
           </>
@@ -313,7 +409,7 @@ function ModelForm({
 
         <div className="field">
           <label className="field-label" htmlFor="model-id">
-            模型 id
+            {draft?.endpointRequired ? "模型 id（必填）" : "模型 id"}
           </label>
           <input
             id="model-id"
@@ -321,10 +417,19 @@ function ModelForm({
             type="text"
             value={model}
             onChange={(event) => setModel(event.target.value)}
-            placeholder={draft ? `默认 ${draft.defaultModel}` : "模型 id"}
+            placeholder={
+              draft && draft.defaultModel.length > 0
+                ? `默认 ${draft.defaultModel}`
+                : draft?.endpointRequired
+                  ? "这个 endpoint 上的模型 id"
+                  : "模型 id"
+            }
             spellCheck={false}
           />
           <span className="field-env">ORRERY_MODEL</span>
+          {draft?.endpointRequired && model.trim().length === 0 ? (
+            <p className="warn">这个供应商没有兜底的默认模型，空着保存 harness 会拒绝启动并说明原因。</p>
+          ) : null}
         </div>
 
         <label className="check">
@@ -367,4 +472,9 @@ function DialogHead({ title, onClose }: { title: string; onClose: () => void }) 
 
 function find(list: ProviderSummary[], id: string): ProviderSummary | undefined {
   return list.find((entry) => entry.id === id)
+}
+
+/** Whether the reported dialect is one the selected vendor actually accepts. */
+function isKnownProtocol(provider: ProviderSummary | undefined, protocol: string | null): boolean {
+  return provider !== undefined && protocol !== null && provider.protocols.includes(protocol as ProviderProtocol)
 }

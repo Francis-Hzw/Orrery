@@ -20,6 +20,7 @@ import type {
   CheckpointPendingWrite,
   PendingWrite,
 } from "@langchain/langgraph-checkpoint"
+import { blocksText } from "../models/content"
 
 /**
  * A durable checkpointer on Node's built-in SQLite.
@@ -128,7 +129,15 @@ export interface CheckpointedMessage {
 
 function logOf(message: StoredMessageLike): CheckpointedMessage {
   const named = (value: unknown): string => (typeof value === "string" ? value : "")
-  const reasoning = named(message.additional_kwargs?.reasoning_content)
+  /*
+   * Two vendors, one field: the OpenAI-compatible ones leave the working-out in
+   * `additional_kwargs`, the Anthropic dialect puts it in the content as blocks.
+   * The order is the live stream's order too - a kwarg wins if both somehow
+   * exist - and without the block half, a reloaded conversation would show an
+   * assistant bubble whose 「思考过程」 was there while it streamed and is gone
+   * after, which is the kind of difference that makes people doubt the replay.
+   */
+  const reasoning = named(message.additional_kwargs?.reasoning_content) || blocksText(message.content, "thinking").trim()
 
   return {
     kind: messageType(message),
@@ -163,14 +172,10 @@ function messageType(message: StoredMessageLike): string {
 }
 
 function firstText(content: unknown): string {
-  if (typeof content === "string") return content
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => (typeof part === "string" ? part : ((part as { text?: string }).text ?? "")))
-      .join("")
-      .trim()
-  }
-  return ""
+  // `blocksText` rather than a local walk: the same content value has to be read
+  // the same way by the live stream, or a replayed turn would show characters
+  // the user never saw while running - or hide the ones they did.
+  return blocksText(content, "text").trim()
 }
 
 function truncate(text: string): string {

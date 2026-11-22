@@ -11,6 +11,7 @@ import { renderForModel } from "../context/offload"
 import type { CoverageLedger } from "../context/coverage"
 import { DISTILLER_TAG, type Distiller } from "../context/distiller"
 import type { ContextStore } from "../context/store"
+import { blocksText } from "../models/content"
 import { log } from "../logger"
 import type { ModelEvent } from "../agui/translate"
 
@@ -246,23 +247,17 @@ export function createLeadRuntime(deps: {
 
       if (chunk instanceof AIMessageChunk) {
         /*
-         * The model's working-out arrives on a different field than its answer:
-         * DeepSeek puts it in `additional_kwargs.reasoning_content`, both for the
-         * provider's own reasoning field and for a `<think>…</think>` span the
-         * adapter re-parses out of the text. Either way what comes through is one
-         * piece at a time, so it is appended rather than treated as the whole.
-         *
-         * Read before the content, because a chunk that carries both is a chunk
-         * that reasoned and then answered, and the answer must not open while the
-         * reasoning block is still the thing on screen.
+         * Both channels come out of `chunkDeltas` below, in that order: a chunk
+         * that carries reasoning and an answer is a chunk that worked the
+         * problem out and then answered it, and the answer must not open while
+         * the working-out is still what is on screen.
          */
-        const reasoning = chunk.additional_kwargs?.reasoning_content
-        if (typeof reasoning === "string" && reasoning.length > 0) {
-          yield { kind: "reasoning", delta: reasoning }
+        const deltas = chunkDeltas(chunk)
+        if (deltas.reasoning.length > 0) {
+          yield { kind: "reasoning", delta: deltas.reasoning }
         }
-
-        if (typeof chunk.content === "string" && chunk.content.length > 0) {
-          yield { kind: "text", delta: chunk.content }
+        if (deltas.text.length > 0) {
+          yield { kind: "text", delta: deltas.text }
         }
 
         for (const call of chunk.tool_call_chunks ?? []) {
@@ -324,6 +319,43 @@ export type StreamItem =
   | { kind: "message"; chunk: unknown; origin: { tags?: string[] } }
   | { kind: "progress"; payload: unknown }
   | { kind: "other"; mode: string }
+
+/**
+ * What one streamed chunk contributes to each of the two channels.
+ *
+ * A function rather than four lines inside the generator because the mapping is
+ * where the dialects differ, and it is the kind of difference that shows up as
+ * "the answer is missing" rather than as an error:
+ *
+ * - The OpenAI-compatible vendors put the working-out in
+ *   `additional_kwargs.reasoning_content` - both the provider's own reasoning
+ *   field and a `<think>…</think>` span the adapter re-parses out of the text -
+ *   and leave the answer as a string `content`.
+ * - The Anthropic dialect puts **both** in the content, as blocks:
+ *   `[{type:"thinking",...}]` then `[{type:"text",...}]`, each a delta.
+ *
+ * Measured through this file's own code path (`scripts/probe-custom.mts`), with
+ * the tools bound the way the lead binds them: 29 `text` blocks, 0 characters on
+ * the string channel. A bare `model.stream()` without tools gives the opposite -
+ * which is exactly how "read the content when it is a string" looked verified
+ * while the shipped lead dropped every answer from an Anthropic endpoint.
+ *
+ * Both halves are deltas, so the caller appends across chunks and this only
+ * joins within one. A content value can never feed both channels the same
+ * characters: a string is text and nothing else (`blocksText`), and a block
+ * carries its kind in `type`.
+ */
+export function chunkDeltas(chunk: {
+  content?: unknown
+  additional_kwargs?: Record<string, unknown>
+}): { reasoning: string; text: string } {
+  const kwargs = chunk.additional_kwargs?.reasoning_content
+
+  return {
+    reasoning: (typeof kwargs === "string" ? kwargs : "") + blocksText(chunk.content, "thinking"),
+    text: blocksText(chunk.content, "text"),
+  }
+}
 
 export function interpretStreamItem(yielded: unknown): StreamItem {
   if (!Array.isArray(yielded) || yielded.length !== 2) return { kind: "other", mode: "malformed" }

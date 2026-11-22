@@ -248,7 +248,17 @@ describe("the provider list the settings panel reads", () => {
       active: string
       model: string
       toolCallingDeclared: boolean
-      providers: Array<{ id: string; label: string; keyEnv: string; baseUrlEnv: string | null; defaultModel: string }>
+      protocol: string | null
+      providers: Array<{
+        id: string
+        label: string
+        keyEnv: string
+        baseUrlEnv: string | null
+        defaultModel: string
+        protocolEnv: string | null
+        protocols: string[]
+        endpointRequired: boolean
+      }>
     }
 
     expect(body.providers.length).toBeGreaterThan(0)
@@ -259,8 +269,21 @@ describe("the provider list the settings panel reads", () => {
       expect(provider.id).toBeTruthy()
       expect(provider.label).toBeTruthy()
       expect(provider.keyEnv).toMatch(/^[A-Z0-9_]+$/)
-      expect(provider.defaultModel).toBeTruthy()
+      // Either a default to fall back on, or the profile says out loud that it
+      // has none. An empty `defaultModel` that is not marked required is the
+      // shape a silent SDK default gets shipped as.
+      expect(provider.defaultModel.length > 0 || provider.endpointRequired).toBe(true)
+      // A dialect list is only meaningful if the panel is told which variable
+      // holds the choice; offering the list without a name would write nowhere.
+      expect(provider.protocols.length === 0 || provider.protocolEnv !== null).toBe(true)
     }
+    const custom = body.providers.find((provider) => provider.id === "custom")
+    expect(custom).toMatchObject({
+      protocolEnv: "ORRERY_CUSTOM_PROTOCOL",
+      protocols: ["openai", "anthropic"],
+      endpointRequired: true,
+      defaultModel: "",
+    })
     expect(body.providers.map((provider) => provider.id)).toContain(body.active)
     // Each vendor names its own endpoint variable, so configuring a gateway
     // never writes into another vendor's variable - and a vendor with no
@@ -269,6 +292,9 @@ describe("the provider list the settings panel reads", () => {
     expect(body.providers.find((provider) => provider.id === "openai")?.baseUrlEnv).toBe("OPENAI_BASE_URL")
     expect(body.model).toBe("deepseek-v4-flash")
     expect(body.toolCallingDeclared).toBe(false)
+    // A vendor that speaks one dialect reports no dialect, so the form cannot
+    // render a switch that writes a variable nothing reads.
+    expect(body.protocol).toBeNull()
   })
 
   it("reports the requested name, not the installed one, when they differ", async () => {

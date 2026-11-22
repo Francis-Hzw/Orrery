@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { interpretStreamItem, seedFrom } from "./lead"
+import { chunkDeltas, interpretStreamItem, seedFrom } from "./lead"
 
 /**
  * These shapes are what the installed LangGraph yields, read out of
@@ -103,5 +103,48 @@ describe("seedFrom - the arguments a resumed run did not re-stream", () => {
     })
 
     expect(seeded.get("dup")).toEqual({ name: "edit_file", args: '{"path":"new"}' })
+  })
+})
+
+/**
+ * The two dialects fill the two channels from different places, and the failure
+ * mode of getting this wrong is a missing answer rather than an error - so the
+ * shapes here are the ones measured off a live `provider=custom` run through
+ * this file's own code path, tools bound (scripts/probe-custom.mts).
+ */
+describe("chunkDeltas - where each dialect's answer and working-out live", () => {
+  it("takes the OpenAI-compatible vendor's reasoning kwarg and string answer", () => {
+    expect(chunkDeltas({ content: "两行。", additional_kwargs: { reasoning_content: "先数一遍" } })).toEqual({
+      reasoning: "先数一遍",
+      text: "两行。",
+    })
+  })
+
+  it("takes the Anthropic dialect's blocks for both halves", () => {
+    const deltas = chunkDeltas({
+      content: [
+        { index: 0, type: "thinking", thinking: "按位比" },
+        { index: 1, type: "text", text: "9.9 更大" },
+      ],
+    })
+
+    expect(deltas).toEqual({ reasoning: "按位比", text: "9.9 更大" })
+  })
+
+  it("never gives one chunk's characters to both channels", () => {
+    // The property that keeps an answer out of the reasoning panel. A string is
+    // text, so reasoning stays empty; a thinking block is not text, so the
+    // answer stays empty.
+    expect(chunkDeltas({ content: "just an answer" }).reasoning).toBe("")
+    expect(chunkDeltas({ content: [{ type: "thinking", thinking: "only thinking" }] }).text).toBe("")
+  })
+
+  it("says nothing when the chunk carried nothing", () => {
+    expect(chunkDeltas({})).toEqual({ reasoning: "", text: "" })
+    expect(chunkDeltas({ content: "", additional_kwargs: { reasoning_content: "" } })).toEqual({ reasoning: "", text: "" })
+    // An unknown value in the kwarg is not text: a tool-call chunk can carry
+    // objects there, and reading one into the reasoning panel would show JSON
+    // under 「思考过程」.
+    expect(chunkDeltas({ additional_kwargs: { reasoning_content: { nested: true } } }).reasoning).toBe("")
   })
 })

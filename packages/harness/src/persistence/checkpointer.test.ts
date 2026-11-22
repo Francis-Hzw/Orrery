@@ -285,6 +285,50 @@ describe("NodeSqliteSaver", () => {
       saver.close()
     })
 
+    it("reads back a turn stored as Anthropic content blocks", async () => {
+      /*
+       * The measured shape of `provider=custom` + `protocol=anthropic`, from the
+       * real lead with its tools bound: the answer is not a string there at all,
+       * it is `type:"text"` blocks, and the working-out is `type:"thinking"`.
+       * Read only for a string and the replay shows an empty bubble under a
+       * thinking panel the user watched fill in - the two halves of one turn
+       * disagreeing is worse than neither arriving.
+       */
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-blocks.sqlite"))
+      const thread = "t-blocks"
+
+      const state = {
+        ...emptyCheckpoint(),
+        id: "1300",
+        ts: "2026-11-22T00:00:00.000Z",
+        channel_values: {
+          messages: [
+            new HumanMessage({ content: "9.11 和 9.9 哪个大", id: "b-human" }),
+            new AIMessage({
+              id: "b-ai",
+              content: [
+                { index: 0, type: "thinking", thinking: "小数要按位比。" },
+                { index: 1, type: "text", text: "9.9 更大。" },
+              ],
+            }),
+          ],
+        },
+      }
+
+      await saver.put(config(thread), state, meta(1), {})
+
+      const log = await saver.readMessageLog(thread)
+      expect(log[1]).toMatchObject({ id: "b-ai", text: "9.9 更大。", reasoning: "小数要按位比。" })
+
+      // The timeline row reads the same content through the preview path, so it
+      // has to agree with the transcript rather than labelling that message
+      // empty.
+      const read = await saver.readState(thread, "1300")
+      expect(read?.messages[1]?.text).toBe("9.9 更大。")
+
+      saver.close()
+    })
+
     it("reads one step's state as previews, including which tools were called", async () => {
       const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-state.sqlite"))
       const thread = "t-state"

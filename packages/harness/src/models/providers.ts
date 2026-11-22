@@ -241,12 +241,15 @@ function openAiVendor(vendor: OpenAiVendor): ProviderProfile {
 
 /*
  * Every value below was read from the vendor's own documentation and re-checked
- * against the page it came from, and every `defaultBaseUrl` was probed with an
- * invalid key: a real endpoint answers with its own authentication error, and
- * that is the only kind of proof this file can get without a paid key per
- * vendor. The doc URL is recorded per vendor so the next person can re-check
- * instead of re-guessing. Model catalogues here move every few months - when
- * you edit one, re-run the probe, do not trust the comment.
+ * against the page it came from, and every `defaultBaseUrl` answers from a live
+ * service when probed with an invalid key - a real endpoint returns its own
+ * authentication error, a typo returns DNS failure or a generic 404. Run
+ * `node scripts/probe-endpoints.mjs` to re-check all of them at once; it uses
+ * Node's TLS on purpose, because Git Bash's schannel curl fails the handshake
+ * to at least one of these hosts that the app reaches without trouble.
+ *
+ * Model catalogues move every few months. When you edit one, re-run the probe
+ * and re-read the vendor doc URL recorded above it - do not trust this comment.
  */
 
 /** https://platform.kimi.com/docs/api/overview.md + /docs/models.md */
@@ -362,10 +365,12 @@ const minimax = openAiVendor({
    * Chinese-market app, and the key is region-bound, so switching host means
    * switching key - which is what MINIMAX_BASE_URL is for.
    *
-   * NOT probed. Both API hosts failed the TLS handshake from the machine this
-   * was written on (curl exit 35, no DNS answer), while the documentation host
-   * returned 200. So the endpoint here rests on the docs alone; on a network
-   * that can reach them, re-run the invalid-key probe before trusting it.
+   * Both are confirmed live (401 from MiniMax's own auth layer, ~280ms and
+   * ~530ms). Getting that answer needed the right probe: Git Bash's curl is
+   * built on Windows schannel and fails its TLS handshake to these hosts
+   * (exit 35) while TCP 443 connects and Node - the stack `@langchain/openai`
+   * actually runs on - reaches them fine. `node scripts/probe-endpoints.mjs`
+   * is the version that does not lie.
    */
   defaultBaseUrl: "https://api.minimax.cn/v1",
   defaultModel: "MiniMax-M3.1-Flash",

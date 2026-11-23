@@ -13,17 +13,38 @@ import type { RunnableConfig } from "@langchain/core/runnables"
  * boring version:
  *
  * ```
- *   lead's `delegate` tool -> Command({ goto: END, update: { pending: {...} } })
- *   edge out of lead       -> "expert" | "refuse" | END
- *   "expert"               -> runs that expert's compiled agent, closes the
- *                             unanswered tool call, hands back to the lead
+ *   lead graph ends a turn with pending -> "expert" | "refuse" | END
+ *   "expert"                            -> runs that expert, closes the unanswered
+ *                                          tool call with a ToolMessage, back to lead
  * ```
  *
- * The lead stays a `createReactAgent`, which was the reason to prefer a supervisor
- * over nested invocation: its reasoning ordering, the position of the approval
- * `interrupt()` between tool calls, and the streamed tool-argument accumulation are
- * behaviour that is already tested, and a hand-written loop would have to earn all
- * three back.
+ * **How the lead ends a turn with `pending` set is still unresolved, and three
+ * plausible mechanisms are measured dead in langgraphjs 1.7.3** (each was tested,
+ * not reasoned about - see §8.2 of 项目详细说明):
+ *
+ * 1. `tool -> Command({goto: END})`: ignored. `react_agent_executor.js:327` wires
+ *    `tools` back to the model with a **static** edge; adding `returnDirect: true`
+ *    installs a conditional edge at `:314`, but that router looks for a *ToolMessage*
+ *    named after the tool, which a bare Command carries none of. Observed: the lead
+ *    produced its final answer before the expert ever ran.
+ * 2. `tool -> Command({graph: PARENT, goto: [Send("expert", …)]})`: this is the one
+ *    branch ToolNode forwards (`tool_node.js:252`), and the hop did fire - but the
+ *    Send payload **replaces** the parent's channels. The resulting transcript was
+ *    `tool:EXPERT-OUT | ai:FINAL-ANSWER`: the user turn and the assistant message
+ *    holding the tool call were gone, leaving a ToolMessage answering a call that no
+ *    longer exists.
+ * 3. `postModelHook -> Command({goto: END, update: {pending}})`: also ignored. The
+ *    hook's conditional edge (`:268`) recomputes its destination from `messages`,
+ *    finds the unanswered tool call, and routes to `tools` anyway. Observed order:
+ *    `hook -> delegate-tool-ran -> expert`.
+ *
+ * What is left is for the **lead graph itself** to make that decision - a
+ * three-node hand-built agent (model / tools / delegate-exit) whose router checks
+ * the last message for a `delegate` call, instead of `createReactAgent` doing it.
+ * That costs the three things the executor was quietly providing (reasoning
+ * ordering, the approval position between tool calls, streamed tool-argument
+ * accumulation), all of which `lead.ts` already implements on the consumer side and
+ * which would then need re-verification rather than re-implementation.
  *
  * **One hop node rather than one per expert, deliberately.** `addNode(name)` with a
  * runtime `string` widens the builder's node-name union to `string`, and every edge

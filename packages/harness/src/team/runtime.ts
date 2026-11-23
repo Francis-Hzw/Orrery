@@ -235,6 +235,12 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
     supervisor: buildSupervisor({
       lead: async (state, config) => (await leadGraph.invoke(state, config)) as SupervisorState,
       experts,
+      // Not optional, and a silent omission: without a checkpointer on the *outer*
+      // graph nothing is persisted at all (measured: 4 messages in memory, 0 rows in
+      // `checkpoints`, `hasThread` false). The symptom is not an error - approvals
+      // still work because each inner graph has one - it is history, time travel and
+      // conversation deletion quietly doing nothing.
+      checkpointer: deps.checkpointer,
       ...(deps.maxHops === undefined ? {} : { maxHops: deps.maxHops }),
     }),
   }

@@ -29,7 +29,10 @@ import {
   type ModelConfig,
 } from "../models/registry"
 import { createMoaPanel } from "../moa/panel"
-import { adaptTools, defaultToolRegistry } from "../tools"
+import { adaptTools, defaultToolRegistry, type CallScope } from "../tools"
+import { loadTeam, teamFilePath } from "../team/config"
+import { expertModel } from "../team/models"
+import { writesToDisk } from "@orrery/shared"
 import { createLeadRuntime, toAguiInterrupt, type LeadRuntime } from "./lead"
 
 /**
@@ -359,7 +362,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     // can see, which is the answer the write guard is built on.
     const coverage = new CoverageLedger()
 
-    const tools = adaptTools(registry, ({ signal, threadId, writer }) => ({
+    const contextFor = ({ signal, threadId, writer }: CallScope) => ({
       cwd,
       coverage,
       // The directory named here is never created and never written: measured on
@@ -370,11 +373,27 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       ...(signal ? { signal } : {}),
       ...(threadId ? { threadId } : {}),
       ...(writer ? { writer } : {}),
-    }))
+    })
+
+    const tools = adaptTools(registry, contextFor)
 
     // A model call per index entry is a real spend, so it is the one part of the
     // context manager an operator can turn off without disabling offload itself.
     const distiller = offload.distillation === false ? undefined : createDistiller({ model, store })
+
+    /*
+     * Collaboration is off unless `team.json` says otherwise and validates. When it
+     * is on but broken - an expert whose provider vanished, say - the run stays on
+     * today's single-agent path with a warning rather than failing to start: the
+     * conversation still works, and the log names the row to fix. Turning a
+     * misconfigured team into a dead sidecar would be the worse failure.
+     */
+    const teamLoad = loadTeam(teamFilePath(dataDir))
+    const teamEnabled = teamLoad.team.enabled && teamLoad.error === undefined
+
+    if (teamLoad.team.enabled && teamLoad.error !== undefined) {
+      log.warn("collaboration is enabled but not usable; running without a team", { detail: teamLoad.error })
+    }
 
     log.info("lead agent enabled", {
       model: modelConfig.model,
@@ -383,6 +402,21 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       workspaceRoots: config.workspaceRoots,
       contextStore: { database: contextDatabase, cwd, distiller: Boolean(distiller), ...offload },
       moa: lineup ? { references: lineup.references.map((role) => role.profileId), aggregator: lineup.aggregator.profileId } : false,
+      team: teamEnabled
+        ? {
+            enabled: true,
+            experts: teamLoad.team.experts
+              .filter((expert) => expert.enabled)
+              .map((expert) => ({
+                id: expert.id,
+                provider: expert.model?.provider ?? "（未指定）",
+                model: expert.model?.model ?? "（未指定）",
+                capabilities: expert.capabilities,
+                writes: writesToDisk(expert),
+                reviews: expert.triggers.beforeDelivery,
+              })),
+          }
+        : { enabled: false },
     })
 
     return {
@@ -391,6 +425,23 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         tools,
         checkpointer,
         context: { store, cwd, coverage, ...(distiller ? { distiller } : {}), ...offload },
+        ...(teamEnabled
+          ? {
+              team: {
+                team: teamLoad.team,
+                toolRegistry: registry,
+                // The same context factory, so an expert's tool call is guarded,
+                // approval-asked and ledger-published exactly like the lead's.
+                toolsFor: (subset) => adaptTools(subset, contextFor),
+                modelFor: (agentId) => {
+                  const expert = teamLoad.team.experts.find((candidate) => candidate.id === agentId)
+                  if (expert === undefined) throw new Error(`团队里没有 ${agentId}`)
+
+                  return expertModel(expert)
+                },
+              },
+            }
+          : {}),
       }),
       leadUnavailable: null,
       listThreads,

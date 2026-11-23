@@ -294,3 +294,27 @@ describe("the board channel", () => {
     expect(String(failed[0]?.error)).toContain("503")
   })
 })
+
+describe("persistence", () => {
+  it("leaves a checkpoint behind for the whole run, not only for the inner agents", async () => {
+    /*
+     * The regression this guards was silent: the outer graph was compiled without a
+     * checkpointer, so a completed team run produced a full answer in memory and
+     * **nothing on disk** - history, time travel and delete all quietly did nothing,
+     * while approvals still worked because each inner agent had a checkpointer of its
+     * own. "It answered" is not evidence that it was stored.
+     */
+    const { built, saver } = runtime([hopCall, new AIMessage({ content: "收尾" })], [new AIMessage({ content: "改了 a.ts:12" })])
+
+    const final = await built.supervisor.invoke(
+      { messages: [new HumanMessage({ content: "把 a.ts 改掉" })], hops: 0, refusals: 0, pending: null },
+      { configurable: { thread_id: "T-persist" } },
+    )
+    expect(final.messages.length).toBeGreaterThan(0)
+
+    const tuple = await saver.getTuple({ configurable: { thread_id: "T-persist" } })
+
+    expect(tuple).not.toBeNull()
+    expect((tuple?.checkpoint as { channel_values?: Record<string, unknown> }).channel_values?.messages).toBeDefined()
+  })
+})

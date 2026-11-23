@@ -63,6 +63,18 @@ fn set_settings(
     Ok(view)
 }
 
+/// Restart the sidecar without touching `settings.json`.
+///
+/// The collaboration team lives in `<data>/team.json`, which the sidecar owns and
+/// reads once at start; the webview saves it over HTTP. So a saved team needs a
+/// restart and there is no setting to change alongside it - without this command the
+/// UI would have to write an unrelated env value just to make the restart happen.
+#[tauri::command]
+fn restart_harness(supervisor: State<'_, Supervisor>) -> Result<(), String> {
+    supervisor.restart();
+    Ok(())
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         // The folder picker is the only native dialog this app has, and it is
@@ -113,7 +125,9 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![boot_info, get_settings, set_settings])
+        .invoke_handler(tauri::generate_handler![
+            boot_info, get_settings, set_settings, restart_harness
+        ])
         .build(tauri::generate_context!())
         .expect("Orrery failed to start");
 

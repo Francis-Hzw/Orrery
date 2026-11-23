@@ -5,7 +5,7 @@ import { pickFolder } from "../../lib/settings"
 import type { SettingsState } from "../../lib/useSettings"
 
 /** Which of the two editable sections is open. */
-export type SettingsSection = "workspace" | "model"
+export type SettingsSection = "workspace" | "model" | "team"
 
 /**
  * What each wire dialect is called in the form, naming the request path it
@@ -108,7 +108,8 @@ export function SettingsForm({
   onClose,
 }: {
   settings: SettingsState
-  section: SettingsSection
+  /** The team editor lives in its own component and needs the boot info. */
+  section: Exclude<SettingsSection, "team">
   onClose: () => void
 }) {
   const { view, providers } = settings

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
-import { API_BASE_PATH, type ProviderListResponse, type ProviderSummary } from "@orrery/shared"
+import { API_BASE_PATH, type ProviderListResponse, type ProviderSummary, type TeamConfig } from "@orrery/shared"
 import { inTauri } from "./boot"
 import type { BootInfo } from "./boot"
 
@@ -61,6 +61,56 @@ export async function saveSettings(input: {
     ...(input.envSet === undefined ? {} : { envSet: input.envSet }),
     ...(input.envClear === undefined ? {} : { envClear: input.envClear }),
   })
+}
+
+/**
+ * The team document, read from the running sidecar.
+ *
+ * Never from a copy shipped in the frontend: the file the harness reads is the one
+ * that must be shown, and a divergence between the two is exactly the "the screen
+ * says configured, the agent says nothing" failure this app keeps having to fix.
+ */
+export interface TeamLoadResponse {
+  team: TeamConfig
+  configured: boolean
+  error?: string
+}
+
+export async function fetchTeam(boot: BootInfo, signal?: AbortSignal): Promise<TeamLoadResponse> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/team`, {
+    headers: { Authorization: `Bearer ${boot.token}` },
+    ...(signal ? { signal } : {}),
+  })
+
+  if (!response.ok) throw new Error(`团队配置读取失败：HTTP ${response.status}`)
+  return (await response.json()) as TeamLoadResponse
+}
+
+/**
+ * Saves the team. The sidecar validates first and answers with one line per problem,
+ * naming the row - so a rejected save leaves the previous file standing and the form
+ * can point at the row to fix instead of guessing which of five fields was wrong.
+ */
+export async function saveTeam(
+  boot: BootInfo,
+  team: TeamConfig,
+): Promise<{ ok: true; team: TeamConfig } | { ok: false; errors: string[] }> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/team`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${boot.token}`, "content-type": "application/json" },
+    body: JSON.stringify(team),
+  })
+
+  return (await response.json()) as { ok: true; team: TeamConfig } | { ok: false; errors: string[] }
+}
+
+/**
+ * Restarts the sidecar after a saved team, because `team.json` is read once at
+ * startup. Separate from `set_settings` so saving a team does not have to write an
+ * unrelated environment variable just to get the restart.
+ */
+export async function restartHarness(): Promise<void> {
+  await invoke("restart_harness")
 }
 
 /** The native folder picker. Null means the person cancelled, which is not an error. */

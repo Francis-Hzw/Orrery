@@ -1701,3 +1701,58 @@ body {
     display: none;
   }
 }
+
+/*
+ * The collaboration editor. Rows are boxed rather than floated so a long persona
+ * cannot push the controls of the row below it - the failure mode that makes a form
+ * look broken when it is only unclipped.
+ */
+.team-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-expert {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px;
+  background: var(--panel-inset);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ink-faint);
+  border-radius: var(--radius);
+}
+
+.team-expert.is-serial {
+  border-left-color: var(--accent);
+}
+
+.team-expert-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-persona {
+  resize: vertical;
+  min-height: 54px;
+  font-family: inherit;
+}
+
+.team-model,
+.team-caps,
+.team-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.team-errors {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import { SettingsForm, SettingsSummaries, type SettingsSection } from "../settings/SettingsSections"
+import { TeamSection } from "../team/TeamForm"
 import { Dialog } from "./Dialog"
 import { ThreadList } from "../threads/ThreadList"
 import { CheckpointTimeline } from "../threads/CheckpointTimeline"
@@ -64,6 +65,17 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
             type="button"
             className="nav-item"
             aria-haspopup="dialog"
+            aria-expanded={open === "team"}
+            disabled={!settings.supported}
+            title={settings.supported ? undefined : "开发模式下配置来自仓库 .env，不可修改"}
+            onClick={() => toggle("team")}
+          >
+            团队协作
+          </button>
+          <button
+            type="button"
+            className="nav-item"
+            aria-haspopup="dialog"
             aria-expanded={open === "model"}
             disabled={!settings.supported}
             title={settings.supported ? undefined : "开发模式下配置来自仓库 .env，不可修改"}
@@ -83,8 +95,15 @@ export function LeftRail({ boot }: { boot: BootInfo }) {
       ) : null}
 
       {open !== null ? (
-        <Dialog label={open === "workspace" ? "新建工作区" : "设置"} onClose={close}>
-          <SettingsForm settings={settings} section={open} onClose={close} />
+        <Dialog
+          label={open === "workspace" ? "新建工作区" : open === "team" ? "团队协作" : "设置"}
+          onClose={close}
+        >
+          {open === "team" ? (
+            <TeamSection boot={boot} onClose={close} />
+          ) : (
+            <SettingsForm settings={settings} section={open} onClose={close} />
+          )}
         </Dialog>
       ) : null}
     </nav>

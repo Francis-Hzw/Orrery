@@ -3,9 +3,15 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { z } from "zod"
+import { AIMessage, ToolMessage } from "@langchain/core/messages"
+import type { BaseMessage } from "@langchain/core/messages"
 import { defaultPolicy } from "../permissions/defaults"
 import { CoverageLedger, fileSubject } from "../context/coverage"
+import { renderForModel } from "../context/offload"
+import { ContextStore } from "../context/store"
+import { contentHash } from "../context/tokens"
 import { editFileTool, readFileTool, writeFileTool } from "./fs"
+import { renderOutcome } from "./adapter"
 import { invokeTool, ToolRegistry, type ToolContext, type ToolDefinition } from "./registry"
 
 let tmpRoot: string
@@ -473,3 +479,210 @@ describe("the whole-file write guard", () => {
     expect(outcome.status).toBe("ok")
   })
 })
+
+/**
+ * The second half of the same guard: not *whether* the agent saw the file, but whether
+ * the file is still what it saw.
+ *
+ * These go through the real view - `renderForModel` over the messages a real `read_file`
+ * produced - rather than a hand-written coverage map, because the whole mechanism rests
+ * on one equality: the hash the view records has to be a hash of the file's text. On the
+ * observation's own hash (`tools/fs.ts` used to hand back a JSON envelope) the check
+ * refuses *every* write, and a hand-written map cannot see that: it would match whatever
+ * hash the test chose. The pass-and-fail pair below is what pins it.
+ */
+describe("the stale-view refusal", () => {
+  const casLedger = new CoverageLedger()
+  let viewStore: ContextStore
+  let seq = 0
+
+  beforeAll(() => {
+    viewStore = ContextStore.fromFilePath(path.join(tmpRoot, "cas-context.sqlite"))
+  })
+
+  afterAll(() => {
+    viewStore.close()
+  })
+
+  function casCtx(threadId: string, who: { conversationId?: string; agentId?: string } = {}): ToolContext {
+    return {
+      cwd: workspace,
+      threadId,
+      ...who,
+      policy: defaultPolicy([workspace], path.join(tmpRoot, "home")),
+      coverage: casLedger,
+    }
+  }
+
+  /**
+   * A miniature of the lead loop: run the call, append what the model saw, let the view
+   * re-publish. The re-publish is not decoration - the guard's answer is "what was this
+   * agent shown as of the last prompt", and a test that published once at the start would
+   * be testing a stale ledger rather than a stale file.
+   */
+  function transcript(threadId: string, who: { conversationId?: string; agentId?: string } = {}) {
+    const scope = casCtx(threadId, who)
+    const messages: BaseMessage[] = []
+
+    return {
+      async run(name: string, args: Record<string, unknown>) {
+        const callId = `${threadId}-${(seq += 1)}`
+        const outcome = await invokeTool(registry, { callId, name, args }, scope)
+
+        messages.push(
+          new AIMessage({ content: "", tool_calls: [{ id: callId, name, args, type: "tool_call" }] }),
+          new ToolMessage({ content: renderOutcome(outcome), tool_call_id: callId, name }),
+        )
+        casLedger.publish(
+          { conversationId: who.conversationId ?? threadId, ...(who.agentId === undefined ? {} : { agentId: who.agentId }) },
+          renderForModel(messages, viewStore, {
+            threadId: who.conversationId ?? threadId,
+            runId: "r-cas",
+            cwd: workspace,
+            // Nothing is evicted here: these tests are about a file changing under the
+            // agent, and eviction would answer the coverage question first.
+            thresholdTokens: 100_000,
+          }).coverage,
+        )
+
+        return outcome
+      },
+    }
+  }
+
+  it("lets through a write of a file nobody touched since the read", async () => {
+    seed("l1\nl2\nl3\n")
+    const run = transcript("t-cas-clean")
+
+    expect((await run.run("read_file", { path: "src/a.ts" })).status).toBe("ok")
+    const written = await run.run("write_file", { path: "src/a.ts", content: "rewritten\n" })
+
+    expect(written.status).toBe("ok")
+    expect(fs.readFileSync(target(), "utf8")).toBe("rewritten\n")
+  })
+
+  it("refuses the same write once the file changed on disk", async () => {
+    seed("l1\nl2\nl3\n")
+    const run = transcript("t-cas-stale")
+    await run.run("read_file", { path: "src/a.ts" })
+    fs.writeFileSync(target(), "l1\n改过了\nl3\n", { encoding: "utf8" })
+
+    const written = await run.run("write_file", { path: "src/a.ts", content: "my version\n" })
+
+    expect(written.status).toBe("error")
+    if (written.status !== "error") return
+    expect(written.message).toContain("不是它看到的那一份")
+    // The point of refusing: the outsider's edit survives the attempt.
+    expect(fs.readFileSync(target(), "utf8")).toContain("改过了")
+  })
+
+  it("does not call the agent's own overwrite staleness", async () => {
+    // Read, write, write again. If the ledger kept the hash of the text it *read*,
+    // the second write of a file nobody else touched would be refused, and the
+    // guard would be a tax on editing rather than a protection.
+    seed("l1\nl2\n")
+    const run = transcript("t-cas-self")
+    await run.run("read_file", { path: "src/a.ts" })
+
+    expect((await run.run("write_file", { path: "src/a.ts", content: "first\n" })).status).toBe("ok")
+    expect((await run.run("write_file", { path: "src/a.ts", content: "second\n" })).status).toBe("ok")
+    expect(fs.readFileSync(target(), "utf8")).toBe("second\n")
+  })
+
+  it("refuses a write that was refused before, and again after", async () => {
+    // A refused write authored nothing, so it must not leave a fresh claim behind -
+    // otherwise one failed attempt would unlock the overwrite it just blocked.
+    seed("l1\nl2\n")
+    const run = transcript("t-cas-refused")
+    await run.run("read_file", { path: "src/a.ts" })
+    fs.writeFileSync(target(), "l1\n外部改的\n", { encoding: "utf8" })
+
+    expect((await run.run("write_file", { path: "src/a.ts", content: "a\n" })).status).toBe("error")
+    expect((await run.run("write_file", { path: "src/a.ts", content: "b\n" })).status).toBe("error")
+    expect(fs.readFileSync(target(), "utf8")).toContain("外部改的")
+  })
+
+  it("does not call the agent's own edit staleness", async () => {
+    // Read, edit one region, then rewrite the file. The edit made the agent's picture
+    // current again - it quoted what it changed - so refusing the write here would be the
+    // guard taxing ordinary work instead of protecting against an outside edit.
+    seed("l1\nl2\nl3\n")
+    const run = transcript("t-cas-own-edit")
+    await run.run("read_file", { path: "src/a.ts" })
+    expect((await run.run("edit_file", { path: "src/a.ts", old_string: "l2", new_string: "L2" })).status).toBe("ok")
+
+    const written = await run.run("write_file", { path: "src/a.ts", content: "final\n" })
+    expect(written.status).toBe("ok")
+    expect(fs.readFileSync(target(), "utf8")).toBe("final\n")
+  })
+
+  it("still refuses an outside change that arrived after the agent's own edit", async () => {
+    seed("l1\nl2\nl3\n")
+    const run = transcript("t-cas-after-edit")
+    await run.run("read_file", { path: "src/a.ts" })
+    await run.run("edit_file", { path: "src/a.ts", old_string: "l2", new_string: "L2" })
+    fs.writeFileSync(target(), "L2\n用户加的\n", { encoding: "utf8" })
+
+    expect((await run.run("write_file", { path: "src/a.ts", content: "final\n" })).status).toBe("error")
+    expect(fs.readFileSync(target(), "utf8")).toContain("用户加的")
+  })
+
+  it("says so on the approval card, before a person is asked to approve it", async () => {
+    const file = path.join(outside, "cas.ts")
+    seed("o1\no2\n", file)
+    const run = transcript("t-cas-card")
+    await run.run("read_file", { path: file })
+    fs.writeFileSync(file, "o1\n被改过了\n", { encoding: "utf8" })
+
+    const outcome = await invokeTool(
+      registry,
+      call("write_file", { path: file, content: "mine\n" }),
+      casCtx("t-cas-card"),
+    )
+
+    expect(outcome.status).toBe("needs-approval")
+    if (outcome.status !== "needs-approval") return
+    expect(outcome.request.preview).toContain("不是它看到的那一份")
+  })
+
+  it("re-reads clear the refusal", async () => {
+    // The refusal has to be escapable by the action it names, or the file becomes
+    // unwritable for the rest of the session.
+    seed("l1\nl2\n")
+    const run = transcript("t-cas-reread")
+    await run.run("read_file", { path: "src/a.ts" })
+    fs.writeFileSync(target(), "l1\n新内容\nl3\nl4\n", { encoding: "utf8" })
+    expect((await run.run("write_file", { path: "src/a.ts", content: "x\n" })).status).toBe("error")
+
+    await run.run("read_file", { path: "src/a.ts" })
+    expect((await run.run("write_file", { path: "src/a.ts", content: "y\n" })).status).toBe("ok")
+    expect(fs.readFileSync(target(), "utf8")).toBe("y\n")
+  })
+
+  it("judges each agent by its own view, not the conversation's", async () => {
+    // The lead's read cannot license an expert's overwrite, and an expert's partial
+    // view cannot block the lead's. Both halves matter: a ledger keyed only by
+    // conversation would fail the first, and one that mixed the two ids would fail
+    // the second by refusing a write the lead is entitled to make.
+    seed("l1\nl2\nl3\nl4\n")
+    const partial = new Map([[fileSubject(target()), { whole: false, windows: ["2-3"], seenHash: contentHash("l2\nl3") }]])
+
+    casLedger.publish({ conversationId: "t-cas-agents" }, new Map())
+    casLedger.publish({ conversationId: "t-cas-agents", agentId: "terra" }, partial)
+
+    const expert = await invokeTool(
+      registry,
+      call("write_file", { path: "src/a.ts", content: "expert\n" }),
+      casCtx("t-cas-agents#terra", { conversationId: "t-cas-agents", agentId: "terra" }),
+    )
+    expect(expert.status).toBe("error")
+
+    const lead = await invokeTool(
+      registry,
+      call("write_file", { path: "src/a.ts", content: "lead\n" }),
+      casCtx("t-cas-agents"),
+    )
+    expect(lead.status).toBe("ok")
+  })
+})
+

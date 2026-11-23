@@ -7,13 +7,10 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
 import { AGENT_TASK_ACTIVITY, MOA_BRANCH_ACTIVITY, agentTaskContentSchema, moaBranchContentSchema, type AgentTaskContent, type MoaBranchContent } from "@orrery/shared"
-import { renderForModel } from "../context/offload"
 import { buildTeamRuntime, type TeamRuntimeDeps } from "../team/runtime"
-import type { CoverageLedger } from "../context/coverage"
-import { DISTILLER_TAG, type Distiller } from "../context/distiller"
-import type { ContextStore } from "../context/store"
+import { DISTILLER_TAG } from "../context/distiller"
+import { applyContextView, type LeadContext } from "../context/view"
 import { blocksText } from "../models/content"
-import { log } from "../logger"
 import type { ModelEvent } from "../agui/translate"
 
 export interface LeadRequest {
@@ -46,7 +43,9 @@ edit_file with the exact text you read: it refuses a quote that is absent or
 matches more than once, so a wrong recollection fails loudly instead of quietly
 rewriting the file. write_file replaces the whole file, and for a file that
 already exists it needs a read of the whole file first - use it for new files
-and for genuine rewrites, not as a way around edit_file.
+and for genuine rewrites, not as a way around edit_file. That read has to be
+current: if the file changed after you looked, write_file refuses and you
+re-read before deciding again.
 
 Tool results are text. Read the marker, because they mean different things:
 - NEEDS_APPROVAL: the action was NOT performed and a person has to be asked.
@@ -85,27 +84,6 @@ To ask what is in the index without re-running anything - "what do I have about
 auth", not "did I read this exact file" - use search_conclusions. It answers with
 ids and summaries only; re-reading a file to remember it wastes the whole store.`
 
-export interface LeadContext {
-  store: ContextStore
-  /** The run's workspace; the view canonicalises relative paths against it. */
-  cwd: string
-  thresholdTokens?: number
-  liveWindow?: number
-  protectNewestPerSubject?: boolean
-  /**
-   * Upgrades index entries from byte-counts to judgement. Optional because the
-   * view is correct without it - a mechanical summary is a dull entry, not a
-   * broken run.
-   */
-  distiller?: Distiller
-  /**
-   * Receives what each render left in front of the model, so `write_file` can
-   * refuse a whole-file overwrite built from a partial view. Optional because a
-   * harness without one has no guard there rather than a wrong one.
-   */
-  coverage?: CoverageLedger
-}
-
 export function createLeadRuntime(deps: {
   model: BaseChatModel
   tools: StructuredToolInterface[]
@@ -119,8 +97,12 @@ export function createLeadRuntime(deps: {
    * through the supervisor instead of the bare react agent. Absent means today's
    * path, unchanged - which is the point: a feature that is off must not be a
    * second implementation of the loop that everyone else depends on.
+   *
+   * `context` is excluded on purpose: an expert's view has to publish into the *same*
+   * ledger and store the lead's does, so the runtime hands down the one it was given
+   * rather than accepting a second one here.
    */
-  team?: Omit<TeamRuntimeDeps, "leadModel" | "leadTools" | "buildLeadMessages" | "checkpointer">
+  team?: Omit<TeamRuntimeDeps, "leadModel" | "leadTools" | "buildLeadMessages" | "checkpointer" | "context">
 }): LeadRuntime {
   /**
    * `prompt` as a function is the injection point LangGraph gives us: it shapes
@@ -135,42 +117,15 @@ export function createLeadRuntime(deps: {
   const prompt = context
     ? (state: { messages: BaseMessage[] }, config: RunnableConfig) => {
         const configurable = (config.configurable ?? {}) as Record<string, unknown>
-        const threadId = String(configurable.thread_id ?? "")
-        const report = renderForModel(state.messages, context.store, {
-          threadId,
+        const shown = applyContextView(context, state.messages, {
+          // The lead's own thread id *is* the conversation id; an expert's is not, which
+          // is why the view takes the conversation rather than the thread.
+          conversationId: String(configurable.thread_id ?? ""),
+          ...(deps.agentId === undefined ? {} : { agentId: deps.agentId }),
           runId: config.runId ?? "no-run-id",
-          cwd: context.cwd,
-          thresholdTokens: context.thresholdTokens,
-          liveWindow: context.liveWindow,
-          protectNewestPerSubject: context.protectNewestPerSubject,
         })
 
-        // The view has no business calling a model, so it names what needs
-        // judgement and this - the thing that owns the run - decides to spend it.
-        context.distiller?.enqueue(threadId, report.distillPending)
-
-        // Published every render, not only a render that offloaded something:
-        // the write guard asks "what was this model shown last time", and an
-        // answer that lags a turn behind the prompt is an answer about a
-        // conversation the agent is not in.
-        context.coverage?.publish({ conversationId: threadId, ...(deps.agentId === undefined ? {} : { agentId: deps.agentId }) }, report.coverage)
-
-        // Only when something actually moved: this runs before every model
-        // call, and a line per call for a conversation that needs no offload
-        // would bury the runs that do.
-        if (report.replaced > 0 || report.duplicates > 0 || report.dereferences > 0 || report.blindWrites > 0) {
-          log.info("context view", {
-            replaced: report.replaced,
-            newConclusions: report.offloaded,
-            tokensSaved: report.tokensSaved,
-            duplicates: report.duplicates,
-            dereferences: report.dereferences,
-            blindWrites: report.blindWrites,
-            distillPending: report.distillPending.length,
-          })
-        }
-
-        return [new SystemMessage(SYSTEM_PROMPT + OFFLOAD_NOTE), ...report.messages]
+        return [new SystemMessage(SYSTEM_PROMPT + OFFLOAD_NOTE), ...shown]
       }
     : SYSTEM_PROMPT
 
@@ -196,6 +151,9 @@ export function createLeadRuntime(deps: {
           ...deps.team,
           leadModel: deps.model,
           leadTools: deps.tools,
+          // The same store, the same ledger: an expert that published into a second
+          // CoverageLedger would be answered by a guard that never reads it.
+          ...(context === undefined ? {} : { context }),
           checkpointer: deps.checkpointer ?? new MemorySaver(),
           buildLeadMessages: async (state, config) =>
             typeof prompt === "string" ? [new SystemMessage(prompt), ...state.messages] : await prompt(state, config),

@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest"
-import { resumeToDecision } from "./bootstrap"
+import { resumeToDecision, scopeIdentity } from "./bootstrap"
+
+describe("scopeIdentity", () => {
+  it("carries all three identities a scoped call arrives with", () => {
+    expect(
+      scopeIdentity({ threadId: "T#terra", conversationId: "T", agentId: "terra" }),
+    ).toEqual({ threadId: "T#terra", conversationId: "T", agentId: "terra" })
+  })
+
+  it("leaves an absent identity absent instead of inventing one", () => {
+    // An empty or guessed conversation id is how one conversation's reading ends up
+    // licensing another's write, and how an expert stops finding its own handles.
+    expect(scopeIdentity({})).toEqual({})
+    expect(scopeIdentity({ threadId: "T" })).toEqual({ threadId: "T" })
+  })
+
+  it("selects identities rather than passing the whole scope through", () => {
+    expect(scopeIdentity({ threadId: "T", callId: "c1", writer: () => {} })).toEqual({ threadId: "T" })
+  })
+})
 
 describe("resumeToDecision", () => {
   it("accepts only an explicit allow", () => {

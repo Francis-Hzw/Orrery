@@ -2,7 +2,8 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { z } from "zod"
 import { checkContainment, matchesDeniedBasename } from "../permissions/paths"
-import { fileSubject } from "../context/coverage"
+import { fileSubject, type LedgerViewer } from "../context/coverage"
+import { contentHash } from "../context/tokens"
 import type { PermissionPolicy } from "../permissions/risk"
 import { unifiedDiff } from "./diff"
 import type { ToolContext, ToolDefinition } from "./registry"
@@ -107,7 +108,7 @@ async function readTextForEdit(resolved: string): Promise<string> {
 export const writeFileTool: ToolDefinition = {
   name: "write_file",
   description:
-    "Write a file, replacing it entirely. Needs a full read of an existing file first: a partial view is not the file. Prefer edit_file for local changes.",
+    "Write a file, replacing it entirely. Needs a full read of an existing file first - a partial view is not the file - and the read has to be current: if the bytes on disk no longer match what you were shown, the write is refused and you must re-read. Prefer edit_file for local changes.",
   parameters: z.object({
     path: nonEmptyString(),
     content: z.string(),
@@ -123,7 +124,7 @@ export const writeFileTool: ToolDefinition = {
     if (before === null) return `新建 ${resolved}（当前不存在），写入 ${content.split("\n").length} 行`
     if (before.includes("\0")) return `${resolved} 现在是二进制文件，这次写入会用文本覆盖它`
 
-    const warning = partialViewWarning(ctx, resolved, before)
+    const warning = overwriteRisk(ctx, resolved, before)
     const diff = unifiedDiff(before, content)
     return warning === null ? diff : `${warning}\n\n${diff}`
   },
@@ -139,7 +140,7 @@ export const writeFileTool: ToolDefinition = {
       throw new Error(`${resolved} 看起来是二进制文件，拒绝用文本覆盖`)
     }
 
-    const warning = partialViewWarning(ctx, resolved, before)
+    const warning = overwriteRisk(ctx, resolved, before)
     if (warning !== null) throw new Error(warning)
 
     if (args.createParents !== false) await fs.mkdir(path.dirname(resolved), { recursive: true })
@@ -149,41 +150,81 @@ export const writeFileTool: ToolDefinition = {
       path: resolved,
       bytesWritten: Buffer.byteLength(content, "utf8"),
       replaced: before !== null,
+      // What is on disk now, for the write guard's freshness check. Reported by the tool
+      // rather than re-derived by the view, because this is the only place that has the
+      // bytes and the filesystem in the same scope - and the view needs the same number a
+      // later read will produce, or every following write looks stale.
+      contentHash: contentHash(content),
       diff: unifiedDiff(before ?? "", content, { maxLines: 40 }),
     }
   },
 }
 
 /**
- * Refuses to replace a file the agent has only looked at in part, and returns
- * null when the write is justified.
+ * Refuses a whole-file overwrite the agent has not earned, and returns null when the
+ * write is justified.
  *
- * `write_file` sends every byte of the new file, so anything outside the region
- * the model can currently see is dropped on the floor - and arriving with a
- * partial view is the normal case, because nobody re-reads a nine hundred line
- * file to change one line of it. `edit_file` exists for exactly that case, so
- * the refusal carries the alternative rather than only the complaint.
+ * `write_file` sends every byte of the new file, so anything outside the region the
+ * model can currently see is dropped on the floor - and arriving with a partial view is
+ * the normal case, because nobody re-reads a nine hundred line file to change one line
+ * of it. `edit_file` exists for exactly that case, so the refusal carries the alternative
+ * rather than only the complaint.
  *
- * Silence is deliberate when the ledger has nothing for this thread: after a
- * restart the agent really does hold what it read in the previous process, and
- * refusing every write until it re-reads everything would be a worse failure
- * than the overwrite this guards.
+ * Two independent claims have to hold, and they fail differently:
+ *
+ * 1. **coverage** - every line was in front of it (`seen.whole`).
+ * 2. **currency** - the file is still the one it was shown (`seen.seenHash`). The agent's
+ *    whole-file picture is a snapshot, and an overwrite written against a stale snapshot
+ *    deletes whatever someone else did in the meantime. This is the optimistic-concurrency
+ *    check: the write carries an implicit expectation - "the file is what I saw" - and the
+ *    disk answers it. Nothing is locked and nothing is polled; a writer that never read
+ *    pays nothing, and only a write that would land on changed bytes is refused.
+ *
+ * Silence is deliberate when the ledger has nothing for this thread: after a restart the
+ * agent really does hold what it read in the previous process, and refusing every write
+ * until it re-reads everything would be a worse failure than the overwrite this guards.
+ * A hash it never recorded (`seenHash` absent - a window-only view, or an entry from
+ * before the ledger carried one) is answered the same way: no claim, no check.
  */
-function partialViewWarning(ctx: ToolContext, resolved: string, before: string | null): string | null {
+function overwriteRisk(ctx: ToolContext, resolved: string, before: string | null): string | null {
   if (before === null) return null
 
-  const seen = ctx.coverage?.peek(
-    ctx.threadId === undefined ? undefined : { conversationId: ctx.conversationId ?? ctx.threadId, ...(ctx.agentId === undefined ? {} : { agentId: ctx.agentId }) },
-    fileSubject(resolved),
-  )
-  if (seen === undefined || seen.whole) return null
+  const seen = ctx.coverage?.peek(viewerOf(ctx), fileSubject(resolved))
+  if (seen === undefined) return null
 
-  const windows = seen.windows.length > 0 ? seen.windows.join("、") : "（没有仍在手上的片段）"
+  if (!seen.whole) {
+    const windows = seen.windows.length > 0 ? seen.windows.join("、") : "（没有仍在手上的片段）"
 
-  return (
-    `${resolved} 有 ${before.split("\n").length} 行，而它手上只有其中这些片段：${windows}。` +
-    "整文件覆盖会删掉它没看过的行：改一处就用 edit_file，确实要重写整个文件就先 read_file 不带 limit 读一遍。"
-  )
+    return (
+      `${resolved} 有 ${before.split("\n").length} 行，而它手上只有其中这些片段：${windows}。` +
+      "整文件覆盖会删掉它没看过的行：改一处就用 edit_file，确实要重写整个文件就先 read_file 不带 limit 读一遍。"
+    )
+  }
+
+  if (seen.seenHash !== undefined && seen.seenHash !== contentHash(before)) {
+    return (
+      `${resolved} 在磁盘上已经不是它看到的那一份了（它看到的是 ${seen.windows.join("、") || "整个文件"}，` +
+      `现在 ${before.split("\n").length} 行、内容哈希对不上）——可能是用户或另一个 agent 改过。` +
+      "整文件覆盖会把那些改动一起抹掉：先重新 read_file 读一遍现在的全文再决定，或者改用 edit_file 精确替换。"
+    )
+  }
+
+  return null
+}
+
+/**
+ * Whose view the guard is asking about. The identity is read from the call rather than
+ * assumed: an expert's reads belong to the expert, so its writes are judged against its
+ * own view - and a call that arrived with no thread id at all is not judged at all
+ * (guessing would let one conversation's reading license another's overwrite).
+ */
+function viewerOf(ctx: ToolContext): LedgerViewer | undefined {
+  if (ctx.threadId === undefined) return undefined
+
+  return {
+    conversationId: ctx.conversationId ?? ctx.threadId,
+    ...(ctx.agentId === undefined ? {} : { agentId: ctx.agentId }),
+  }
 }
 
 /**
@@ -242,6 +283,10 @@ export const editFileTool: ToolDefinition = {
       replacements: edited.replacements,
       changed: edited.after !== before,
       bytesWritten: edited.after === before ? 0 : Buffer.byteLength(edited.after, "utf8"),
+      // The agent quoted the region it changed, so its picture of the file is current
+      // again, and the guard needs the number that proves it. Without this field a
+      // read → edit → rewrite sequence is refused as stale by the agent's own edit.
+      contentHash: contentHash(edited.after),
       diff: unifiedDiff(before, edited.after, { maxLines: 40 }),
     }
   },

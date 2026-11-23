@@ -91,10 +91,16 @@ export function expertSystemPrompt(expert: ExpertAgent): string {
 /**
  * The expert's first message: the brief and the handles it may open.
  *
- * There is deliberately no parameter for prior messages. The supervisor runs an
- * expert as its own graph node with its own thread, and the only channel between
- * them is this text plus the store handles - which is what makes "did the writer
- * actually see the file it changed" an answerable question later.
+ * There is deliberately no parameter for the *lead's* messages. The supervisor runs an
+ * expert as its own graph node with its own thread, and the only channel into it is this
+ * text plus the store handles - which is what makes "did the writer actually see the file
+ * it changed" an answerable question: everything the expert can cite is either in the
+ * brief, in a handle it opened, or in a read it made itself.
+ *
+ * The expert does accumulate its own turns within and across hops (`runtime.ts` hands this
+ * message in as state and then shows it what it did), so "what it read" includes its own
+ * earlier tool calls. That is the agent's own work, not the lead's transcript, and the
+ * coverage ledger attributes it to the expert either way.
  */
 export function expertUserMessage(input: ExpertBrief): string {
   const handles = input.handles.filter((handle) => handle.trim().length > 0)

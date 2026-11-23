@@ -39,6 +39,16 @@ export interface OffloadOptions {
    * what makes `blindWrites` an invariant to assert rather than a rate to watch.
    */
   protectNewestPerSubject?: boolean
+  /**
+   * Show every observation verbatim: nothing is replaced, nothing new is stored.
+   *
+   * The pass still runs, because everything else it produces is wanted - the coverage
+   * map, the duplicate and dereference counts. This switches off only the eviction,
+   * which is the one part that changes what the model can see. Used for an expert's
+   * view: its hop is short and bounded, and a file it read is still verbatim in front of
+   * it, so the ledger's answer about it is exact rather than estimated.
+   */
+  verbatim?: boolean
 }
 
 export interface OffloadReport {
@@ -227,7 +237,7 @@ export function renderForModel(
       }
     }
 
-    if (isRecovery || observation.tokens < threshold || isProtected || isLive) continue
+    if (options.verbatim === true || isRecovery || observation.tokens < threshold || isProtected || isLive) continue
 
     const { id, created } = store.upsert({
       threadId: options.threadId,
@@ -450,12 +460,32 @@ function identify(
  * Only views count, and only ones this render kept: the question the guard asks
  * is "could the agent write this file from what it can read right now", and a
  * receipt for a write it has not made yet answers nothing.
+ *
+ * A completed mutation is the one non-view that counts, and it wins over anything earlier
+ * for that file: the tool reports the bytes it left behind, so the ledger's answer to "is
+ * the agent's picture current" is the disk's own answer. Without that rule the newest whole
+ * claim stays the read that *preceded* the write, and a second legitimate overwrite of a
+ * file nobody else touched - or any overwrite after an edit - is refused as stale.
  */
 function fileCoverage(observations: Observation[], replaced: Map<number, string>): Map<string, FileCoverage> {
   const coverage = new Map<string, FileCoverage>()
 
   for (const observation of observations) {
-    if (!observation.isView || !observation.subject.startsWith("file:")) continue
+    if (!observation.subject.startsWith("file:")) continue
+
+    const settled = observation.tool === "write_file" || observation.tool === "edit_file" ? settledHash(observation) : undefined
+    if (settled !== undefined) {
+      const entry = coverage.get(observation.subject) ?? { whole: false, windows: [] }
+      entry.seenHash = settled
+      // Only `write_file` states that the agent holds every line: it authored them. An
+      // edit refreshes the currency claim and leaves the coverage claim as it found it,
+      // so a writer that only ever read a window stays refused for reading a window.
+      if (observation.tool === "write_file") entry.whole = true
+      coverage.set(observation.subject, entry)
+      continue
+    }
+
+    if (!observation.isView) continue
     if (replaced.has(observation.index)) continue
 
     const entry = coverage.get(observation.subject) ?? { whole: false, windows: [] }
@@ -516,6 +546,24 @@ function readEnvelope(observation: Observation): ReadEnvelope | null {
     truncated: envelope.truncated === true,
     content: typeof envelope.content === "string" ? envelope.content : "",
   }
+}
+
+/**
+ * The bytes a mutation left on disk, as the tool reported them.
+ *
+ * Success is read from the result rather than assumed: `renderOutcome` renders every
+ * failure - `NEEDS_APPROVAL`, `DENIED`, `REFUSED`, `ERROR` - as prose, so only a write
+ * that actually ran carries the field. Crediting a refused write with a fresh claim would
+ * hand the next overwrite a clean staleness check on content that was never written.
+ *
+ * The claim survives the eviction of its own receipt, which is the reason it is reported
+ * rather than re-derived from the transcript: the file is what it is, however the messages
+ * around it are arranged.
+ */
+function settledHash(observation: Observation): string | undefined {
+  const result = parseObject(observation.body)
+
+  return result !== null && typeof result.contentHash === "string" ? result.contentHash : undefined
 }
 
 function parseObject(text: string | undefined): Record<string, unknown> | null {

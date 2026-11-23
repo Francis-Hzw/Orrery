@@ -106,6 +106,65 @@ describe("read_conclusion", () => {
   })
 })
 
+describe("the conversation scope, when the writer is not the conversation", () => {
+  /**
+   * An expert's checkpoint thread is `t#terra` while the conclusions the lead stored -
+   * the ones it named in the delegation - live under `t`. Read through the thread alone
+   * the expert is searching its own empty patch of ground, which is the failure
+   * `conversationId` exists to prevent.
+   *
+   * Each case comes as a pair, and the pair is the point: the second half is a control
+   * that the fixture really is invisible on the thread. Without it, a tool that ignored
+   * `conversationId` and queried the thread would still answer "one hit" for any id the
+   * store happened to return, and the assertion would be about nothing. This is the
+   * shape of the test the previous commit's mutation survived.
+   */
+  const expert = (conversationId?: string): ToolContext => ({
+    cwd: tmpRoot,
+    threadId: "t#terra",
+    ...(conversationId === undefined ? {} : { conversationId }),
+    agentId: "terra",
+    policy: defaultPolicy([tmpRoot], tmpRoot),
+  })
+
+  it("finds the lead's entry by text when told which conversation it belongs to", async () => {
+    const outcome = await call("search_conclusions", { query: "session cookie" }, expert("t"))
+
+    expect(outcome.status).toBe("ok")
+    if (outcome.status !== "ok") return
+    const payload = JSON.parse(JSON.stringify(outcome.data)) as { hits: Array<{ title: string }>; totalStored: number }
+
+    expect(payload.hits).toHaveLength(1)
+    expect(payload.hits[0]?.title).toContain("src/auth.ts")
+    // Counted on the same scope: a search that found the hit while `totalStored`
+    // reported the agent's empty thread would be a number nobody can act on.
+    expect(payload.totalStored).toBe(1)
+  })
+
+  it("finds nothing on the agent's own thread, which is what makes the above an assertion", async () => {
+    const outcome = await call("search_conclusions", { query: "session cookie" }, expert())
+
+    expect(outcome.status).toBe("ok")
+    if (outcome.status !== "ok") return
+    expect(JSON.stringify(outcome.data)).toContain('"hits":[]')
+  })
+
+  it("opens a handle the conversation holds, not one its thread holds", async () => {
+    const opened = await call("read_conclusion", { id: ownId() }, expert("t"))
+
+    expect(opened.status).toBe("ok")
+    if (opened.status !== "ok") return
+    expect(opened.data).toMatchObject({ body: "the full file contents" })
+
+    // Same id, same agent, no conversation named: the control, so the line above
+    // cannot pass by falling back to whatever the thread happens to hold.
+    const blind = await call("read_conclusion", { id: ownId() }, expert())
+    expect(blind.status).toBe("ok")
+    if (blind.status !== "ok") return
+    expect(blind.data).toMatchObject({ error: expect.stringContaining("in this thread") })
+  })
+})
+
 describe("search_conclusions", () => {
   it("returns summaries and ids, never bodies", async () => {
     const outcome = await call("search_conclusions", { query: "session cookie" })

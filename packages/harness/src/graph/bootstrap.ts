@@ -201,6 +201,25 @@ function tryOpenContextStore(database: string): ContextStore | undefined {
   }
 }
 
+/**
+ * The identities a tool call arrives with, copied out of the run's config.
+ *
+ * Kept separate and exported because losing one of them fails silently in two
+ * different directions. Without `conversationId` an expert opens no handle - the store is
+ * keyed by conversation while its own checkpoint thread carries the `#<agent>` suffix, so
+ * the tool answers "nothing stored here" and the expert falls back to guessing. Without
+ * `agentId` the write guard asks the wrong question: "has anyone in this conversation seen
+ * the file" instead of "has this writer seen it", which lets the lead's reading license an
+ * expert's overwrite.
+ */
+export function scopeIdentity(scope: CallScope): { threadId?: string; conversationId?: string; agentId?: string } {
+  return {
+    ...(scope.threadId === undefined ? {} : { threadId: scope.threadId }),
+    ...(scope.conversationId === undefined ? {} : { conversationId: scope.conversationId }),
+    ...(scope.agentId === undefined ? {} : { agentId: scope.agentId }),
+  }
+}
+
 export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   const dataDir = resolveDataDir(config)
   const cwd = config.workspaceRoots[0] ?? process.cwd()
@@ -362,7 +381,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     // can see, which is the answer the write guard is built on.
     const coverage = new CoverageLedger()
 
-    const contextFor = ({ signal, threadId, writer }: CallScope) => ({
+    const contextFor = (scope: CallScope) => ({
       cwd,
       coverage,
       // The directory named here is never created and never written: measured on
@@ -370,9 +389,9 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       // simply runs no hook, and that is the whole job it has to do.
       policy: { ...defaultPolicy(config.workspaceRoots), hooklessDir: join(dataDir, "no-hooks") },
       requestApproval: askHuman,
-      ...(signal ? { signal } : {}),
-      ...(threadId ? { threadId } : {}),
-      ...(writer ? { writer } : {}),
+      ...scopeIdentity(scope),
+      ...(scope.signal ? { signal: scope.signal } : {}),
+      ...(scope.writer ? { writer: scope.writer } : {}),
     })
 
     const tools = adaptTools(registry, contextFor)

@@ -542,14 +542,140 @@ describe("the coverage handed to the write guard", () => {
     expect(report.coverage.has(subject("src/unseen.ts"))).toBe(false)
   })
 
-  it("does not treat a write receipt as a view of the file", () => {
-    // The receipt of a write the agent has not made yet cannot be evidence that
-    // it saw anything.
+  it("does not treat a write that never ran as a view of the file", () => {
+    // Every failure shape `renderOutcome` produces is prose, so none of them can
+    // claim authorship. Crediting a refused write would hand the next overwrite a
+    // clean freshness check on bytes that never reached the disk.
+    for (const body of [
+      JSON.stringify({ path: "x" }),
+      JSON.stringify({ path: "x", bytesWritten: 10 }),
+      "NEEDS_APPROVAL write_file | level=workspace-write",
+      "REFUSED write_file: policy",
+      "DENIED write_file: user denied this call",
+      "ERROR write_file: EPERM",
+    ]) {
+      const report = shown([...turn("write_file", { path: "src/authored.ts", content: "brand new\n" }, body)])
+
+      expect(report.coverage.has(subject("src/authored.ts"))).toBe(false)
+    }
+  })
+
+  it("records a completed write as the whole file the agent just authored", () => {
+    // It wrote every byte, so from this moment it holds the file even if it only
+    // ever read a window - and the hash of what it sent is what the next read of
+    // the same file must match.
     const report = shown([
-      ...turn("write_file", { path: "src/authored.ts", content: "brand new\n" }, JSON.stringify({ path: "x" })),
+      ...turn(
+        "write_file",
+        { path: "src/mine.ts", content: "brand new\n" },
+        JSON.stringify({ path: "x", bytesWritten: 10, contentHash: contentHash("brand new\n") }),
+      ),
     ])
 
-    expect(report.coverage.has(subject("src/authored.ts"))).toBe(false)
+    expect(report.coverage.get(subject("src/mine.ts"))).toMatchObject({
+      whole: true,
+      seenHash: contentHash("brand new\n"),
+    })
+  })
+
+  it("lets the newest whole claim win, so its own write is not a stale view", () => {
+    // Read, overwrite, overwrite again: without the write claim the ledger keeps
+    // the hash of the *original* text and refuses the second write - the guard
+    // would be blocking the agent from changing a file nobody else touched.
+    const report = shown([
+      ...turn("read_file", { path: "src/win.ts" }, envelope("src/win.ts", 1, 5, 5, SMALL)),
+      ...turn(
+        "write_file",
+        { path: "src/win.ts", content: "second\n" },
+        JSON.stringify({ path: "x", bytesWritten: 7, contentHash: contentHash("second\n") }),
+      ),
+    ])
+
+    expect(report.coverage.get(subject("src/win.ts"))?.seenHash).toBe(contentHash("second\n"))
+  })
+
+  it("refreshes the hash on an edit without claiming the whole file", () => {
+    // An edit makes the agent's picture current again, which the freshness check has to
+    // know about. But quoting one region is not having read nine hundred lines, so the
+    // coverage half of the answer must not move with it.
+    const report = shown([
+      ...turn("read_file", { path: "src/halves.ts", offset: 0, limit: 50 }, envelope("src/halves.ts", 1, 50, 100, SMALL)),
+      ...turn(
+        "edit_file",
+        { path: "src/halves.ts", old_string: "l2", new_string: "L2" },
+        JSON.stringify({ path: "x", bytesWritten: 11, contentHash: contentHash("l1\nL2\nl3\n") }),
+      ),
+    ])
+
+    expect(report.coverage.get(subject("src/halves.ts"))).toMatchObject({
+      whole: false,
+      seenHash: contentHash("l1\nL2\nl3\n"),
+    })
+  })
+})
+
+/**
+ * The mode an expert's view runs in: every body stays verbatim, because a hop is
+ * short and its reads are still on screen - while the coverage answer, which is the
+ * reason the pass is worth running at all, is still produced.
+ */
+describe("a verbatim view", () => {
+  const subject = (rel: string) => fileSubject(path.join(cwd, rel))
+
+  it("replaces nothing, stores nothing, and still says what the model holds", () => {
+    const body = JSON.stringify({
+      path: path.join(cwd, "src/big.ts"),
+      content: BIG,
+      fromLine: 1,
+      toLine: 61,
+      totalLines: 61,
+      truncated: false,
+    })
+    const messages = [...turn("read_file", { path: "src/big.ts" }, body)]
+
+    /*
+     * `protectNewestPerSubject: false` is not a convenience: with the default protection
+     * on, a lone read is kept verbatim by that rule and the test would pass with the
+     * `verbatim` flag doing nothing. That is how this mutation survived its first run.
+     */
+    const report = render(messages, {
+      thresholdTokens: 40,
+      liveWindow: 0,
+      protectNewestPerSubject: false,
+      verbatim: true,
+      threadId: "thread-verbatim",
+    })
+
+    expect(report.replaced).toBe(0)
+    expect(report.offloaded).toBe(0)
+    expect(report.messages).toBe(messages)
+    expect(store.count("thread-verbatim")).toBe(0)
+    expect(report.coverage.get(subject("src/big.ts"))).toMatchObject({
+      whole: true,
+      seenHash: contentHash(BIG),
+    })
+  })
+
+  it("switches off eviction only, so a window is still reported as a window", async () => {
+    const body = JSON.stringify({
+      path: path.join(cwd, "src/part2.ts"),
+      content: "l2\nl3",
+      fromLine: 2,
+      toLine: 3,
+      totalLines: 9,
+      truncated: true,
+    })
+
+    const report = render([...turn("read_file", { path: "src/part2.ts", offset: 1, limit: 2 }, body)], {
+      thresholdTokens: 1,
+      liveWindow: 0,
+      protectNewestPerSubject: false,
+      verbatim: true,
+      threadId: "thread-verbatim-part",
+    })
+
+    expect(report.replaced).toBe(0)
+    expect(report.coverage.get(subject("src/part2.ts"))).toMatchObject({ whole: false, windows: ["2-3"] })
   })
 })
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { z } from "zod"
 import { tool } from "@langchain/core/tools"
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
@@ -9,9 +9,12 @@ import { MemorySaver } from "@langchain/langgraph"
 import { defaultTeam, type TeamConfig } from "@orrery/shared"
 import { adaptTools } from "../tools/adapter"
 import { createReadConclusionTool } from "../tools/context"
+import { readFileTool, writeFileTool } from "../tools/fs"
 import { ToolRegistry } from "../tools/registry"
 import { ContextStore } from "../context/store"
+import { CoverageLedger, fileSubject } from "../context/coverage"
 import { defaultPolicy } from "../permissions/defaults"
+import { scopeIdentity } from "../graph/bootstrap"
 import path from "node:path"
 import fsNode from "node:fs"
 import osNode from "node:os"
@@ -476,3 +479,208 @@ describe("an expert reopening a handle", () => {
     fsNode.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   })
 })
+
+/**
+ * The precondition S4-3 was waiting on (§8.3): the write guard asks the *view* what the
+ * agent was shown, and only `lead.ts` ran a view. An expert wrote against an empty ledger,
+ * which the guard answers with silence - so the gate was open for exactly the agent that
+ * was about to be given tools.
+ *
+ * These run the whole chain - delegation, the expert's own tool calls, the shared ledger,
+ * the real `write_file` - because the failure this is closing is a wiring failure. Asserting
+ * that `buildMessages` calls the view would not have caught the shape it actually had.
+ */
+describe("the expert view", () => {
+  let root: string
+  let workspace: string
+  let store: ContextStore
+  let coverage: CoverageLedger
+
+  beforeAll(() => {
+    root = fsNode.realpathSync(fsNode.mkdtempSync(path.join(osNode.tmpdir(), "orrery-expert-view-")))
+    workspace = path.join(root, "proj")
+    fsNode.mkdirSync(path.join(workspace, "src"), { recursive: true })
+    store = ContextStore.fromFilePath(path.join(root, "context.sqlite"))
+  })
+
+  afterAll(() => {
+    store.close()
+    fsNode.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  })
+
+  /** A file with distinct lines, so a window and a whole read cannot be confused. */
+  function reset(content: string): string {
+    fsNode.writeFileSync(path.join(workspace, "src", "a.ts"), content, { encoding: "utf8" })
+
+    return content
+  }
+
+  /**
+   * The production wiring as closely as a stub can copy it: one ledger, the real tool
+   * definitions, and the identity mapping imported from `bootstrap` rather than
+   * re-derived here - re-deriving it is what left the expert unattributed in the first place.
+   */
+  function wired(expertTurns: AIMessage[], source = team()) {
+    coverage = new CoverageLedger()
+    source.experts = source.experts.map((expert) =>
+      expert.id === "terra" ? { ...expert, capabilities: ["read_file", "write_file"] } : expert,
+    )
+    const registry = new ToolRegistry([readFileTool, writeFileTool])
+    const leadModel = new ScriptedModel([hopCall, new AIMessage({ content: "收尾" })], "lead")
+
+    const built = buildTeamRuntime({
+      team: source,
+      leadModel,
+      leadTools: [],
+      buildLeadMessages: (state) => state.messages,
+      toolRegistry: registry,
+      toolsFor: (subset) =>
+        adaptTools(subset, (scope) => ({
+          cwd: workspace,
+          policy: defaultPolicy([workspace], path.join(root, "home")),
+          coverage,
+          ...scopeIdentity(scope),
+        })),
+      modelFor: () => new ScriptedModel(expertTurns, "terra"),
+      context: { store, cwd: workspace, coverage, thresholdTokens: 100_000 },
+      checkpointer: new MemorySaver(),
+    })
+
+    return built
+  }
+
+  const readCall = (args: Record<string, unknown>) =>
+    new AIMessage({ content: "", tool_calls: [{ id: "r1", name: "read_file", args, type: "tool_call" }] })
+
+  const writeCall = (content: string) =>
+    new AIMessage({
+      content: "",
+      tool_calls: [{ id: "w1", name: "write_file", args: { path: "src/a.ts", content }, type: "tool_call" }],
+    })
+
+  async function runHop(built: ReturnType<typeof wired>, threadId: string) {
+    await built.supervisor.invoke(
+      { messages: [new HumanMessage({ content: "把 a.ts 改掉" })], hops: 0, refusals: 0, pending: null },
+      { configurable: { thread_id: threadId } },
+    )
+  }
+
+  it("refuses an expert's overwrite built from a window", async () => {
+    const original = reset("l1\nl2\nl3\nl4\nl5\n")
+    const built = wired([readCall({ path: "src/a.ts", offset: 1, limit: 2 }), writeCall("覆盖\n"), new AIMessage({ content: "写完了" })])
+
+    await runHop(built, "T-view-partial")
+
+    expect(fsNode.readFileSync(path.join(workspace, "src", "a.ts"), "utf8")).toBe(original)
+
+    // And the ledger has the answer the guard used, under this expert's own key.
+    expect(coverage.peek({ conversationId: "T-view-partial", agentId: "terra" }, fileSubject(path.join(workspace, "src", "a.ts")))).toMatchObject({
+      whole: false,
+      windows: ["2-3"],
+    })
+  })
+
+  it("allows the same overwrite once the expert read the whole file", async () => {
+    reset("l1\nl2\nl3\n")
+    const built = wired([readCall({ path: "src/a.ts" }), writeCall("整份重写\n"), new AIMessage({ content: "写完了" })])
+
+    await runHop(built, "T-view-whole")
+
+    expect(fsNode.readFileSync(path.join(workspace, "src", "a.ts"), "utf8")).toBe("整份重写\n")
+    expect(coverage.peek({ conversationId: "T-view-whole", agentId: "terra" }, fileSubject(path.join(workspace, "src", "a.ts")))).toMatchObject({
+      whole: true,
+    })
+  })
+
+  it("shows the expert the result of its own tool call", async () => {
+    // Without this the two tests above prove nothing: an expert that never saw its read
+    // could not have had coverage to lose, and "refused" would just be an empty ledger.
+    reset("l1\n秘密的一行\nl3\n")
+    const source = team()
+    source.experts = source.experts.map((expert) =>
+      expert.id === "terra" ? { ...expert, capabilities: ["read_file", "write_file"] } : expert,
+    )
+    const ledger = new CoverageLedger()
+    const leadModel = new ScriptedModel([hopCall, new AIMessage({ content: "收尾" })], "lead")
+    const expertModel = new ScriptedModel(
+      [readCall({ path: "src/a.ts" }), writeCall("x\n"), new AIMessage({ content: "写完了" })],
+      "terra",
+    )
+
+    const built = buildTeamRuntime({
+      team: source,
+      leadModel,
+      leadTools: [],
+      buildLeadMessages: (state) => state.messages,
+      toolRegistry: new ToolRegistry([readFileTool, writeFileTool]),
+      toolsFor: (subset) =>
+        adaptTools(subset, (scope) => ({
+          cwd: workspace,
+          policy: defaultPolicy([workspace], path.join(root, "home")),
+          coverage: ledger,
+          ...scopeIdentity(scope),
+        })),
+      modelFor: () => expertModel,
+      context: { store, cwd: workspace, coverage: ledger, thresholdTokens: 100_000 },
+      checkpointer: new MemorySaver(),
+    })
+
+    await runHop(built, "T-view-own-turns")
+
+    // Turn one is system + brief; turn two has to carry the read back as well.
+    expect(expertModel.seenPromptSizes).toEqual([2, 4, 6])
+    expect((expertModel.seenPrompts[1] ?? []).join("\n")).toContain("秘密的一行")
+    // One brief, not one per turn: it travels as a hop-id message the reducer matches by id.
+    expect((expertModel.seenPrompts[2] ?? []).filter((line) => line.includes("改 a.ts"))).toHaveLength(1)
+  })
+
+  it("survives a re-run of the hop without collecting a second brief", async () => {
+    /*
+     * Resuming an approval raised inside an expert re-runs the enclosing hop node
+     * (§8.2's accepted cost), which hands the brief in again. With a generated message id
+     * the reducer treats it as a new message and the expert opens the second attempt with
+     * its own brief twice over - which reads to the model like the lead asking twice.
+     */
+    const saver = new MemorySaver()
+    const source = team()
+    source.experts = source.experts.map((expert) =>
+      expert.id === "terra" ? { ...expert, capabilities: ["read_file", "write_file"] } : expert,
+    )
+
+    const built = buildTeamRuntime({
+      team: source,
+      leadModel: new ScriptedModel([hopCall], "lead"),
+      leadTools: [],
+      buildLeadMessages: (state) => state.messages,
+      toolRegistry: new ToolRegistry([readFileTool, writeFileTool]),
+      toolsFor: () => [],
+      modelFor: () => new ScriptedModel([new AIMessage({ content: "看一眼就回答" })], "terra"),
+      context: { store, cwd: workspace, coverage: new CoverageLedger(), thresholdTokens: 100_000 },
+      checkpointer: saver,
+    })
+
+    const hop = {
+      messages: [],
+      hops: 0,
+      refusals: 0,
+      lastOutcome: null,
+      pending: { agentId: "terra", brief: "改 a.ts", handles: [], callId: "hop-1" },
+    }
+    const config = {
+      configurable: { thread_id: "T-rerun", orrery_conversation: "T-rerun", orrery_agent: "terra" },
+    } as RunnableConfig
+    const runner = built.experts.terra
+    if (runner === undefined) throw new Error("terra 没有构建出来")
+
+    await runner(hop, config)
+    await runner(hop, config)
+
+    const stored = await saver.getTuple({ configurable: { thread_id: "T-rerun#terra" } })
+    const messages = ((stored?.checkpoint as { channel_values?: { messages?: Array<{ getType: () => string }> } })
+      ?.channel_values?.messages ?? []) as Array<{ getType: () => string }>
+
+    expect(messages.filter((message) => message.getType() === "human")).toHaveLength(1)
+    expect(messages.length).toBeGreaterThan(1)
+  })
+})
+

@@ -7,9 +7,10 @@ import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { BaseCheckpointSaver } from "@langchain/langgraph"
 import type { RunnableConfig } from "@langchain/core/runnables"
 import type { ExpertAgent, TeamConfig } from "@orrery/shared"
-import { buildLeadGraph, DELEGATE_TOOL } from "../graph/agentGraph"
-import { buildSupervisor, type ExpertRunner, type HopOutcome, type SupervisorState } from "../graph/supervisor"
+import { buildLeadGraph, DELEGATE_TOOL, type LeadState } from "../graph/agentGraph"
+import { buildSupervisor, type ExpertRunner, type HopOutcome, type HopRequest, type SupervisorState } from "../graph/supervisor"
 import { expertRegistry, expertSystemPrompt, expertUserMessage } from "./experts"
+import { applyContextView, type LeadContext } from "../context/view"
 import { blocksText } from "../models/content"
 import type { ToolRegistry } from "../tools/registry"
 
@@ -28,7 +29,8 @@ import type { ToolRegistry } from "../tools/registry"
  * The cost is measured and accepted (§8.2): resuming from an approval raised inside
  * an expert re-runs the enclosing hop node, and the expert itself resumes from its
  * own checkpoint. The hop node does nothing before the invoke except read state, so
- * that re-run has no side effects to duplicate.
+ * that re-run has no side effects to duplicate - including the brief it hands in, whose
+ * id is derived from the hop so the reducer replaces it instead of stacking a copy.
  *
  * Expert runs are tagged `team:<id>` on the way in. Their chunks *do* arrive on the
  * parent's `messages` stream - which is what makes a live board possible - and the
@@ -59,6 +61,16 @@ export interface TeamRuntimeDeps {
   toolsFor: (registry: ToolRegistry, agentId: string) => StructuredToolInterface[]
   /** The expert's model, resolved by the caller from its provider + model id. */
   modelFor: (agentId: string) => BaseChatModel
+  /**
+   * The lead's own context manager, forwarded by `createLeadRuntime` and never supplied
+   * separately: the store and the coverage ledger have to be the objects the lead's view
+   * writes through, or an expert publishes where no guard looks.
+   *
+   * Absent means the expert is shown its transcript with no view at all - which leaves
+   * the write guard open for it rather than wrong, the same trade a harness without a
+   * ledger already makes.
+   */
+  context?: LeadContext
   checkpointer: BaseCheckpointSaver
   maxHops?: number
 }
@@ -86,13 +98,67 @@ export function delegateToolDef(experts: ReadonlyArray<{ id: string }>) {
   )
 }
 
-function expertInput(expert: ExpertAgent, state: SupervisorState): BaseMessage[] {
-  const hop = state.pending
+/** What one expert sees across one hop: its own transcript plus the delegation. */
+interface ExpertGraphState {
+  messages: BaseMessage[]
+  pending: HopRequest | null
+}
+
+/**
+ * The delegation, as the expert's first message.
+ *
+ * The id is derived from the hop rather than generated, because resuming an approval
+ * re-runs the enclosing hop node and hands this message in again. `messagesStateReducer`
+ * matches by id (`messages_reducer.js:82`) and replaces in place, so a stable id makes the
+ * re-run idempotent - a fresh id every time would leave the expert holding the same brief
+ * twice, and the second copy reads like the lead asked twice.
+ */
+function expertBriefMessage(expert: ExpertAgent, hop: HopRequest | null): HumanMessage {
+  return new HumanMessage({
+    id: hop === null ? `${expert.id}-brief` : `hop-${hop.callId}`,
+    content: hop === null ? "（没有收到委派内容）" : expertUserMessage({ brief: hop.brief, handles: hop.handles }),
+  })
+}
+
+/**
+ * What an expert is shown on one model call: its role, then its own working transcript.
+ *
+ * Two things happen here that did not before, and both are load-bearing for the write
+ * guard:
+ *
+ * - **Its earlier turns come back.** Rebuilding only `system + brief` - which is what this
+ *   file used to do - means the expert never sees the result of its own tool call, so it
+ *   cannot read a file and then change it, and a coverage map published from that prompt
+ *   would describe a view with no reads in it. The brief is not re-prepended from here: it
+ *   enters the state as a hop-id message, so the transcript already carries it.
+ * - **The view runs, and publishes.** Same function the lead's prompt uses (§9.4 makes the
+ *   view the single authority on "what was this agent shown"), attributed to this expert by
+ *   agent id so its reading cannot license the lead's overwrite or borrow it. Eviction is
+ *   switched off for a hop: everything it read is verbatim in front of it, so its coverage
+ *   answer is exact; giving experts offload is a separate decision with its own cost.
+ */
+function expertMessages(
+  expert: ExpertAgent,
+  state: ExpertGraphState,
+  config: RunnableConfig,
+  context: LeadContext | undefined,
+): BaseMessage[] {
+  const system = new SystemMessage(expertSystemPrompt(expert))
+  const transcript = state.messages.length === 0 ? [expertBriefMessage(expert, state.pending)] : state.messages
+
+  if (context === undefined) return [system, ...transcript]
+
+  const configurable = (config.configurable ?? {}) as Record<string, unknown>
 
   return [
-    new SystemMessage(expertSystemPrompt(expert)),
-    new HumanMessage({
-      content: hop === null ? "（没有收到委派内容）" : expertUserMessage({ brief: hop.brief, handles: hop.handles }),
+    system,
+    ...applyContextView(context, transcript, {
+      // The conversation, not the expert's own `#<agent>` thread: the file and the
+      // conclusions about it live there.
+      conversationId: String(configurable.orrery_conversation ?? configurable.thread_id ?? ""),
+      agentId: expert.id,
+      runId: config.runId ?? "no-run-id",
+      verbatim: true,
     }),
   ]
 }
@@ -112,7 +178,8 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
       buildLeadGraph({
         model: deps.modelFor(expert.id),
         tools: deps.toolsFor(registry, expert.id),
-        buildMessages: (state) => expertInput(expert, { pending: state.pending } as SupervisorState),
+        buildMessages: (state: LeadState, config: RunnableConfig) =>
+          expertMessages(expert, { messages: state.messages, pending: state.pending }, config, deps.context),
         // Experts cannot delegate: a chain of hand-offs has no termination condition
         // and no one left to answer the user.
         delegateTo: [],
@@ -164,7 +231,10 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
 
       try {
         const stream = await graph.stream(
-          { messages: [], pending: state.pending },
+          // The brief enters as state, with a hop-stable id, so the expert's own turns
+          // accumulate above it and the view has a real transcript to describe. A resumed
+          // hop re-sends the same id and the reducer replaces it in place.
+          { messages: [expertBriefMessage(expert, state.pending)], pending: state.pending },
           {
             ...config,
             // A per-expert thread, so each agent's checkpoint history is its own row

@@ -213,6 +213,12 @@ export function createLeadRuntime(deps: {
       recursionLimit: deps.recursionLimit ?? 30,
       configurable: {
         thread_id: request.threadId,
+        // Upstream's own guard: with several interrupts pending, a bare resume value
+        // is refused (`UnknownInterruptError`) instead of answering all of them.
+        // Measured on this build, including for interrupts raised inside a nested
+        // expert graph. Without it, one click could authorise every write that
+        // happened to be waiting at the same step.
+        __pregel_strict_resume: true,
         // Time travel: continuing from a past checkpoint rather than the tip.
         // The graph reads its state from there and the run's own writes become
         // children of that checkpoint, leaving the abandoned steps intact.

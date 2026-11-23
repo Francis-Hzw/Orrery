@@ -140,13 +140,44 @@ function takeResumePoint(points: ResumePoints | undefined, threadId: string): { 
  * LangGraph resumes by feeding a value back to the paused `interrupt()`. This
  * is the seam between them. A dismissal is a denial, not a silent allow.
  *
- * Only the first entry is consumed: a graph with several open interrupts is
- * resumed one at a time, and each answer produces a fresh paused run.
+ * **The answers are keyed by interrupt id, deliberately.** A bare resume value is
+ * delivered to *every* pending interrupt in the same step - measured on this
+ * machine with two parallel experts paused, where one "allow" for a
+ * `workspace-write` also answered an `outside-write` the operator never saw. With a
+ * team, several approvals can be open at once, so the map form is the only one that
+ * keeps "anything not explicitly allowed is a denial" true.
+ *
+ * An entry with no `interruptId` is dropped rather than applied: without an id there
+ * is no way to know which question it answers, and guessing is what broadcasts a
+ * yes. If nothing is keyed, the run stays paused instead.
  */
-function resumeValue(input: RunAgentInput): unknown | undefined {
-  const entry = input.resume?.[0]
-  if (!entry) return undefined
-  return entry.status === "resolved" ? entry.payload : { outcome: "deny", note: "user dismissed the approval prompt" }
+export function resumeValue(input: RunAgentInput): unknown | undefined {
+  const entries = input.resume ?? []
+  if (entries.length === 0) return undefined
+
+  const answers: Record<string, unknown> = {}
+  const unkeyed: unknown[] = []
+
+  for (const entry of entries) {
+    const interruptId = (entry as { interruptId?: unknown }).interruptId
+    const decision =
+      entry.status === "resolved" ? entry.payload : { outcome: "deny", note: "user dismissed the approval prompt" }
+
+    if (typeof interruptId === "string" && interruptId.length > 0) answers[interruptId] = decision
+    else unkeyed.push(decision)
+  }
+
+  if (Object.keys(answers).length > 0) return answers
+
+  /*
+   * One answer with no id is safe to deliver: a bare value only becomes dangerous
+   * when several interrupts are pending, and strict resume refuses that case rather
+   * than broadcasting it. Several id-less answers are a different matter - there is
+   * no way to know which question each one is for, so they are dropped and the run
+   * stays paused instead of guessing. Silent guessing is what let one click authorise
+   * writes nobody read.
+   */
+  return unkeyed.length === 1 ? unkeyed[0] : undefined
 }
 
 /**

@@ -4,7 +4,7 @@ import { AIMessage, AIMessageChunk } from "@langchain/core/messages"
 import type { ChatGeneration, ChatResult } from "@langchain/core/outputs"
 import { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { tool } from "@langchain/core/tools"
-import { MemorySaver } from "@langchain/langgraph"
+import { MemorySaver, interrupt } from "@langchain/langgraph"
 import { AGENT_TASK_ACTIVITY, defaultTeam, type TeamConfig } from "@orrery/shared"
 import { ToolRegistry } from "../tools/registry"
 import type { ModelEvent } from "../agui/translate"
@@ -165,5 +165,58 @@ describe("createLeadRuntime with a team", () => {
 
     expect(answer).toContain("普通回答")
     expect(events.some((event) => event.kind === "activity")).toBe(false)
+  })
+})
+
+describe("approvals through the real runtime", () => {
+  it("asks one question at a time from a single node, and answers it by id", async () => {
+    /*
+     * Measured, not assumed: two tool calls issued in the same turn interrupt one at a
+     * time, because the first interrupt() aborts the whole task. Parallel pending
+     * questions come from *different* nodes - which is what a team hop is - and that
+     * case is pinned in approvalFanout.test.ts.
+     *
+     * What this does pin is the runtime seam: the ids the client is given are the ones
+     * the run accepts back, and the second question surfaces only after the first is
+     * answered.
+     */
+    const lead = new ScriptedModel([
+      new AIMessage({
+        content: "",
+        tool_calls: [
+          { id: "a", name: "gate", args: { which: "a" }, type: "tool_call" },
+          { id: "b", name: "gate", args: { which: "b" }, type: "tool_call" },
+        ],
+      }),
+      new AIMessage({ content: "收尾" }),
+    ])
+
+    const gate = tool(
+      async ({ which }: { which: string }) => {
+        const decision = interrupt({ ask: which })
+
+        return which + ":" + JSON.stringify(decision)
+      },
+      { name: "gate", description: "d", schema: z.object({ which: z.string() }) },
+    )
+
+    const runtime = createLeadRuntime({ model: lead, tools: [gate], checkpointer: new MemorySaver() })
+    const threadId = "two-approvals"
+
+    const firstRound = await collect(runtime({ threadId, prompt: "请依次问两个审批" }))
+    const asked = firstRound.filter((e) => e.kind === "interrupt")
+    expect(asked).toHaveLength(1)
+    const firstId = (asked[0] as { kind: "interrupt"; interrupt: { id?: string } }).interrupt.id
+    expect(typeof firstId).toBe("string")
+
+    const secondRound = await collect(runtime({ threadId, prompt: "", resume: { [firstId as string]: { outcome: "allow" } } }))
+    const asked2 = secondRound.filter((e) => e.kind === "interrupt")
+    expect(asked2).toHaveLength(1)
+    const secondId = (asked2[0] as { kind: "interrupt"; interrupt: { id?: string } }).interrupt.id
+    expect(secondId).not.toBe(firstId)
+
+    const thirdRound = await collect(runtime({ threadId, prompt: "", resume: { [secondId as string]: { outcome: "deny", note: "不" } } }))
+    expect(thirdRound.some((e) => e.kind === "text")).toBe(true)
+    expect(thirdRound.filter((e) => e.kind === "interrupt")).toHaveLength(0)
   })
 })

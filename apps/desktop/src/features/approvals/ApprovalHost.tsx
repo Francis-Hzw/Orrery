@@ -41,10 +41,20 @@ export function ApprovalHost() {
           {request?.args ? <pre className="approval-args">{JSON.stringify(request.args, null, 2)}</pre> : null}
 
           <footer className="approval-foot">
-            <button className="btn" onClick={() => void resolve({ outcome: "deny", note: "denied in the app" })}>
+            {/*
+              The id is passed explicitly rather than left to the library's default:
+              with a team, two approvals can be open at the same step, and the resume
+              is keyed by id so an answer lands on the question that was shown. A
+              missing id here would degrade to "one unkeyed answer", which is only safe
+              while a single question is pending.
+            */}
+            <button
+              className="btn"
+              onClick={() => void resolve({ outcome: "deny", note: "denied in the app" }, interrupt?.id)}
+            >
               拒绝
             </button>
-            <button className="btn btn-primary" onClick={() => void resolve({ outcome: "allow" })}>
+            <button className="btn btn-primary" onClick={() => void resolve({ outcome: "allow" }, interrupt?.id)}>
               允许这一次
             </button>
           </footer>

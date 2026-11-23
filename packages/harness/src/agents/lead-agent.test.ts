@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { EventType } from "@ag-ui/core"
 import type { BaseEvent, RunAgentInput } from "@ag-ui/core"
-import { LeadAgent } from "./lead-agent"
+import { LeadAgent, resumeValue } from "./lead-agent"
 import type { LeadRuntime } from "../graph/lead"
 import { ResumePoints } from "../server/resume-points"
 import { LiveRuns } from "../server/live-runs"
@@ -213,7 +213,10 @@ describe("LeadAgent", () => {
 
     const events = await collect(agent, input)
 
-    expect(seen[0]?.resume).toEqual({ outcome: "allow" })
+    // Keyed by interrupt id, not bare: a bare value is delivered to every pending
+    // interrupt in the step, so one "allow" would also answer an approval the
+    // operator never saw. The map is the whole point of the resume contract.
+    expect(seen[0]?.resume).toEqual({ "int-1": { outcome: "allow" } })
     expect(events.at(-1)?.type).toBe(EventType.RUN_FINISHED)
   })
 
@@ -235,7 +238,9 @@ describe("LeadAgent", () => {
       resume: [{ interruptId: "int-1", status: "cancelled" }],
     })
 
-    expect(seen[0]?.resume).toMatchObject({ outcome: "deny" })
+    // A dismissal is a denial for that interrupt only, and it still carries the id
+    // so it cannot land on a different question that happens to be pending.
+    expect(seen[0]?.resume).toMatchObject({ "int-1": { outcome: "deny" } })
   })
 
   it("runs the graph on a resume even with no user message in the input", async () => {
@@ -356,5 +361,52 @@ describe("LeadAgent live runs", () => {
     await collect(new LeadAgent(runtime, undefined, runs).clone(), input("hi"))
 
     expect(midRun).toBe(1)
+  })
+})
+
+/**
+ * The resume seam on its own, because the failure it prevents is invisible: a bare
+ * value reaches every pending interrupt, so with a team two writes paused at the same
+ * step become one click.
+ */
+describe("resumeValue", () => {
+  const withResume = (resume: Array<Record<string, unknown>>): RunAgentInput => ({
+    ...(input(null) as RunAgentInput),
+    resume: resume as never,
+  })
+
+  it("keys every answer by its interrupt id", () => {
+    expect(
+      resumeValue(
+        withResume([
+          { interruptId: "a", status: "resolved", payload: { outcome: "allow" } },
+          { interruptId: "b", status: "cancelled" },
+        ]),
+      ),
+    ).toEqual({ a: { outcome: "allow" }, b: { outcome: "deny", note: "user dismissed the approval prompt" } })
+  })
+
+  it("passes a single unkeyed answer through, which cannot broadcast to two", () => {
+    // One pending question and one answer: strict resume permits the bare form here,
+    // so refusing it would only hang an otherwise correct approval.
+    expect(resumeValue(withResume([{ status: "resolved", payload: { outcome: "allow" } }]))).toEqual({ outcome: "allow" })
+  })
+
+  it("refuses to guess when several answers carry no ids", () => {
+    // Dropping them leaves the run paused with its questions still on screen.
+    // Applying either one to both interrupts is the failure this whole function
+    // exists to prevent, so "no answer" beats "a guessed answer".
+    expect(
+      resumeValue(
+        withResume([
+          { status: "resolved", payload: { outcome: "allow" } },
+          { status: "resolved", payload: { outcome: "allow" } },
+        ]),
+      ),
+    ).toBeUndefined()
+  })
+
+  it("ignores an empty resume list rather than resuming with nothing", () => {
+    expect(resumeValue(withResume([]))).toBeUndefined()
   })
 })

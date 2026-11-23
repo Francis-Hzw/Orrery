@@ -1440,6 +1440,59 @@ body {
   color: var(--danger);
 }
 
+/*
+ * A team delegation row. Same visual grammar as a MoA seat on purpose: both are
+ * "someone else is working on this", and a new shape for the same idea makes people
+ * relearn the legend mid-task.
+ */
+.agent-task {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 7px;
+  font-size: var(--text-meta);
+  background: var(--panel-inset);
+  border-radius: var(--radius);
+}
+
+.agent-task-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+
+.agent-task-running .agent-task-dot {
+  background: var(--accent);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.agent-task-done .agent-task-dot {
+  background: var(--ok);
+}
+
+.agent-task-failed .agent-task-dot {
+  background: var(--danger);
+}
+
+.agent-task-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-task-state {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-task-failed .agent-task-state {
+  color: var(--danger);
+}
+
 /* ---------------------------------------------------------------------------
    The model's working-out
 

@@ -7,6 +7,7 @@ import { toolRowRenderer } from "./ToolRow"
 import { LeftRail } from "../shell/LeftRail"
 import { RightRail } from "../shell/RightRail"
 import { moaBranchRenderer } from "../moa/BranchActivityRow"
+import { agentTaskRenderer } from "../team/AgentTaskRow"
 import type { BootInfo } from "../../lib/boot"
 
 /**
@@ -29,7 +30,7 @@ export function ChatShell({ boot }: { boot: BootInfo }) {
       // Registered on the provider, whose props CopilotKitProps extends. That is
       // also exactly how `agentId` typechecked and did nothing, so this is
       // verified by looking at the chat rather than by looking at the types.
-      renderActivityMessages={[moaBranchRenderer]}
+      renderActivityMessages={[moaBranchRenderer, agentTaskRenderer]}
       renderToolCalls={[toolRowRenderer]}
       showDevConsole={false}
     >

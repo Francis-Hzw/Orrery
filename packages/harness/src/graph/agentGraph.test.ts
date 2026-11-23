@@ -217,3 +217,26 @@ describe("the hand-built lead loop", () => {
     expect(String(resumed.messages.at(-1)?.content)).toContain("写好了")
   })
 })
+
+describe("an inherited checkpoint_id", () => {
+  it("is ignored rather than loaded, which is measured - not relied on", async () => {
+    /*
+     * This test exists because a comment once claimed the opposite. Time travel
+     * sets `configurable.checkpoint_id`; if a hop forwarded the parent's config, one
+     * could assume the expert would try to load an id that only exists in the lead's
+     * thread and blow up. It does not: an unknown id starts the run fresh, no error.
+     *
+     * Recorded so nobody designs a guard against a failure that does not happen, and
+     * so the claim "config forwarding is safe here" rests on a run rather than on
+     * reading the source.
+     */
+    const model = new ScriptedModel([new AIMessage({ content: "照常答完" })])
+    const { built } = graph(model, [echoTool, delegateTool])
+
+    const final = await built.invoke(turn("时间旅行"), {
+      configurable: { thread_id: "borrow", checkpoint_id: "019e-does-not-belong" },
+    })
+
+    expect(String(final.messages.at(-1)?.content)).toContain("照常答完")
+  })
+})

@@ -19,6 +19,16 @@ export interface FileCoverage {
   whole: boolean
   /** The live windows, like `1-200`, newest first - what a refusal can name. */
   windows: string[]
+  /**
+   * What the model was shown, hashed - only when `whole` is true.
+   *
+   * This is `contentHash` of the *file text in the window*, not the observation's
+   * own hash: an observation hashes the tool's JSON body (`{path, content, fromLine,
+   * …}`), so comparing that to a fresh read of the file never matches, and a write
+   * guard built on it would refuse every write forever. Partial windows get no hash,
+   * because a slice is not a claim about the file.
+   */
+  seenHash?: string
 }
 
 /**

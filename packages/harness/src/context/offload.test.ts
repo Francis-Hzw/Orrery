@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import { renderForModel, textContent } from "./offload"
+import { contentHash } from "./tokens"
 import { fileSubject } from "./coverage"
 import { ContextStore } from "./store"
 
@@ -46,6 +47,8 @@ beforeAll(() => {
   cwd = path.join(tmpRoot, "proj")
   fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
   store = ContextStore.fromFilePath(path.join(tmpRoot, "context.sqlite"))
+
+
 })
 
 afterAll(() => {
@@ -573,5 +576,56 @@ describe("textContent", () => {
     // reasoning exclusion above, and worth knowing before anyone builds a
     // "nothing to show" branch on `textContent(...) === ""`.
     expect(textContent(undefined)).toBe('""')
+  })
+})
+
+/**
+ * Where the coverage ledger starts carrying the content a writer was shown.
+ *
+ * This is the first half of "no blind overwrite" becoming checkable per agent: a
+ * window proves which lines were visible, but only a hash of the shown text can say
+ * whether the file has changed since. It has to be the hash of the *content* - the
+ * observation record hashes the tool's JSON envelope, and a guard built on that
+ * refuses every write forever, which looks like a strict feature until someone tries
+ * to save a file.
+ */
+describe("coverage seenHash", () => {
+  const subject = (rel: string) => fileSubject(path.join(cwd, rel))
+
+  /** Exactly what read_file returns, because the ledger is built from that. */
+  const envelope = (rel: string, fromLine: number, toLine: number, totalLines: number, content: string) =>
+    JSON.stringify({ path: path.join(cwd, rel), content, fromLine, toLine, totalLines, truncated: toLine < totalLines })
+
+  /** Nothing moved to the store, so only coverage is under test here. */
+  const shown = (messages: BaseMessage[]) => render(messages, { thresholdTokens: 100_000 })
+
+  it("records the shown text's hash for a whole read", () => {
+    const text = ["alpha", "beta", "gamma"].join("\n")
+    const entry = shown([
+      ...turn("read_file", { path: "src/hashme.ts" }, envelope("src/hashme.ts", 1, 3, 3, text)),
+    ]).coverage.get(subject("src/hashme.ts"))
+
+    expect(entry?.whole).toBe(true)
+    expect(entry?.seenHash).toBe(contentHash(text))
+  })
+
+  it("records no hash for a partial window", () => {
+    const entry = shown([
+      ...turn("read_file", { path: "src/partial.ts", offset: 1, limit: 1 }, envelope("src/partial.ts", 2, 2, 6, "l2")),
+    ]).coverage.get(subject("src/partial.ts"))
+
+    expect(entry?.whole).toBe(false)
+    // A slice says nothing about the rest of the file, so it cannot stand as
+    // evidence that this writer has seen this exact content.
+    expect(entry?.seenHash).toBeUndefined()
+  })
+
+  it("changes the hash when the shown text changes", () => {
+    const before = shown([...turn("read_file", { path: "src/moved.ts" }, envelope("src/moved.ts", 1, 1, 1, "v1"))])
+    const after = shown([...turn("read_file", { path: "src/moved.ts" }, envelope("src/moved.ts", 1, 1, 1, "v2"))])
+
+    expect(before.coverage.get(subject("src/moved.ts"))?.seenHash).not.toBe(
+      after.coverage.get(subject("src/moved.ts"))?.seenHash,
+    )
   })
 })

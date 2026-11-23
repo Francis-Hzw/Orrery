@@ -466,7 +466,12 @@ function fileCoverage(observations: Observation[], replaced: Map<number, string>
       // Asked of the result rather than the arguments: a plain read of a 9000
       // line file passes no limit at all and gets the default 2000, and the
       // arguments cannot tell that case from a full one.
-      if (envelope.fromLine === 1 && !envelope.truncated) entry.whole = true
+      if (envelope.fromLine === 1 && !envelope.truncated) {
+        entry.whole = true
+        // Hashed from what was shown, not from the observation record: that one
+        // covers the tool's JSON envelope, which no fresh read of the file can match.
+        entry.seenHash = contentHash(envelope.content)
+      }
 
       const window = `${envelope.fromLine}-${envelope.toLine}`
       if (!entry.windows.includes(window)) entry.windows.push(window)
@@ -482,6 +487,8 @@ interface ReadEnvelope {
   fromLine: number
   toLine: number
   truncated: boolean
+  /** The file text the model was actually shown, for whole-file comparison. */
+  content: string
 }
 
 /**
@@ -507,6 +514,7 @@ function readEnvelope(observation: Observation): ReadEnvelope | null {
     fromLine: envelope.fromLine,
     toLine: Number(envelope.toLine ?? envelope.fromLine),
     truncated: envelope.truncated === true,
+    content: typeof envelope.content === "string" ? envelope.content : "",
   }
 }
 

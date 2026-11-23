@@ -7,8 +7,10 @@ import type { Next } from "hono"
 import type { Context } from "hono"
 import { EchoAgent } from "../agents/echo"
 import { LeadAgent } from "../agents/lead-agent"
+import { resolveDataDir } from "../config"
 import { tryCreateHarness } from "../graph/bootstrap"
 import { providerList } from "../models/registry"
+import { loadTeam, saveTeam, teamFilePath } from "../team/config"
 import type { LeadUnavailability } from "../graph/bootstrap"
 import type { LeadRuntime } from "../graph/lead"
 import { ResumePoints } from "./resume-points"
@@ -210,6 +212,30 @@ export function createApp(config: HarnessConfig): Hono {
    * only ever be selected if the harness actually knows how to build it.
    */
   app.get(`${API_BASE_PATH}/providers`, (c) => c.json(providerList()))
+
+  /*
+   * The collaboration team, as one JSON document in the data directory.
+   *
+   * `GET` cannot fail: no file means the shipped defaults with
+   * `configured: false`, and a file this build cannot understand comes back as
+   * the defaults plus an `error` naming why - with its bytes left alone. A
+   * settings screen that errors is a screen the operator cannot fix anything
+   * from, and a screen that "helpfully" resets is one that deletes a team the
+   * moment it is opened.
+   *
+   * `POST` is where the refusing happens, before anything is written: every
+   * problem comes back as a line naming its field, because a window with five
+   * expert rows has to know which row to turn red.
+   */
+  app.get(`${API_BASE_PATH}/team`, (c) => c.json(loadTeam(teamFilePath(resolveDataDir(config)))))
+
+  app.post(`${API_BASE_PATH}/team`, async (c) => {
+    const body: unknown = await c.req.json().catch(() => null)
+    if (body === null) return c.json({ ok: false, errors: ["请求体不是一段 JSON"] }, 400)
+
+    const result = saveTeam(teamFilePath(resolveDataDir(config)), body)
+    return c.json(result, result.ok ? 200 : 400)
+  })
 
   /*
    * The context manager's own books, per conversation. Per thread on purpose:

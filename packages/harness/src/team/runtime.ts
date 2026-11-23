@@ -10,6 +10,7 @@ import type { ExpertAgent, TeamConfig } from "@orrery/shared"
 import { buildLeadGraph, DELEGATE_TOOL } from "../graph/agentGraph"
 import { buildSupervisor, type ExpertRunner, type HopOutcome, type SupervisorState } from "../graph/supervisor"
 import { expertRegistry, expertSystemPrompt, expertUserMessage } from "./experts"
+import { blocksText } from "../models/content"
 import type { ToolRegistry } from "../tools/registry"
 
 /**
@@ -36,6 +37,9 @@ import type { ToolRegistry } from "../tools/registry"
  */
 
 export const TEAM_TAG_PREFIX = "team:"
+
+/** Board updates are throttled: one per this many characters, as the panel does. */
+const PROGRESS_CHARS = 200
 
 export interface TeamRuntimeDeps {
   team: TeamConfig
@@ -134,37 +138,87 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
     experts[expert.id] = async (state, config) => {
       const pending = state.pending
       const threadId = String(config.configurable?.thread_id ?? "thread")
+      const hopId = pending?.callId ?? `${expert.id}-hop`
+      const emit = (status: "running" | "done" | "failed", chars: number, error?: string): void => {
+        // The board is written from here because this is the only place that knows
+        // both the character count and the failure reason. Inferring them from what
+        // reaches the answer stream cannot see the error at all, and would mislabel
+        // rows the moment an error string is reworded.
+        ;(config as { writer?: (chunk: unknown) => void }).writer?.({
+          type: "agent-task",
+          hopId,
+          agentId: expert.id,
+          label: expert.label,
+          status,
+          chars,
+          ...(error === undefined ? {} : { error: error.slice(0, 400) }),
+        })
+      }
+
       const answered: HopOutcome = { agentId: expert.id, text: "", ok: true }
+      let chars = 0
+      let reported = 0
+      let finalText = ""
+
+      emit("running", 0)
 
       try {
-        const result = await graph.invoke(
+        const stream = await graph.stream(
           { messages: [], pending: state.pending },
           {
             ...config,
-            // A per-expert thread, so each agent's checkpoint history is its own
-            // row rather than interleaved with the conversation that called it -
-            // and so deleting a conversation can sweep them by prefix.
-            //
-            // Note what this is *not* for: message isolation was measured not to
-            // need it. Forwarding the parent's config unchanged (including its
-            // inherited `checkpoint_ns`) does not merge the expert's assistant
-            // turns into the lead's transcript, and an unknown inherited
-            // `checkpoint_id` is silently ignored rather than loaded. Both were
-            // A/B'd on this test; neither folklore gets a comment claiming otherwise.
+            // A per-expert thread, so each agent's checkpoint history is its own row
+            // and a later delete can sweep it by prefix. Not for isolation: forwarding
+            // the parent config unchanged was measured not to merge the expert's turns
+            // into the lead's transcript, and an inherited unknown `checkpoint_id` is
+            // silently ignored rather than loaded.
             configurable: { ...config.configurable, thread_id: `${threadId}#${expert.id}` },
+            // Detached from the parent's callback tree - an expert's draft tokens must
+            // not arrive as the user's answer, which is the same reason the distiller
+            // got this treatment and why it was only ever caught by a real model run.
+            callbacks: [],
             tags: [...(config.tags ?? []), `${TEAM_TAG_PREFIX}${expert.id}`],
+            // Measured, not assumed: `callbacks: []` and `streamMode: "messages"`
+            // cancel each other out - the messages channel is fed by the callback
+            // tree, so detaching it yields nothing and the expert looked silent.
+            // State snapshots do not depend on callbacks, which is why the board
+            // counts characters from them instead.
+            streamMode: ["values"],
           },
         )
 
-        const last = result.messages.at(-1)
-        const text = typeof last?.content === "string" ? last.content : ""
+        let seen = 0
 
-        answered.text = text.trim().length > 0 ? text : `${expert.label} 没有给出内容`
+        for await (const yielded of stream as AsyncIterable<unknown>) {
+          // Array stream mode wraps each item as [mode, payload].
+          const value = (Array.isArray(yielded) ? yielded[1] : yielded) as
+            | { messages?: Array<{ content?: unknown; getType?: () => string }> }
+            | undefined
+          const last = value?.messages?.at(-1)
+          if (last === undefined || last.getType?.() !== "ai") continue
+
+          const text = typeof last.content === "string" ? last.content : blocksText(last.content, "text")
+          if (text.length <= seen) continue
+
+          seen = text.length
+          chars = text.length
+          finalText = text
+          if (chars - reported >= PROGRESS_CHARS) {
+            reported = chars
+            emit("running", chars)
+          }
+        }
+
+        answered.text = finalText.trim().length > 0 ? finalText : `${expert.label} 没有给出内容`
+        emit("done", chars)
       } catch (error) {
         // Reported, not swallowed: the lead must see that the second opinion is
         // missing, or silence reads as agreement.
-        answered.text = `${expert.label} 执行失败：${error instanceof Error ? error.message : String(error)}`
+        const reason = error instanceof Error ? error.message : String(error)
+
+        answered.text = `${expert.label} 执行失败：${reason}`
         answered.ok = false
+        emit("failed", chars, reason)
       }
 
       return {

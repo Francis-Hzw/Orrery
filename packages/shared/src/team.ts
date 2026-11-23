@@ -46,6 +46,34 @@ export const AGENT_CAPABILITIES = [
 
 export type AgentCapability = (typeof AGENT_CAPABILITIES)[number]
 
+/**
+ * The activity channel for a running hop, so the UI can show one row per expert
+ * instead of a silent gap while it waits.
+ *
+ * Written by the supervisor's hop node through `config.writer` rather than
+ * inferred from the expert's streamed text, for two reasons that are both measured:
+ * the failure reason exists only in that node's `catch` (the stream carries no
+ * trace of it), and deciding "failed" by pattern-matching the answer's wording would
+ * mislabel a board row the day someone rephrases the error.
+ *
+ * `chars` is counted from the chunks the node actually consumed - a progress number
+ * that is estimated is a progress number nobody believes.
+ */
+export const AGENT_TASK_ACTIVITY = "orrery.agent.task"
+
+export const agentTaskContentSchema = z.object({
+  /** Stable for one delegation, so updates fold into the same row. */
+  hopId: z.string().min(1),
+  agentId: z.string().min(1),
+  label: z.string().min(1),
+  status: z.enum(["running", "done", "failed"]),
+  chars: z.number().int().nonnegative(),
+  /** Only when `status` is `failed`, and never a stack trace. */
+  error: z.string().max(400).optional(),
+})
+
+export type AgentTaskContent = z.infer<typeof agentTaskContentSchema>
+
 /** Capability names whose tool call writes. The concurrency class is derived from these. */
 export const WRITING_CAPABILITIES: readonly AgentCapability[] = ["edit_file", "write_file", "shell"]
 

@@ -235,3 +235,62 @@ describe("buildTeamRuntime", () => {
     expect(String(answered[0]?.content)).toContain("terra")
   })
 })
+
+describe("the board channel", () => {
+  it("reports a hop as running then done, with counted characters", async () => {
+    const { built } = runtime([hopCall, new AIMessage({ content: "收尾" })], [new AIMessage({ content: "改了 a.ts:12" })])
+
+    const events: Array<Record<string, unknown>> = []
+    const stream = await built.supervisor.stream(
+      { messages: [new HumanMessage({ content: "把 a.ts 改掉" })], hops: 0, refusals: 0, pending: null },
+      { configurable: { thread_id: "T-board" }, streamMode: ["custom"] },
+    )
+
+    for await (const item of stream as AsyncIterable<unknown>) {
+      const [mode, payload] = item as [unknown, unknown]
+      if (mode === "custom") events.push(payload as Record<string, unknown>)
+    }
+
+    const tasks = events.filter((event) => event.type === "agent-task")
+
+    expect(tasks.map((event) => event.status)).toEqual(["running", "done"])
+    expect(tasks[0]).toMatchObject({ agentId: "terra", label: "Terra", hopId: "hop-1", chars: 0 })
+    // Counted, not estimated: this is the length of what the expert actually sent.
+    expect(tasks[1]?.chars).toBe("改了 a.ts:12".length)
+  })
+
+  it("reports failure with the reason, which the answer stream cannot carry", async () => {
+    const leadModel = new ScriptedModel([hopCall, new AIMessage({ content: "收尾" })], "lead")
+    const broken = new ScriptedModel([], "terra")
+    broken._generate = async () => {
+      throw new Error("provider 503")
+    }
+    const saver = new MemorySaver()
+
+    const built = buildTeamRuntime({
+      team: team(),
+      leadModel,
+      leadTools: [],
+      buildLeadMessages: (state) => state.messages,
+      toolRegistry: new ToolRegistry([]),
+      toolsFor: () => [],
+      modelFor: (agentId) => (agentId === "terra" ? broken : leadModel),
+      checkpointer: saver,
+    })
+
+    const events: Array<Record<string, unknown>> = []
+    const stream = await built.supervisor.stream(
+      { messages: [new HumanMessage({ content: "把 a.ts 改掉" })], hops: 0, refusals: 0, pending: null },
+      { configurable: { thread_id: "T-fail-board" }, streamMode: ["custom"] },
+    )
+    for await (const item of stream as AsyncIterable<unknown>) {
+      const [mode, payload] = item as [unknown, unknown]
+      if (mode === "custom") events.push(payload as Record<string, unknown>)
+    }
+
+    const failed = events.filter((event) => event.status === "failed")
+
+    expect(failed).toHaveLength(1)
+    expect(String(failed[0]?.error)).toContain("503")
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chunkDeltas, interpretStreamItem, seedFrom } from "./lead"
+import { agentTaskProgress, chunkDeltas, interpretStreamItem, seedFrom } from "./lead"
 
 /**
  * These shapes are what the installed LangGraph yields, read out of
@@ -146,5 +146,51 @@ describe("chunkDeltas - where each dialect's answer and working-out live", () =>
     // objects there, and reading one into the reasoning panel would show JSON
     // under 「思考过程」.
     expect(chunkDeltas({ additional_kwargs: { reasoning_content: { nested: true } } }).reasoning).toBe("")
+  })
+})
+
+describe("agentTaskProgress", () => {
+  const valid = { type: undefined, hopId: "h1", agentId: "terra", label: "Terra", status: "done", chars: 12 }
+
+  it("accepts a bare payload and one wrapped by the tool-callback channel", () => {
+    const { type: _omit, ...content } = valid
+
+    expect(agentTaskProgress(content)?.hopId).toBe("h1")
+    expect(agentTaskProgress({ name: "x", payload: content })?.agentId).toBe("terra")
+  })
+
+  it("drops anything a renderer could not draw", () => {
+    // A broken row on the board is worse than no row: the operator reads it as the
+    // expert having done nothing.
+    const { type: _omit, ...content } = valid
+
+    expect(agentTaskProgress({ ...content, chars: -1 })).toBeUndefined()
+    expect(agentTaskProgress({ ...content, status: "maybe" })).toBeUndefined()
+    expect(agentTaskProgress({ ...content, label: "" })).toBeUndefined()
+    expect(agentTaskProgress(undefined)).toBeUndefined()
+  })
+})
+
+describe("interpretStreamItem with subgraphs on", () => {
+  const subMeta = { tags: ["team:terra"] }
+  const chunk = { content: "hi" }
+  const meta = { tags: ["team:terra"] }
+
+  it("unpacks [namespace, mode, payload] as well as [mode, payload]", () => {
+    expect(interpretStreamItem(["messages", [chunk, meta]])).toEqual({ kind: "message", chunk, origin: meta })
+    expect(interpretStreamItem(["lead|agent:abc", "messages", [chunk, subMeta]])).toEqual({
+      kind: "message",
+      chunk,
+      origin: subMeta,
+    })
+    expect(interpretStreamItem(["", "custom", { a: 1 }])).toEqual({ kind: "progress", payload: { a: 1 } })
+    expect(interpretStreamItem(["custom", { a: 1 }])).toEqual({ kind: "progress", payload: { a: 1 } })
+  })
+
+  it("still refuses anything of another length", () => {
+    // The 2-vs-3 shape is why this branch exists at all: guessing at the tuple
+    // position is how an entire answer stream disappears without an error.
+    expect(interpretStreamItem(["messages"])).toEqual({ kind: "other", mode: "malformed" })
+    expect(interpretStreamItem(["a", "b", "c", "d"])).toEqual({ kind: "other", mode: "malformed" })
   })
 })

@@ -1,4 +1,4 @@
-import { AIMessageChunk, SystemMessage, ToolMessage } from "@langchain/core/messages"
+import { AIMessageChunk, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import { Command, MemorySaver, type BaseCheckpointSaver, type Interrupt } from "@langchain/langgraph"
 import { createReactAgent } from "@langchain/langgraph/prebuilt"
@@ -6,8 +6,9 @@ import type { RunnableConfig } from "@langchain/core/runnables"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
-import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } from "@orrery/shared"
+import { AGENT_TASK_ACTIVITY, MOA_BRANCH_ACTIVITY, agentTaskContentSchema, moaBranchContentSchema, type AgentTaskContent, type MoaBranchContent } from "@orrery/shared"
 import { renderForModel } from "../context/offload"
+import { buildTeamRuntime, type TeamRuntimeDeps } from "../team/runtime"
 import type { CoverageLedger } from "../context/coverage"
 import { DISTILLER_TAG, type Distiller } from "../context/distiller"
 import type { ContextStore } from "../context/store"
@@ -111,6 +112,13 @@ export function createLeadRuntime(deps: {
   recursionLimit?: number
   checkpointer?: BaseCheckpointSaver
   context?: LeadContext
+  /**
+   * When collaboration is switched on and its config validated, the run goes
+   * through the supervisor instead of the bare react agent. Absent means today's
+   * path, unchanged - which is the point: a feature that is off must not be a
+   * second implementation of the loop that everyone else depends on.
+   */
+  team?: Omit<TeamRuntimeDeps, "leadModel" | "leadTools" | "buildLeadMessages" | "checkpointer">
 }): LeadRuntime {
   /**
    * `prompt` as a function is the injection point LangGraph gives us: it shapes
@@ -173,11 +181,35 @@ export function createLeadRuntime(deps: {
     checkpointer: deps.checkpointer ?? new MemorySaver(),
   })
 
+  /*
+   * With collaboration on, the run belongs to the supervisor and the bare agent is
+   * simply never used. `buildLeadMessages` mirrors what `prompt` does for the
+   * executor, so there is still one definition of "what the model is shown" and the
+   * coverage ledger keeps being published from exactly one place.
+   */
+  const teamRuntime =
+    deps.team === undefined
+      ? null
+      : buildTeamRuntime({
+          ...deps.team,
+          leadModel: deps.model,
+          leadTools: deps.tools,
+          checkpointer: deps.checkpointer ?? new MemorySaver(),
+          buildLeadMessages: async (state, config) =>
+            typeof prompt === "string" ? [new SystemMessage(prompt), ...state.messages] : await prompt(state, config),
+        })
+
+  const runner = teamRuntime?.supervisor ?? agent
+
   return async function* runLead(request) {
     const config = {
       // "custom" is what carries per-branch panel progress out of the tool; the
       // branch model calls themselves are detached from this stream on purpose.
       streamMode: ["messages", "custom"] as ("messages" | "custom")[],
+      // Without this, a nested agent's chunks are dropped from the messages channel
+      // and the answer never appears. Measured, not theorised: the team path produced
+      // `activity, activity, tool-call` and an empty answer until this was set.
+      ...(teamRuntime === null ? {} : { subgraphs: true }),
       recursionLimit: deps.recursionLimit ?? 30,
       configurable: {
         thread_id: request.threadId,
@@ -189,9 +221,12 @@ export function createLeadRuntime(deps: {
       ...(request.signal ? { signal: request.signal } : {}),
     }
 
+    // A constructed message rather than a plain object: the react agent's input type
+    // and the supervisor's are structurally different, and only the message form is
+    // accepted by both.
     const input =
       request.resume === undefined
-        ? { messages: [{ role: "user", content: request.prompt }] }
+        ? { messages: [new HumanMessage({ content: request.prompt })] }
         : new Command({ resume: request.resume })
 
     /*
@@ -206,9 +241,9 @@ export function createLeadRuntime(deps: {
      * charged twice.
      */
     const seeded =
-      request.resume === undefined ? new Map<string, SeededCall>() : seedFrom(await agent.getState({ configurable: config.configurable }))
+      request.resume === undefined ? new Map<string, SeededCall>() : seedFrom(await runner.getState({ configurable: config.configurable }))
 
-    const stream = await agent.stream(input, config)
+    const stream = await runner.stream(input as never, config)
 
     // Accumulating `tool_call_chunks` is where streamed tool calls usually
     // break: the id and name arrive on the first chunk and the arguments stream
@@ -232,6 +267,19 @@ export function createLeadRuntime(deps: {
             messageId: progress.branchId,
             activityType: MOA_BRANCH_ACTIVITY,
             content: progress,
+          }
+          continue
+        }
+
+        const task = agentTaskProgress(item.payload)
+        if (task !== undefined) {
+          yield {
+            kind: "activity",
+            // One row per delegation: every update for a hop folds into the same
+            // line instead of stacking a new one per chunk.
+            messageId: `hop-${task.hopId}`,
+            activityType: AGENT_TASK_ACTIVITY,
+            content: task,
           }
         }
         continue
@@ -295,7 +343,7 @@ export function createLeadRuntime(deps: {
 
     // A paused graph ends its stream normally. The question is in the
     // checkpoint, so it has to be read back before anyone can answer it.
-    const state = await agent.getState({ configurable: { thread_id: request.threadId } })
+    const state = await runner.getState({ configurable: { thread_id: request.threadId } })
     for (const entry of (state.tasks ?? []).flatMap((task) => task.interrupts ?? [])) {
       yield { kind: "interrupt", interrupt: toAguiInterrupt(entry) }
     }
@@ -358,9 +406,17 @@ export function chunkDeltas(chunk: {
 }
 
 export function interpretStreamItem(yielded: unknown): StreamItem {
-  if (!Array.isArray(yielded) || yielded.length !== 2) return { kind: "other", mode: "malformed" }
+  if (!Array.isArray(yielded)) return { kind: "other", mode: "malformed" }
 
-  const [mode, payload] = yielded as [unknown, unknown]
+  // Two shapes, because a team run streams with `subgraphs: true` (a nested agent is
+  // otherwise filtered out of the messages channel entirely, which shows up as an
+  // answer that never appears) and a plain run does not. Length is the tell:
+  // `[mode, payload]` versus `[namespace, mode, payload]`.
+  const items = yielded as unknown[]
+  if (items.length !== 2 && items.length !== 3) return { kind: "other", mode: "malformed" }
+
+  const mode = items.length === 3 ? items[1] : items[0]
+  const payload = items.length === 3 ? items[2] : items[1]
 
   if (mode === "custom") return { kind: "progress", payload }
 
@@ -379,12 +435,28 @@ export function interpretStreamItem(yielded: unknown): StreamItem {
  * streamed it in. Returns undefined for anything that is not one, so an
  * unrelated custom event cannot be rendered as panel progress.
  */
-function branchProgress(chunk: unknown): MoaBranchContent | undefined {
-  const wrapped = chunk as { name?: unknown; payload?: unknown } | null
-  const data =
-    wrapped !== null && typeof wrapped === "object" && "payload" in wrapped ? wrapped.payload : chunk
+/**
+ * A hop's board update, as written by the supervisor's expert node.
+ *
+ * Same unwrapping and same rule as `branchProgress`: parse or drop, never forward
+ * something a renderer would have to guess about.
+ */
+export function agentTaskProgress(chunk: unknown): AgentTaskContent | undefined {
+  const parsed = agentTaskContentSchema.safeParse(unwrappedPayload(chunk))
 
-  const parsed = moaBranchContentSchema.safeParse(data)
+  return parsed.success ? parsed.data : undefined
+}
+
+/** Progress chunks arrive either bare or wrapped by the tool-callback channel. */
+function unwrappedPayload(chunk: unknown): unknown {
+  const wrapped = chunk as { name?: unknown; payload?: unknown } | null
+
+  return wrapped !== null && typeof wrapped === "object" && "payload" in wrapped ? wrapped.payload : chunk
+}
+
+function branchProgress(chunk: unknown): MoaBranchContent | undefined {
+  const parsed = moaBranchContentSchema.safeParse(unwrappedPayload(chunk))
+
   return parsed.success ? parsed.data : undefined
 }
 

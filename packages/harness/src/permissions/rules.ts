@@ -1,11 +1,30 @@
+import { assessRepository } from "./repoState"
+
 /**
  * Auto-allow rules for `execute`. A rule receives argv - never a command string
  * - and returns the argv that should actually be spawned, which lets it inject
- * its own safety flags. Returning null means "not covered; ask".
+ * its own safety flags. Returning null means "not covered; ask"; returning
+ * `{ refuse }` means the same thing but with the reason the user should see,
+ * because "this repository configures a filter driver" is worth more than
+ * "shell runs a command" on the approval card.
  */
+export interface AutoAllowContext {
+  /** Where the command would run. Always a workspace root, never the process directory. */
+  cwd: string
+  workspaceRoots: string[]
+  /**
+   * A directory we own and will never put a git hook in, used to disarm
+   * `core.hooksPath`. Measured: git runs no hook when the path has none, and the
+   * directory does not even have to exist - but naming it beats inventing one.
+   */
+  hooklessDir?: string
+}
+
+export type SanitizeResult = string[] | { refuse: string } | null
+
 export interface AutoAllowRule {
   id: string
-  sanitize(argv: string[]): string[] | null
+  sanitize(argv: string[], ctx: AutoAllowContext): SanitizeResult
 }
 
 /** Global options that move the operation elsewhere or inject configuration. */
@@ -22,13 +41,26 @@ const FORBIDDEN_GLOBALS = [
   "--paginate",
 ]
 
-/** Flags that either write files, leave the machine, or run external helpers. */
+/**
+ * Flags that either write files, leave the machine, or run external helpers.
+ *
+ * `--filters` and the `--batch*` forms are here because they opt a nominally
+ * read-only `cat-file` into the clean/smudge pipeline - the same pipeline a
+ * repository's `.gitattributes` points at its own program. `--submodule` is here
+ * because it pulls each submodule's configuration into what looks like one
+ * read of this repository.
+ */
 const FORBIDDEN_ANYWHERE = [
   ...FORBIDDEN_GLOBALS,
   "--output",
   "--output-pipeline",
   "--ext-diff",
   "--textconv",
+  "--filters",
+  "--batch",
+  "--batch-check",
+  "--batch-all-objects",
+  "--submodule",
   "--recurse-submodules",
   "--exec",
   "--open-files-in-pager",
@@ -72,21 +104,26 @@ function isForbidden(token: string, list: string[]): boolean {
 }
 
 /**
- * `git` is not a safety boundary, its read-only subcommands are. Three things
+ * `git` is not a safety boundary, its read-only subcommands are. Four things
  * make this narrower than "let git through":
  *
  * - mutating and network subcommands are absent (`push`, `reset`, `clean`,
  *   `checkout`, `fetch`, `pull`, `ls-remote`, `config`, `stash`, `worktree`),
- * - any flag that re-homes the repo or feeds it repo-controlled config is
- *   rejected, because `.git/config` can set `core.pager`, `diff.external` and
- *   textconv helpers that execute during what looks like a read,
- * - `--no-pager` is always injected, and `--no-ext-diff --no-textconv` for the
- *   diff family, so the spawned argv is not the argv the model asked for.
+ * - any flag that re-homes the repo, feeds it repo-controlled config, or opts
+ *   into the filter pipeline is rejected,
+ * - the spawned argv is not the argv that was asked for: `--no-pager` and
+ *   `--no-ext-diff --no-textconv` are injected, plus `-c core.fsmonitor=false`
+ *   and `-c core.hooksPath=<our empty dir>` - each of those two measured on this
+ *   machine to stop a repository's own helper firing during `git status`,
+ * - and the repository is preflighted, because a flag list cannot reach
+ *   `[filter "x"] clean = …`: that runs inside an ordinary `git diff`. When the
+ *   repo cannot be proved helper-free, the call is refused back to `ask` with
+ *   what was found, rather than allowed on the strength of the subcommand name.
  */
 export const gitReadOnlyRule: AutoAllowRule = {
   id: "git-read-only",
 
-  sanitize(argv) {
+  sanitize(argv, ctx) {
     const program = argv[0]?.toLowerCase().replace(/\.exe$/, "")
     if (program !== "git" || argv.length < 2) return null
 
@@ -115,8 +152,16 @@ export const gitReadOnlyRule: AutoAllowRule = {
     if (!subcommand || !GIT_READ_ONLY.includes(subcommand)) return null
     for (const token of argv) if (isForbidden(token, FORBIDDEN_ANYWHERE)) return null
 
-    const injected = DIFF_FAMILY.includes(subcommand) ? ["--no-ext-diff", "--no-textconv"] : []
-    return ["git", "--no-pager", subcommand, ...injected, ...rest]
+    const repo = assessRepository(ctx.cwd)
+    if (!repo.neutral) {
+      return { refuse: `这个仓库的状态能让只读命令执行它自己的程序：${repo.reasons.join("；")}` }
+    }
+
+    const disarms = ["-c", "core.fsmonitor=false"]
+    if (ctx.hooklessDir !== undefined) disarms.push("-c", `core.hooksPath=${ctx.hooklessDir}`)
+
+    const perSubcommand = DIFF_FAMILY.includes(subcommand) ? ["--no-ext-diff", "--no-textconv"] : []
+    return ["git", "--no-pager", ...disarms, subcommand, ...perSubcommand, ...rest]
   },
 }
 

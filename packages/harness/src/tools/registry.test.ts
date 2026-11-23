@@ -1,3 +1,6 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { defaultPolicy } from "../permissions/defaults"
@@ -130,10 +133,13 @@ describe("invokeTool", () => {
     const outcome = await invokeTool(
       new ToolRegistry([spy]),
       { callId: "1", name: "gitprobe", args: { command: "git log -n 1" } },
-      ctx(process.cwd()),
+      // A bare temporary directory rather than the repository the suite runs from:
+      // the rule now preflights repository state, and a unit test must not change
+      // verdict because someone added a `.gitattributes` to the source tree.
+      ctx(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orrery-gitprobe-")))),
     )
 
     expect(outcome.status).toBe("ok")
-    expect(seen).toEqual(["git", "--no-pager", "log", "--no-ext-diff", "--no-textconv", "-n", "1"])
+    expect(seen).toEqual(["git", "--no-pager", "-c", "core.fsmonitor=false", "log", "--no-ext-diff", "--no-textconv", "-n", "1"])
   })
 })

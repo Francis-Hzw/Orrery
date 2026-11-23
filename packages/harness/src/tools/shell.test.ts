@@ -65,7 +65,7 @@ describe("shell auto path", () => {
 
     expect(outcome.status).toBe("ok")
     if (outcome.status !== "ok") return
-    expect(outcome.data).toMatchObject({ command: "git --no-pager status", exitCode: 0 })
+    expect(outcome.data).toMatchObject({ command: "git --no-pager -c core.fsmonitor=false status", exitCode: 0 })
   })
 
   it("does not auto-allow a chained command, because the rule reads argv", async () => {

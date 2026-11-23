@@ -362,7 +362,10 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     const tools = adaptTools(registry, ({ signal, threadId, writer }) => ({
       cwd,
       coverage,
-      policy: defaultPolicy(config.workspaceRoots),
+      // The directory named here is never created and never written: measured on
+      // this machine, `core.hooksPath` pointing at a path with no hooks in it
+      // simply runs no hook, and that is the whole job it has to do.
+      policy: { ...defaultPolicy(config.workspaceRoots), hooklessDir: join(dataDir, "no-hooks") },
       requestApproval: askHuman,
       ...(signal ? { signal } : {}),
       ...(threadId ? { threadId } : {}),

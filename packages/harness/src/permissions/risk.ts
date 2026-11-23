@@ -1,7 +1,8 @@
+import process from "node:process"
 import { DEFAULT_GATES, type Gate, type RiskLevel } from "@orrery/shared"
 import { tokenizeCommand } from "./argv"
 import { checkContainment, matchesDeniedBasename, summarizeArgs } from "./paths"
-import { DEFAULT_AUTO_ALLOW, type AutoAllowRule } from "./rules"
+import { DEFAULT_AUTO_ALLOW, type AutoAllowContext, type AutoAllowRule } from "./rules"
 
 export const RISK_ORDER: Record<RiskLevel, number> = {
   read: 0,
@@ -42,6 +43,12 @@ export interface PermissionPolicy {
    * Anything that cannot be reduced to argv by a rule stays a prompt.
    */
   autoAllow?: AutoAllowRule[]
+  /**
+   * A directory the app owns and never puts a git hook in. Passed to the rules so
+   * they can disarm a repository's `core.hooksPath` instead of refusing every
+   * repo that uses husky or lefthook.
+   */
+  hooklessDir?: string
 }
 
 export interface Elevation {
@@ -163,14 +170,29 @@ export function assess(
     const argv = command === undefined ? null : tokenizeCommand(command)
 
     if (argv) {
+      const ctx: AutoAllowContext = {
+        cwd: policy.cwd ?? process.cwd(),
+        workspaceRoots: policy.workspaceRoots,
+        ...(policy.hooklessDir === undefined ? {} : { hooklessDir: policy.hooklessDir }),
+      }
+
       for (const rule of policy.autoAllow ?? DEFAULT_AUTO_ALLOW) {
-        const sanitized = rule.sanitize(argv)
-        if (sanitized) {
-          gate = "auto"
-          execArgv = sanitized
-          reasons.push(`auto-allowed by rule "${rule.id}"`)
+        const sanitized = rule.sanitize(argv, ctx)
+        if (sanitized === null) continue
+
+        if (!Array.isArray(sanitized)) {
+          // The rule recognised the command and refused it on grounds the argv
+          // scan cannot see - repository state. That is still an `ask`, but the
+          // reason has to reach the card: "shell runs a command" tells the user
+          // nothing about the filter driver that would have executed.
+          reasons.push(`${rule.id}: ${sanitized.refuse}`)
           break
         }
+
+        gate = "auto"
+        execArgv = sanitized
+        reasons.push(`auto-allowed by rule "${rule.id}"`)
+        break
       }
     }
   }

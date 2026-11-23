@@ -59,10 +59,11 @@ export function denyPathBasenames(): string[] {
  * roots, and everything else is the conservative default. A tool that wants a
  * looser rule has to say so here rather than at its own call site.
  */
-export function defaultPolicy(workspaceRoots: string[], homedir = os.homedir()): PermissionPolicy {
+export function defaultPolicy(workspaceRoots: string[], homedir = os.homedir(), hooklessDir?: string): PermissionPolicy {
   return {
     workspaceRoots,
     denyPathPrefixes: denyPathPrefixes(homedir),
     denyPathBasenames: denyPathBasenames(),
+    ...(hooklessDir === undefined ? {} : { hooklessDir }),
   }
 }

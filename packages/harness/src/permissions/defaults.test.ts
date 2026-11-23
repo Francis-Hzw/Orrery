@@ -54,9 +54,12 @@ describe("defaultPolicy", () => {
   })
 
   it("still auto-allows a read-only git command", () => {
-    const decision = assess(shellSpec, { command: "git status" }, defaultPolicy([workspace], fakeHome))
+    // cwd is the repository the command would run in. Leaving it unset makes the
+    // verdict depend on whichever repository the suite happens to run from, and
+    // the rule now preflights repository state.
+    const decision = assess(shellSpec, { command: "git status" }, { ...defaultPolicy([workspace], fakeHome), cwd: workspace })
     expect(decision.gate).toBe("auto")
-    expect(decision.execArgv).toEqual(["git", "--no-pager", "status"])
+    expect(decision.execArgv).toEqual(["git", "--no-pager", "-c", "core.fsmonitor=false", "status"])
   })
 
   it("does not treat a home-relative pattern as a match inside the workspace by accident", () => {

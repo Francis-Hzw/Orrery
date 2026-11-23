@@ -180,11 +180,11 @@ const shell = spec({ name: "shell", floor: "execute", commandArgs: ["command"] }
 
 describe("auto-allow for execute", () => {
   it("lets a read-only git command through and hands back the sanitized argv", () => {
-    const decision = assess(shell, { command: "git status" }, policy())
+    const decision = assess(shell, { command: "git status" }, policy({ cwd: workspace }))
 
     expect(decision.level).toBe("execute")
     expect(decision.gate).toBe("auto")
-    expect(decision.execArgv).toEqual(["git", "--no-pager", "status"])
+    expect(decision.execArgv).toEqual(["git", "--no-pager", "-c", "core.fsmonitor=false", "status"])
     expect(decision.reason).toContain("git-read-only")
   })
 

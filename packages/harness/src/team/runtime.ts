@@ -172,7 +172,16 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
             // the parent config unchanged was measured not to merge the expert's turns
             // into the lead's transcript, and an inherited unknown `checkpoint_id` is
             // silently ignored rather than loaded.
-            configurable: { ...config.configurable, thread_id: `${threadId}#${expert.id}` },
+            configurable: {
+              ...config.configurable,
+              thread_id: `${threadId}#${expert.id}`,
+              // Two scopes, deliberately: checkpoints stay per-agent, conclusions
+              // stay conversation-wide. Before this split an expert could not open any
+              // handle it was given, because the store is keyed by thread and its thread
+              // had the agent suffix on it.
+              orrery_conversation: threadId,
+              orrery_agent: expert.id,
+            },
             // Detached from the parent's callback tree - an expert's draft tokens must
             // not arrive as the user's answer, which is the same reason the distiller
             // got this treatment and why it was only ever caught by a real model run.

@@ -22,8 +22,9 @@ export function createReadConclusionTool(store: ContextStore): ToolDefinition {
     async execute(args, ctx) {
       const id = String(args.id)
       if (!ctx.threadId) return { error: "no thread id on this call, so stored bodies cannot be scoped to it" }
+      const scope = ctx.conversationId ?? ctx.threadId
 
-      const record = store.get(ctx.threadId, id)
+      const record = store.get(scope, id)
 
       if (!record) {
         return {
@@ -68,9 +69,10 @@ export function createSearchConclusionsTool(store: ContextStore): ToolDefinition
 
     async execute(args, ctx) {
       if (!ctx.threadId) return { error: "no thread id on this call, so the index cannot be scoped to it" }
+      const scope = ctx.conversationId ?? ctx.threadId
 
       const hits = store.search({
-        threadId: ctx.threadId,
+        threadId: scope,
         query: optional(args.query),
         tool: optional(args.tool),
         path: optional(args.path),
@@ -79,7 +81,7 @@ export function createSearchConclusionsTool(store: ContextStore): ToolDefinition
 
       return {
         hits,
-        totalStored: store.count(ctx.threadId),
+        totalStored: store.count(scope),
         hint: hits.length > 0 ? "call read_conclusion(id) for the body of any hit" : undefined,
       }
     },

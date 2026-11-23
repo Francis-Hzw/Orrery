@@ -413,10 +413,16 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
    * a caller that needs to know what it removed asks `hasThread` first.
    */
   async deleteThread(threadId: string): Promise<void> {
-    this.db.prepare("delete from writes where thread_id = ?").run(threadId)
-    this.db.prepare("delete from checkpoints where thread_id = ?").run(threadId)
-    this.db.prepare("delete from thread_meta where thread_id = ?").run(threadId)
-    this.recordedWorkspaces.delete(threadId)
+    // Deleting the conversation also deletes every expert thread under it. The
+    // supervisor gives each expert a thread of the form "<thread>#<agent>", so a
+    // delete by exact id alone would leave their checkpoints and pending writes
+    // behind - rows no listing query shows, and nothing else would ever remove.
+    for (const table of ["writes", "checkpoints", "thread_meta"]) {
+      this.db.prepare("delete from " + table + " where thread_id = ? or thread_id like ?").run(threadId, threadId + "#%")
+    }
+
+    const prefixes = [...this.recordedWorkspaces.keys()].filter((key) => key === threadId || key.startsWith(threadId + "#"))
+    for (const key of prefixes) this.recordedWorkspaces.delete(key)
   }
 
   /**

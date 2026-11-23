@@ -172,7 +172,10 @@ export const writeFileTool: ToolDefinition = {
 function partialViewWarning(ctx: ToolContext, resolved: string, before: string | null): string | null {
   if (before === null) return null
 
-  const seen = ctx.coverage?.peek(ctx.threadId, fileSubject(resolved))
+  const seen = ctx.coverage?.peek(
+    ctx.threadId === undefined ? undefined : { conversationId: ctx.conversationId ?? ctx.threadId, ...(ctx.agentId === undefined ? {} : { agentId: ctx.agentId }) },
+    fileSubject(resolved),
+  )
   if (seen === undefined || seen.whole) return null
 
   const windows = seen.windows.length > 0 ? seen.windows.join("、") : "（没有仍在手上的片段）"

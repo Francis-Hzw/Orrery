@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest"
+import { z } from "zod"
+import { tool } from "@langchain/core/tools"
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
 import type { ChatGeneration, ChatResult } from "@langchain/core/outputs"
 import { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { RunnableConfig } from "@langchain/core/runnables"
 import { MemorySaver } from "@langchain/langgraph"
 import { defaultTeam, type TeamConfig } from "@orrery/shared"
+import { adaptTools } from "../tools/adapter"
+import { createReadConclusionTool } from "../tools/context"
 import { ToolRegistry } from "../tools/registry"
+import { ContextStore } from "../context/store"
+import { defaultPolicy } from "../permissions/defaults"
+import path from "node:path"
+import fsNode from "node:fs"
+import osNode from "node:os"
 import { DELEGATE_TOOL } from "../graph/agentGraph"
 import { buildTeamRuntime, delegateToolDef } from "./runtime"
 
@@ -316,5 +325,154 @@ describe("persistence", () => {
 
     expect(tuple).not.toBeNull()
     expect((tuple?.checkpoint as { channel_values?: Record<string, unknown> }).channel_values?.messages).toBeDefined()
+  })
+})
+
+describe("what an expert can reach", () => {
+  it("tells the expert which conversation it belongs to, apart from its own thread", async () => {
+    /*
+     * The reason this split exists. The supervisor gives each expert its own
+     * checkpoint thread ("<conversation>#<agent>") so history and deletion stay
+     * separable - but the context store is keyed by thread, so before
+     * orrery_conversation was passed, a handle the lead handed over resolved to
+     * nothing on the expert's side. "Pass handles, not summaries" was written down
+     * and was, in fact, unable to open a handle.
+     */
+    const seen: Array<Record<string, unknown>> = []
+    const recorder = tool(
+      async (_input: Record<string, unknown>, runtime: { configurable?: Record<string, unknown> }) => {
+        seen.push({ ...(runtime?.configurable ?? {}) })
+
+        return "recorded"
+      },
+      { name: "probe_tool", description: "d", schema: z.object({}) },
+    )
+
+    const built = buildTeamRuntime({
+      team: team(),
+      leadModel: new ScriptedModel([hopCall, new AIMessage({ content: "收尾" })], "lead"),
+      leadTools: [],
+      buildLeadMessages: (state) => state.messages,
+      toolRegistry: new ToolRegistry([]),
+      toolsFor: () => [recorder],
+      modelFor: () =>
+        new ScriptedModel([
+          new AIMessage({ content: "", tool_calls: [{ id: "t1", name: "probe_tool", args: {}, type: "tool_call" }] }),
+          new AIMessage({ content: "查完了" }),
+        ], "expert"),
+      checkpointer: new MemorySaver(),
+    })
+
+    await built.supervisor.invoke(
+      { messages: [new HumanMessage({ content: "开始" })], hops: 0, refusals: 0, pending: null },
+      { configurable: { thread_id: "T-scope" } },
+    )
+
+    // The tool actually ran, on the expert's side, and saw both scopes named
+    // separately: its own checkpoint thread and the conversation whose store it may
+    // read. One field carrying both meanings is what broke handles.
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.thread_id).toBe("T-scope#terra")
+    expect(seen[0]?.orrery_conversation).toBe("T-scope")
+    expect(seen[0]?.orrery_agent).toBe("terra")
+  })
+})
+
+/**
+ * The bug this split was created to fix, tested at the only place it can be seen:
+ * a conclusion written under the conversation's thread, read by an expert whose own
+ * checkpoint thread carries an agent suffix. Checking configurable values would not
+ * have caught it - the field can be plumbed through and still be ignored by the
+ * store call, which is precisely the shape the bug had.
+ */
+describe("an expert reopening a handle", () => {
+  it("reads a conclusion the lead stored, through the conversation scope", async () => {
+    /*
+     * The bug this split was created to fix, tested where it can actually be seen.
+     * Asserting on config fields would not have caught it: orrery_conversation can be
+     * plumbed all the way through and still be ignored by the store call, which is
+     * exactly the shape the bug had - the expert got the right values and found
+     * nothing, because the store is keyed by thread and its thread had the agent
+     * suffix on it.
+     */
+    const tmp = fsNode.realpathSync(fsNode.mkdtempSync(path.join(osNode.tmpdir(), "orrery-handles-")))
+    const store = ContextStore.fromFilePath(path.join(tmp, "context.sqlite"))
+    const stored = store.upsert({
+      threadId: "T-handles",
+      kind: "tool-result",
+      title: "read_file src/a.ts",
+      summary: "一行",
+      body: "这是被搬出原文的那段内容",
+      tool: "read_file",
+      resourceKey: "file:/a.ts:0-all",
+      subject: "file:/a.ts",
+      contentHash: "h1",
+      tokensBody: 4,
+    })
+
+    const registry = new ToolRegistry([createReadConclusionTool(store)])
+    const results: string[] = []
+
+    const handlesTeam = team()
+    // The default roster is capability-free; this case needs the expert to
+    // actually hold the tool that opens a handle.
+    handlesTeam.experts = handlesTeam.experts.map((expert) =>
+      expert.id === "terra" ? { ...expert, capabilities: ["read_conclusion"] } : expert,
+    )
+
+    const built = buildTeamRuntime({
+      team: handlesTeam,
+      leadModel: new ScriptedModel([hopCall, new AIMessage({ content: "收尾" })], "lead"),
+      leadTools: [],
+      buildLeadMessages: (state) => state.messages,
+      toolRegistry: registry,
+      // Wrapping the definition here is what turns "the field was passed" into "the
+      // store actually answered", which is the only claim worth making.
+      toolsFor: (subset) =>
+        adaptTools(
+          new ToolRegistry(
+            subset.list().map((definition) => ({
+              ...definition,
+              execute: async (
+                args: Record<string, unknown>,
+                ctx: Parameters<typeof definition.execute>[1],
+                decision: Parameters<typeof definition.execute>[2],
+              ) => {
+                const out = await definition.execute(args, ctx, decision)
+                results.push(JSON.stringify(out))
+
+                return out
+              },
+            })),
+          ),
+          (scope) => ({
+            cwd: tmp,
+            policy: defaultPolicy([tmp]),
+            ...(scope.threadId === undefined ? {} : { threadId: scope.threadId }),
+            ...(scope.conversationId === undefined ? {} : { conversationId: scope.conversationId }),
+            ...(scope.agentId === undefined ? {} : { agentId: scope.agentId }),
+          }),
+        ),
+      modelFor: () =>
+        new ScriptedModel([
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "r1", name: "read_conclusion", args: { id: stored.id }, type: "tool_call" }],
+          }),
+          new AIMessage({ content: "读到原文了" }),
+        ], "expert"),
+      checkpointer: new MemorySaver(),
+    })
+
+    await built.supervisor.invoke(
+      { messages: [new HumanMessage({ content: "开始" })], hops: 0, refusals: 0, pending: null },
+      { configurable: { thread_id: "T-handles" } },
+    )
+
+    expect(results).toHaveLength(1)
+    expect(results[0]).toContain("这是被搬出原文的那段内容")
+
+    store.close()
+    fsNode.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   })
 })

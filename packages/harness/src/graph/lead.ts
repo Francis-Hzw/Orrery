@@ -112,6 +112,8 @@ export function createLeadRuntime(deps: {
   recursionLimit?: number
   checkpointer?: BaseCheckpointSaver
   context?: LeadContext
+  /** Recorded on coverage publishes so a team lead's view is not credited to an expert. */
+  agentId?: string
   /**
    * When collaboration is switched on and its config validated, the run goes
    * through the supervisor instead of the bare react agent. Absent means today's
@@ -151,7 +153,7 @@ export function createLeadRuntime(deps: {
         // the write guard asks "what was this model shown last time", and an
         // answer that lags a turn behind the prompt is an answer about a
         // conversation the agent is not in.
-        context.coverage?.publish(threadId, report.coverage)
+        context.coverage?.publish({ conversationId: threadId, ...(deps.agentId === undefined ? {} : { agentId: deps.agentId }) }, report.coverage)
 
         // Only when something actually moved: this runs before every model
         // call, and a line per call for a conversation that needs no offload

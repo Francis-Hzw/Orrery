@@ -20,6 +20,20 @@ export interface ToolContext {
    */
   threadId?: string
   /**
+   * Which conversation's stored conclusions this call may read. Usually the same as
+   * threadId, and different for an expert: its checkpoints are per-agent (so time
+   * travel and deletion stay separable) while the handles it was given point at the
+   * conversation that produced them. Without this split, an expert can never reopen
+   * anything - measured, not theorised.
+   */
+  conversationId?: string
+  /**
+   * Which agent is acting, when there is more than one in the conversation. The write
+   * guard asks "has this agent seen the file", not "has anyone", so an answer that
+   * licenses a writer from another agent's reading is the failure this names.
+   */
+  agentId?: string
+  /**
    * What the model was shown about each file when the prompt for this call was
    * built. `write_file` needs it to refuse replacing a file the agent only read
    * in part, and it has to come from the view rather than be re-derived here -

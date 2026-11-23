@@ -378,7 +378,7 @@ describe("the whole-file write guard", () => {
 
   it("refuses an overwrite built from a window", async () => {
     seed("l1\nl2\nl3\nl4\nl5\n")
-    ledger.publish("t-guard", new Map([[subject(), { whole: false, windows: ["2-3"] }]]))
+    ledger.publish({ conversationId: "t-guard" }, new Map([[subject(), { whole: false, windows: ["2-3"] }]]))
 
     const outcome = await invokeTool(
       registry,
@@ -397,7 +397,7 @@ describe("the whole-file write guard", () => {
 
   it("allows the same write once the whole file has been read", async () => {
     seed("l1\nl2\n")
-    ledger.publish("t-guard", new Map([[subject(), { whole: true, windows: ["1-2"] }]]))
+    ledger.publish({ conversationId: "t-guard" }, new Map([[subject(), { whole: true, windows: ["1-2"] }]]))
 
     const outcome = await invokeTool(
       registry,
@@ -428,7 +428,7 @@ describe("the whole-file write guard", () => {
     // Read it, then have it disappear: there is no content left to lose, and a
     // guard that fires here refuses the very write it exists to make safe.
     fs.rmSync(target(), { force: true })
-    ledger.publish("t-guard", new Map([[subject(), { whole: false, windows: ["1-2"] }]]))
+    ledger.publish({ conversationId: "t-guard" }, new Map([[subject(), { whole: false, windows: ["1-2"] }]]))
 
     const outcome = await invokeTool(
       registry,
@@ -443,7 +443,7 @@ describe("the whole-file write guard", () => {
   it("says so on the approval card, before a person is asked to approve it", async () => {
     seed("l1\n", path.join(outside, "g.ts"))
     ledger.publish(
-      "t-guard",
+      { conversationId: "t-guard" },
       new Map([[fileSubject(path.join(outside, "g.ts")), { whole: false, windows: ["1-1"] }]]),
     )
 
@@ -462,7 +462,7 @@ describe("the whole-file write guard", () => {
 
   it("does not guess a thread when the call has no thread id", async () => {
     seed("l1\nl2\n")
-    ledger.publish("t-guard", new Map([[subject(), { whole: false, windows: ["1-1"] }]]))
+    ledger.publish({ conversationId: "t-guard" }, new Map([[subject(), { whole: false, windows: ["1-1"] }]]))
 
     const outcome = await invokeTool(
       registry,

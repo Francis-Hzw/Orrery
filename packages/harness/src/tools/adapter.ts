@@ -47,6 +47,8 @@ export interface CallScope {
   signal?: AbortSignal
   callId?: string
   threadId?: string
+  conversationId?: string
+  agentId?: string
   writer?: (chunk: unknown) => void
 }
 
@@ -66,10 +68,14 @@ export function adaptTools(
         },
       ) => {
         const threadId = runtime?.configurable?.thread_id
+        const conversation = runtime?.configurable?.orrery_conversation
+        const agent = runtime?.configurable?.orrery_agent
         const scope: CallScope = {
           ...(runtime?.signal ? { signal: runtime.signal } : {}),
           ...(runtime?.toolCallId ? { callId: runtime.toolCallId } : {}),
           ...(typeof threadId === "string" && threadId.length > 0 ? { threadId } : {}),
+          ...(typeof conversation === "string" && conversation.length > 0 ? { conversationId: conversation } : {}),
+          ...(typeof agent === "string" && agent.length > 0 ? { agentId: agent } : {}),
           // LangGraph hands the custom stream to the tool as `runtime.writer`;
           // it is null when the run did not ask for the custom mode.
           ...(typeof runtime?.writer === "function" ? { writer: runtime.writer } : {}),

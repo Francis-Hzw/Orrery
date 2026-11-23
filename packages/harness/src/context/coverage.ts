@@ -40,14 +40,26 @@ export function fileSubject(resolved: string): string {
   return `file:${resolved}`
 }
 
+/** Whose view a coverage report describes: one conversation, one agent within it. */
+export interface LedgerViewer {
+  conversationId: string
+  agentId?: string
+}
+
+function viewerKey(view: LedgerViewer): string {
+  // NUL separator: ids are names and thread ids, neither of which can contain it, so
+  // ("ab","c") and ("a","bc") cannot collide into one key.
+  return view.conversationId + "\u0000" + (view.agentId ?? "")
+}
+
 export class CoverageLedger {
   private readonly latest = new Map<string, Map<string, FileCoverage>>()
 
-  publish(threadId: string, coverage: Map<string, FileCoverage>): void {
-    // A render with no thread cannot be attributed to a conversation, and
-    // guessing would let one thread's views justify another's overwrite.
-    if (threadId.length === 0) return
-    this.latest.set(threadId, coverage)
+  publish(view: LedgerViewer, coverage: Map<string, FileCoverage>): void {
+    // A render with no conversation cannot be attributed, and guessing would let one
+    // conversation's views justify another's overwrite.
+    if (view.conversationId.length === 0) return
+    this.latest.set(viewerKey(view), coverage)
   }
 
   /**
@@ -58,8 +70,9 @@ export class CoverageLedger {
    * write until the agent re-reads everything would be a worse failure than the
    * overwrite it is trying to prevent.
    */
-  peek(threadId: string | undefined, subject: string): FileCoverage | undefined {
-    if (threadId === undefined) return undefined
-    return this.latest.get(threadId)?.get(subject)
+  peek(view: LedgerViewer | undefined, subject: string): FileCoverage | undefined {
+    if (view === undefined) return undefined
+
+    return this.latest.get(viewerKey(view))?.get(subject)
   }
 }

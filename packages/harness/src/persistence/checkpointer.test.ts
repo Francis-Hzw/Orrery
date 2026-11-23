@@ -329,6 +329,33 @@ describe("NodeSqliteSaver", () => {
       saver.close()
     })
 
+    it("removes an expert's checkpoint thread along with its conversation", async () => {
+      /*
+       * The supervisor stores each expert under "<conversation>#<agent>". Deleting by
+       * exact id alone would leave those rows behind forever: no listing query shows
+       * them, because they are not the user's thread, so nothing would ever collect
+       * them - invisible storage that looks harmless precisely because nobody can see
+       * it.
+       */
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-experts.sqlite"))
+
+      await saver.put(config("home"), checkpointAt("1400", "home"), meta(1), {})
+      await saver.put(config("home#terra"), checkpointAt("1401", "expert"), meta(1), {})
+      await saver.put(config("other"), checkpointAt("1402", "unrelated"), meta(1), {})
+
+      expect(saver.hasThread("home#terra")).toBe(true)
+
+      await saver.deleteThread("home")
+
+      expect(saver.hasThread("home")).toBe(false)
+      expect(saver.hasThread("home#terra")).toBe(false)
+      // A prefix match must not reach a thread that merely starts with the same
+      // letters: "homeward" is somebody else's conversation.
+      expect(saver.hasThread("other")).toBe(true)
+
+      saver.close()
+    })
+
     it("reads one step's state as previews, including which tools were called", async () => {
       const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-state.sqlite"))
       const thread = "t-state"

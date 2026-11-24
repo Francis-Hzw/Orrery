@@ -1,5 +1,6 @@
 import { ChatAnthropic } from "@langchain/anthropic"
 import { ChatDeepSeek } from "@langchain/deepseek"
+import { withReasoningEcho } from "./reasoningEcho"
 import { ChatOpenAI } from "@langchain/openai"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { ProviderListResponse, ProviderProtocol, ProviderSummary } from "@orrery/shared"
@@ -171,7 +172,17 @@ const deepseek: ProviderProfile = {
     return new ChatDeepSeek({
       model: config.model,
       apiKey: config.apiKey,
-      ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
+      // `fetch` is wrapped, not replaced with a new transport: DeepSeek's thinking mode
+      // refuses any replayed assistant answer that does not carry `reasoning_content` back,
+      // and langchain-openai's serialiser drops that field on both code paths - the
+      // transport is the only place left where the payload can still be corrected.
+      // Measured in `scripts/probe-p400-capture.mts`; see `reasoningEcho.ts` for what was
+      // ruled out. Not installed for `openai`/`custom`: no evidence those endpoints ask for
+      // it, and an unmeasured field on someone else's API is a silent behaviour change.
+      configuration: {
+        ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+        fetch: withReasoningEcho(globalThis.fetch),
+      },
       ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
       timeout: config.timeoutMs,
       maxRetries: config.maxRetries,

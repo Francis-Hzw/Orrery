@@ -3,8 +3,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { defaultPolicy } from "../permissions/defaults"
-import { MAX_FINDINGS_PER_ROUND, type CheckedFinding, type Finding, type ReviewActivityContent } from "@orrery/shared"
-import { checkFinding, checkFindings, recheckFindings, renderRecheckReport } from "./review"
+import { MAX_FINDINGS_PER_ROUND, reviewActivityContentSchema, type CheckedFinding, type Finding, type ReviewActivityContent } from "@orrery/shared"
+import { checkFinding, checkFindings, findingAddress, recheckFindings, renderRecheckReport } from "./review"
 
 /**
  * The mechanical check behind the delivery gate, tested against the shapes a reviewer
@@ -264,6 +264,36 @@ describe("recheckFindings", () => {
     expect(rowOf(report, 2)?.detail).toContain("工作区")
     // The line's content is not echoed for a file the tools could not have written.
     expect(JSON.stringify(report)).not.toContain("const re = /a.b/")
+  })
+
+  it("keeps the verdict tallies countable from the rows it shows", () => {
+    seed("l1\nconst re = /a.b/\nl3 尾部说明\n")
+    /*
+     * Round 2 of a run: the author answered round 1's two findings and then resolved two
+     * more lines that this round's list no longer carries. The tallies used to be read off
+     * the whole verdict map, so this payload added up past its own list - the activity
+     * schema refused it, and the re-check row disappeared from the packaged window while
+     * the durable message went on rendering. Parsing the producer's own output is the
+     * assertion that catches that; a hand-written fixture always agreed with itself.
+     *
+     * Off-list verdicts of both kinds, because a fixture with only one lets the tally be
+     * read off the map for the other field and still come out with the same number.
+     */
+    const verdicts = new Map<string, "adopt" | "reject">([
+      [findingAddress("src/a.ts", 2, options()), "adopt"],
+      [findingAddress("src/a.ts", 3, options()), "reject"],
+      [findingAddress("src/a.ts", 4, options()), "adopt"],
+      [findingAddress("src/a.ts", 5, options()), "reject"],
+    ])
+    const report = recheckFindings(
+      [entry(), entry({ line: 3, evidence: "旧的第 3 行" })],
+      options(),
+      verdicts,
+    )
+
+    expect(report).toMatchObject({ checked: 2, still: 1, changed: 1, adopted: 1, rejected: 1, unanswered: 0, offList: 2 })
+    expect(reviewActivityContentSchema.safeParse({ type: "agent-review", ...report }).success).toBe(true)
+    expect(renderRecheckReport(report)).toContain("另有 2 条表态针对的是本轮清单之外的行")
   })
 
   it("caps the list at the round ceiling, the same number the reviewer was held to", () => {

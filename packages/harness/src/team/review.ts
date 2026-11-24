@@ -139,13 +139,18 @@ export function recheckFindings(
   options: FindingCheckOptions,
   verdicts: ReadonlyMap<string, "adopt" | "reject"> = new Map(),
 ): ReviewActivityContent {
+  // Index-aligned with `rows` below, so the verdict tallies are read off the same
+  // addresses the rows were judged against rather than re-derived a second time.
+  const verdictOfRow: Array<"adopt" | "reject" | undefined> = []
   const rows: ReviewFinding[] = delivered.slice(0, MAX_FINDINGS_PER_ROUND).map((entry) => {
     const finding = entry.finding
     const containment = checkContainment(finding.file, options.workspaceRoots, options.cwd)
     const address = `${containment.resolved}:${finding.line}`
     // The verdict question is asked of the *address*, because that is what both sides can
     // name: the reviewer wrote a file and a line, the author answers a file and a line.
-    const answered = containment.inside ? verdicts.has(address) : false
+    const verdict = containment.inside ? verdicts.get(address) : undefined
+    const answered = verdict !== undefined
+    verdictOfRow.push(verdict)
 
     if (!containment.inside) {
       return { file: finding.file, line: finding.line, severity: finding.severity, bucket: "unreadable", detail: "解析后已不在工作区内", answered }
@@ -192,6 +197,15 @@ export function recheckFindings(
 
   const countOf = (bucket: ReviewFinding["bucket"]) => rows.filter((row) => row.bucket === bucket).length
   const unansweredRows = rows.filter((row) => !row.answered)
+  /*
+   * The verdict tallies are counted over *these rows*, not over the map: the map can hold
+   * answers to findings from an earlier round, and a payload whose "采纳 2" sits above a
+   * one-item list is refused by the activity schema - which is how the re-check row
+   * disappeared from the packaged window while the durable message kept rendering. An
+   * off-list answer is real, so it is reported as `offList` instead of inflating a tally
+   * the reader cannot attest to from the rows shown.
+   */
+  const answeredCount = verdictOfRow.filter((verdict) => verdict !== undefined).length
 
   return {
     round: 1,
@@ -199,12 +213,10 @@ export function recheckFindings(
     still: countOf("still"),
     changed: countOf("changed"),
     unreadable: countOf("unreadable"),
-    // The verdict side of the same list. `adopted`/`rejected` are read off the map rather
-    // than off the rows, because an author may well answer a finding whose line has since
-    // moved - the adjudication happened and deserves its tally.
-    adopted: [...verdicts.values()].filter((verdict) => verdict === "adopt").length,
-    rejected: [...verdicts.values()].filter((verdict) => verdict === "reject").length,
+    adopted: verdictOfRow.filter((verdict) => verdict === "adopt").length,
+    rejected: verdictOfRow.filter((verdict) => verdict === "reject").length,
     unanswered: unansweredRows.length,
+    offList: Math.max(0, verdicts.size - answeredCount),
     // The only number in this payload that drives behaviour: a `warn` nobody answered is
     // the author's choice, a `blocker` nobody answered is the review going unwitnessed.
     unansweredBlockers: unansweredRows.filter((row) => row.severity === "blocker").length,
@@ -231,6 +243,10 @@ export function renderRecheckReport(
     `仍然成立 ${report.still} 条；引用行已改动（机器无法判断问题是否解决）${report.changed} 条；读不到 ${report.unreadable} 条。`,
     `作者表态：采纳 ${report.adopted} 条 · 驳回 ${report.rejected} 条 · 未表态 ${report.unanswered} 条。`,
   ]
+  // Stated separately rather than folded into the tallies above: those three numbers are
+  // this list, and a verdict aimed at a line that is no longer on it is true of the
+  // conversation, not of what the reader is being shown.
+  if (report.offList > 0) lines.push(`另有 ${report.offList} 条表态针对的是本轮清单之外的行。`)
 
   for (const row of report.findings.filter((entry) => entry.bucket === "still")) {
     lines.push(`- 仍然成立：${row.file}:${row.line}（${row.severity}）${row.detail}`)

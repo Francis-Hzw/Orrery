@@ -206,6 +206,7 @@ describe("reviewActivityProgress", () => {
     adopted: 1,
     rejected: 0,
     unanswered: 1,
+    offList: 0,
     unansweredBlockers: 0,
     findings: [
       { file: "src/a.ts", line: 2, severity: "blocker", bucket: "still", detail: "引用仍在：const re = /a.b/", answered: false },
@@ -216,6 +217,17 @@ describe("reviewActivityProgress", () => {
   it("passes a well-formed re-check report through, wrapped or bare", () => {
     expect(reviewActivityProgress(report)?.still).toBe(1)
     expect(reviewActivityProgress({ name: "x", payload: report })?.checked).toBe(2)
+  })
+
+  it("accepts an author verdict aimed at a line that is no longer on the list", () => {
+    /*
+     * The shape a second round produces after the author answered round 1: the tallies
+     * cover *these* rows, and the answer about a finding that dropped off the list is
+     * carried in `offList`. Counting it in `adopted` instead was what made the real
+     * payload add up past `findings.length`, fail this parse, and leave the window with no
+     * re-check row at all - see `review.test.ts` for the producer half of the same pair.
+     */
+    expect(reviewActivityProgress({ ...report, checked: 1, still: 0, changed: 1, adopted: 0, rejected: 1, unanswered: 0, offList: 1, findings: [report.findings[1]] })?.offList).toBe(1)
   })
 
   it("will not read a hop row as a re-check, or the other way round", () => {
@@ -240,6 +252,10 @@ describe("reviewActivityProgress", () => {
     // not counted anywhere is exactly the drift that would show "全部已表态" while it lies.
     expect(reviewActivityProgress({ ...report, unanswered: 5 })).toBeUndefined()
     expect(reviewActivityProgress({ ...report, unansweredBlockers: 2 })).toBeUndefined()
+    // The exact payload the old producer emitted: an extra map-wide verdict folded into
+    // `adopted` puts the tallies past the list they are shown above, and refusing it is
+    // right - what was wrong was producing it.
+    expect(reviewActivityProgress({ ...report, adopted: 2 })).toBeUndefined()
     expect(reviewActivityProgress(null)).toBeUndefined()
   })
 })

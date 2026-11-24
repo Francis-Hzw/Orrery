@@ -15,6 +15,7 @@ import { createRespondFindingsTool } from "../tools/verdicts"
 import { readFileTool, writeFileTool } from "../tools/fs"
 import { defaultPolicy } from "../permissions/defaults"
 import { scopeIdentity } from "./bootstrap"
+import { reviewActivityProgress } from "./lead"
 import { MAX_REVIEW_ROUNDS, REVIEW_STALL_LIMIT, routeAfterLead, routeAfterReview } from "./supervisor"
 import { buildTeamRuntime } from "../team/runtime"
 
@@ -555,7 +556,6 @@ describe("the gate running", () => {
       { configurable: { thread_id: "gate-ceiling" } },
     )
 
-    console.warn("DBG-C", JSON.stringify({r: final.reviewRounds, s: final.stall, p: final.verdictPrompts, lc: run.leadModel.calls, rc: run.reviewerModel.calls, dk: final.deliveredKeys.length}))
     // Two rounds, each with something new: the budget is what ends it, not agreement.
     expect(final.reviewRounds).toBe(MAX_REVIEW_ROUNDS)
     expect(final.stall).toBe(0)
@@ -567,5 +567,43 @@ describe("the gate running", () => {
     expect(run.leadModel.calls).toBe(6)
     expect(run.reviewerModel.calls).toBe(4)
     expect(danglingToolMessages(final.messages)).toEqual([])
+  })
+
+  it("streams a re-check row that survives the schema the row is registered with", async () => {
+    /*
+     * Every case above asserts on the durable message, and the message is never parsed: it
+     * is a string handed straight to the model. The row is the other half of the same
+     * report object, and it goes through `reviewActivityContentSchema` on its way out of
+     * the stream - so a payload whose counts disagree with its own rows fails there, draws
+     * nothing, and leaves a run whose transcript looks perfectly reviewed while the window
+     * shows no re-check at all. That is exactly what happened in the packaged build, and
+     * nothing in this file could see it because nothing in this file streamed.
+     */
+    seedTarget()
+    const run = gate(
+      [
+        writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"),
+        new AIMessage({ content: "改好了" }),
+        new AIMessage({ content: "第 3 行保留，因为它是给读者看的占位说明" }),
+      ],
+      [findingCall([verified]), new AIMessage({ content: "读完了" })],
+    )
+
+    const chunks: unknown[] = []
+    const stream = await run.supervisor.stream(
+      { messages: [new HumanMessage({ content: "把 a.ts 的正则修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, verdictPrompts: 0, recheckNagged: 0, deliveredKeys: [] },
+      { configurable: { thread_id: "gate-streamed-row" }, streamMode: ["custom"] },
+    )
+    for await (const item of stream as AsyncIterable<unknown>) {
+      chunks.push(Array.isArray(item) ? item[1] : item)
+    }
+
+    const reviews = chunks.filter((chunk) => (chunk as { type?: string })?.type === "agent-review")
+    // The gate ran, so it emitted: an empty list here would mean the node never wrote,
+    // which is a different failure and must not be allowed to look like a passing test.
+    expect(reviews.length).toBeGreaterThan(0)
+    for (const chunk of reviews) {
+      expect(reviewActivityProgress(chunk)).toBeDefined()
+    }
   })
 })

@@ -9,8 +9,10 @@ import { REVIEW_ACTIVITY, reviewActivityContentSchema, type ReviewActivityConten
  * two are coloured apart here precisely because reading them as one claim ("the review
  * passed") would be a lie this component would be telling on the harness's behalf.
  *
- * Not yet seen in a real window: the approval and board surfaces are disabled in dev
- * mode, so this row is written-but-unverified until S6c runs the packaged build over CDP.
+ * Not seen in a window until S6c: the row was silent in the packaged build for a reason
+ * that no unit test could see, because every test asserted on the durable message and only
+ * the row passes through `reviewActivityContentSchema`. See `review.test.ts` for the
+ * producer-side case that now covers it.
  */
 export function ReviewRow({ content }: { content: ReviewActivityContent }): React.ReactElement {
   const visible = content.findings.filter((finding) => finding.bucket === "still")
@@ -28,6 +30,7 @@ export function ReviewRow({ content }: { content: ReviewActivityContent }): Reac
       */}
       <span className="review-row-verdicts">
         采纳 {content.adopted} · 驳回 {content.rejected} · 未表态 {content.unanswered}
+        {content.offList > 0 ? ` · 另有 ${content.offList} 条针对清单外的行` : ""}
       </span>
       {visible.length > 0 ? (
         <ul className="review-row-list">

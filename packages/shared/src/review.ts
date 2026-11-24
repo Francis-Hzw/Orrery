@@ -129,7 +129,12 @@ export const reviewActivityContentSchema = z
     changed: z.number().int().nonnegative(),
     unreadable: z.number().int().nonnegative(),
     /**
-     * What the author said about each delivered finding.
+     * What the author said about *the findings on this list*.
+     *
+     * Row-scoped on purpose: the renderer prints these four numbers above the rows, so an
+     * author's answer to a finding from an earlier round would make "采纳 2" sit above a
+     * one-item list - a count the reader cannot attest to from what is shown. Those
+     * off-list answers are not thrown away, they go in `offList`.
      *
      * `unanswered` is the number that makes `severity` mean something: a `blocker` nobody
      * adjudicated is reported as such, and it is the only kind of finding allowed to buy
@@ -140,6 +145,13 @@ export const reviewActivityContentSchema = z
     adopted: z.number().int().nonnegative(),
     rejected: z.number().int().nonnegative(),
     unanswered: z.number().int().nonnegative(),
+    /**
+     * Verdicts the author recorded that address no finding on this list - usually because
+     * the line moved or the item was resolved in an earlier round. Kept because "the
+     * author answered 4 things, 1 of which I can no longer show you" is honest, while
+     * counting the 4 under a list of 1 is not.
+     */
+    offList: z.number().int().nonnegative(),
     /** `blocker` findings still without a verdict, after the prompt budget. */
     unansweredBlockers: z.number().int().nonnegative(),
     /** Capped at `MAX_FINDINGS_PER_ROUND`, newest first, for the row to show. */
@@ -148,6 +160,13 @@ export const reviewActivityContentSchema = z
   // The counts and the rows have to agree, or the renderer is being handed a row about
   // findings it cannot show. `recheckFindings` builds both from the same list, so this
   // only ever fires on a payload that drifted - which is the case worth refusing.
+  //
+  // This clause is where that drift once lived: `adopted`/`rejected` used to be tallied
+  // over the *whole* verdict map while `unanswered` counted this round's rows, so a second
+  // round after the author had answered an earlier item added up to 2 + 0 over a list of 1
+  // and the re-check row vanished from the window with no error anywhere (the durable
+  // message was still there, which is how it was traced). Fixture-shaped data passed this
+  // check; the producer's own output did not.
   .refine(
     (value) =>
       value.findings.length === Math.min(value.checked, MAX_FINDINGS_PER_ROUND) &&

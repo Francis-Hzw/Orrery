@@ -85,6 +85,46 @@ export function checkFinding(finding: Finding, options: FindingCheckOptions): Ch
 }
 
 /**
+ * The round's findings, as the lead is allowed to see them.
+ *
+ * Verified items only, in full; everything filtered appears as a count. A dropped finding
+ * rendered as text would be the invented-defect case arriving with a label on it, and
+ * labels do not stop a model from acting on the claim.
+ */
+export function renderFindingsForLead(verified: readonly CheckedFinding[], dropped: number, overflow: number): string {
+  const lines = [
+    "【交付闸门 · 评审者已核验的发现】",
+    "这些是评审者指出、且 harness 逐条回读原文确认过的行。逐条自己核对后再决定改不改：",
+    "不认同的，写明理由丢弃；不要照单全改，也不要改你没读过的行。",
+  ]
+
+  for (const entry of verified) {
+    const f = entry.finding
+    lines.push(`- ${f.file}:${f.line}（${f.severity}｜${entry.reason}）：${f.claim}`)
+    lines.push(`  该行原文：${f.evidence}`)
+  }
+
+  if (verified.length === 0) lines.push("（这一轮没有新的可核验发现）")
+  if (dropped > 0) lines.push(`（另有 ${dropped} 条未通过核验，已丢弃，不呈现）`)
+  if (overflow > 0) lines.push(`（本轮发现超出上限，另有 ${overflow} 条未处理）`)
+
+  return lines.join("\n")
+}
+
+/**
+ * The key that decides whether a finding is *new*.
+ *
+ * File, line and claim: not the evidence, because a reviewer that re-quotes the same
+ * problem with different whitespace should not buy the team another round, and not the
+ * severity, because that is the reviewer's tone rather than its observation.
+ */
+export function findingKey(finding: Finding): string {
+  // Unit separator, not a space: two findings whose file/claim differ only by spacing
+  // must not collapse into one key and thereby count as already delivered.
+  return [finding.file, finding.line, finding.claim.trim()].join("\u001F")
+}
+
+/**
  * Split a round's findings into what may reach the lead and what may not.
  *
  * The ceiling is applied before the checks, not after: a reviewer that returns two hundred

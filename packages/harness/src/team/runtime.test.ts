@@ -664,6 +664,9 @@ describe("the expert view", () => {
       hops: 0,
       refusals: 0,
       lastOutcome: null,
+      reviewRounds: 0,
+      stall: 0,
+      deliveredKeys: [],
       pending: { agentId: "terra", brief: "改 a.ts", handles: [], callId: "hop-1" },
     }
     const config = {

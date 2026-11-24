@@ -14,6 +14,15 @@ import type { ToolContext, ToolDefinition } from "./registry"
  * failure is a tool error the reviewer sees and can fix inside its own hop.
  */
 
+/** One round's report: what may reach the lead, and how much the filter ate. */
+export interface FindingsRound {
+  verified: CheckedFinding[]
+  dropped: number
+  overflow: number
+}
+
+const EMPTY_ROUND: FindingsRound = { verified: [], dropped: 0, overflow: 0 }
+
 /**
  * What the reviewer reported for one conversation, after the harness checked it.
  *
@@ -22,17 +31,50 @@ import type { ToolContext, ToolDefinition } from "./registry"
  * while the delivery gate reads the *verified list* once, when the lead's turn ends. Same
  * reasoning as `CoverageLedger`: one object, written by the party that knows the answer,
  * read by the party that has to act on it - and never re-derived from the transcript.
+ *
+ * `dropped` and `overflow` travel with the list because the gate has to report how much it
+ * filtered without keeping the filtered content anywhere it could be quoted from: a count
+ * is reportable, an unverified claim is not.
  */
 export class FindingsLedger {
-  private readonly rounds = new Map<string, CheckedFinding[]>()
+  private readonly rounds = new Map<string, FindingsRound>()
 
-  publish(conversationId: string, findings: readonly CheckedFinding[]): void {
+  /**
+   * Which files this conversation has changed, per conversation.
+   *
+   * Tracked by the write tools rather than read out of the lead's transcript, because an
+   * expert's writes are not in that transcript at all - they live in the expert's own
+   * thread - and a delivery gate that only sees the lead's edits would let the team's
+   * edits through unreviewed, which is precisely the code a reviewer exists to look at.
+   */
+  private readonly artifacts = new Map<string, string[]>()
+
+  noteWrite(conversationId: string, resolvedPath: string): void {
     if (conversationId.length === 0) return
-    this.rounds.set(conversationId, [...findings])
+    const known = this.artifacts.get(conversationId) ?? []
+    if (!known.includes(resolvedPath)) this.artifacts.set(conversationId, [...known, resolvedPath])
   }
 
-  peek(conversationId: string): CheckedFinding[] {
-    return this.rounds.get(conversationId) ?? []
+  /** Read-only view of what is waiting to be reviewed, for the routing decision. */
+  pendingArtifacts(conversationId: string): string[] {
+    return this.artifacts.get(conversationId) ?? []
+  }
+
+  /** The round's artifacts, consumed: the next round reviews what changed after this. */
+  takeArtifacts(conversationId: string): string[] {
+    const found = this.artifacts.get(conversationId) ?? []
+    this.artifacts.delete(conversationId)
+
+    return found
+  }
+
+  publish(conversationId: string, round: FindingsRound): void {
+    if (conversationId.length === 0) return
+    this.rounds.set(conversationId, { ...round, verified: [...round.verified] })
+  }
+
+  peek(conversationId: string): FindingsRound {
+    return this.rounds.get(conversationId) ?? EMPTY_ROUND
   }
 
   /**
@@ -42,8 +84,8 @@ export class FindingsLedger {
    * restart the review loop forever, and S5's termination test is about *new* verified
    * findings, which needs a ledger that empties when consulted.
    */
-  take(conversationId: string): CheckedFinding[] {
-    const found = this.rounds.get(conversationId) ?? []
+  take(conversationId: string): FindingsRound {
+    const found = this.rounds.get(conversationId) ?? EMPTY_ROUND
     this.rounds.delete(conversationId)
 
     return found
@@ -73,7 +115,10 @@ export function createReportFindingsTool(ledger: FindingsLedger): ToolDefinition
       const scope = scopeOf(ctx)
       const { verified, dropped, overflow } = checkFindings(findings, { cwd: scope.cwd, workspaceRoots: scope.roots })
 
-      ledger.publish(scope.conversationId, verified)
+      // The counts travel to the gate, the content does not: `dropped` is an array here so
+      // the reviewer can be told which of *its own* items failed and why, while the lead
+      // must only ever see the number.
+      ledger.publish(scope.conversationId, { verified, dropped: dropped.length, overflow })
 
       // The verdict comes back to the reviewer, item by item: a model that is told *why* a
       // quote failed can re-read and correct within this hop, and one that is silently

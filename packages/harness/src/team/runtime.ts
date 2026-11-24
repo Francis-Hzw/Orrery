@@ -7,12 +7,16 @@ import type { StructuredToolInterface } from "@langchain/core/tools"
 import { GraphInterrupt } from "@langchain/langgraph"
 import type { BaseCheckpointSaver } from "@langchain/langgraph"
 import type { RunnableConfig } from "@langchain/core/runnables"
+import { writesToDisk } from "@orrery/shared"
 import type { ExpertAgent, TeamConfig } from "@orrery/shared"
 import { buildLeadGraph, DELEGATE_TOOL, type LeadState } from "../graph/agentGraph"
 import { buildSupervisor, type ExpertRunner, type HopOutcome, type HopRequest, type SupervisorState } from "../graph/supervisor"
 import { expertRegistry, expertSystemPrompt, expertUserMessage } from "./experts"
+import { findingKey, renderFindingsForLead } from "./review"
+import type { FindingsLedger } from "../tools/findings"
 import { applyContextView, type LeadContext } from "../context/view"
 import { blocksText } from "../models/content"
+import { log } from "../logger"
 import type { ToolRegistry } from "../tools/registry"
 
 /**
@@ -72,6 +76,13 @@ export interface TeamRuntimeDeps {
    * ledger already makes.
    */
   context?: LeadContext
+  /**
+   * What an expert's view publishes into, and what the delivery gate reads back. The same
+   * object `defaultToolRegistry` was built with, forwarded by `createLeadRuntime` for the
+   * same reason the ledger is: two of them would mean the gate reads a list no reviewer
+   * ever wrote.
+   */
+  findings?: FindingsLedger
   checkpointer: BaseCheckpointSaver
   maxHops?: number
 }
@@ -165,14 +176,72 @@ function expertMessages(
 }
 
 
+/** The reviewer's exit. Named here so the graph and the tool agree on the string. */
+const REPORT_FINDINGS = "report_findings"
+
+/**
+ * Which conversation a running node belongs to.
+ *
+ * Read from the config the same way the tools read it - an expert's checkpoint thread is
+ * `<conversation>#<agent>`, and the artifacts and findings belong to the conversation,
+ * not to that suffix.
+ */
+function conversationOf(config: RunnableConfig): string {
+  const configurable = (config.configurable ?? {}) as Record<string, unknown>
+
+  return String(configurable.orrery_conversation ?? configurable.thread_id ?? "")
+}
+
+/**
+ * The brief the delivery gate hands its reviewer.
+ *
+ * Written from the files the run touched, not from the lead's summary of them: §8.3's
+ * evidence (Reflexion loses to no-review when there is no test evidence, Self-Refine's
+ * gains are all in the first round, CriticGPT invents defects) says a reviewer that is
+ * handed the author's account reviews the account. The instruction to quote is the same
+ * rule the harness enforces mechanically in `report_findings`, stated so the model fails
+ * less often rather than so it behaves better.
+ */
+function reviewBrief(files: readonly string[], round: number): string {
+  return [
+    `第 ${round} 轮交付前审查。这一轮被改过的文件：`,
+    ...files.map((file) => `- ${file}`),
+    "",
+    "自己用 read_file 读它们，不要相信任何人对你说明细。",
+    "看完调用一次 report_findings：每条发现给出 file、line（从 1 起）、该行原文 evidence、claim、severity。",
+    "引用不了原文的就不要报——harness 会逐行回读，对不上的直接丢弃，lead 看不到它。",
+    "只审这些文件的产出物，不要评价 lead 的回答文字。",
+  ].join("\n")
+}
+
 export function buildTeamRuntime(deps: TeamRuntimeDeps) {
   const active = deps.team.experts.filter((expert) => expert.enabled)
   const expertIds = active.map((expert) => expert.id)
+  const reviewer = active.find((expert) => expert.triggers.beforeDelivery)
+  // Captured once so the gate below cannot be built with a ledger that is absent by the time a round runs.
+  const findings = deps.findings
+
+  // The reviewer's exit is derived, not configured: a `beforeDelivery` row that cannot
+  // report would make the gate a model call whose result nobody can read out of. It is
+  // added only when a ledger exists to receive it, because without one there is no gate to
+  // wire, and a tool whose findings vanish is worse than no tool.
+  const grantReport = reviewer !== undefined && findings !== undefined && deps.toolRegistry.get(REPORT_FINDINGS) !== undefined
+
+  if (reviewer !== undefined && findings !== undefined && writesToDisk(reviewer)) {
+    // A warning rather than a refusal, matching the rule already set for a reviewer weaker
+    // than the author: the capability list is the operator's, and silently narrowing it
+    // would leave the panel saying one thing and the graph doing another.
+    log.warn("the delivery reviewer holds writing tools; it can edit the artifacts it is meant to judge", {
+      reviewer: reviewer.id,
+      capabilities: reviewer.capabilities.join(", "),
+    })
+  }
 
   const graphs = new Map<string, ReturnType<typeof buildLeadGraph>>()
 
   for (const expert of active) {
-    const registry = expertRegistry(deps.toolRegistry, expert.capabilities)
+    const capabilities = expert.id === reviewer?.id && grantReport ? [...new Set([...expert.capabilities, REPORT_FINDINGS])] : expert.capabilities
+    const registry = expertRegistry(deps.toolRegistry, capabilities)
 
     graphs.set(
       expert.id,
@@ -328,6 +397,59 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
     supervisor: buildSupervisor({
       lead: async (state, config) => (await leadGraph.invoke(state, config)) as SupervisorState,
       experts,
+      // The delivery gate. Absent unless a reviewer row is enabled *and* the ledger the
+      // reviewer's tool writes into exists - a gate whose findings go nowhere would review
+      // nothing while spending a call to say so.
+      ...(reviewer === undefined || findings === undefined
+        ? {}
+        : {
+            review: {
+              reviewerId: reviewer.id,
+              // A turn that touched no file has no artifact to judge, and asking for one
+              // would put a model call in front of every plain answer. Read from the
+              // ledger rather than the transcript, so an expert's writes count too.
+              ready: (_state, config) => findings.pendingArtifacts(conversationOf(config)).length > 0,
+              run: async (state, config, round) => {
+                const runner = experts[reviewer.id]
+                if (runner === undefined) return { newFindings: 0, dropped: 0, overflow: 0, deliveredKeys: [] }
+
+                const conversationId = conversationOf(config)
+                const files = findings.takeArtifacts(conversationId)
+                const hop: HopRequest = {
+                  agentId: reviewer.id,
+                  brief: reviewBrief(files, round),
+                  handles: [],
+                  callId: `review-${round}`,
+                }
+
+                /*
+                 * The reviewer's own answer is deliberately dropped. It closes a tool call
+                 * the lead never made - which is how a hop's result normally travels - and
+                 * a dangling ToolMessage is the malformed-request shape §S2b refuses. What
+                 * reaches the lead is the checked list, rendered from the ledger, below.
+                 */
+                /*
+                 * The reviewer's answer is deliberately dropped. It closes a tool call
+                 * the lead never made - which is how a hop's result normally travels - and
+                 * a dangling ToolMessage is the malformed-request shape §S2b refuses. What
+                 * reaches the lead is the checked list, rendered from the ledger below.
+                 */
+                await runner({ ...state, pending: hop }, config)
+
+                const reported = findings.take(conversationId)
+                const already = new Set(state.deliveredKeys)
+                const fresh = reported.verified.filter((entry) => !already.has(findingKey(entry.finding)))
+
+                return {
+                  newFindings: fresh.length,
+                  dropped: reported.dropped,
+                  overflow: reported.overflow,
+                  ...(fresh.length === 0 ? {} : { message: new SystemMessage(renderFindingsForLead(fresh, reported.dropped, reported.overflow)) }),
+                  deliveredKeys: fresh.map((entry) => findingKey(entry.finding)),
+                }
+              },
+            },
+          }),
       // Not optional, and a silent omission: without a checkpointer on the *outer*
       // graph nothing is persisted at all (measured: 4 messages in memory, 0 rows in
       // `checkpoints`, `hasThread` false). The symptom is not an error - approvals

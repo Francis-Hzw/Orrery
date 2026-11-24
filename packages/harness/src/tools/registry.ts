@@ -1,6 +1,7 @@
 import type { z } from "zod"
 import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
 import type { CoverageLedger } from "../context/coverage"
+import type { FindingsLedger } from "./findings"
 import { assess, type PermissionPolicy, type RiskDecision, type ToolRiskSpec } from "../permissions/risk"
 
 export interface ToolContext {
@@ -40,6 +41,13 @@ export interface ToolContext {
    * two answers to "what can it see" is how one of them ends up wrong.
    */
   coverage?: CoverageLedger
+  /**
+   * The delivery gate's ledger. `write_file` and `edit_file` record what they changed
+   * here, because the gate has to review the artifacts of *every* agent - an expert's
+   * writes are invisible to the lead's transcript, and a gate built on that transcript
+   * would review only the lead's own edits.
+   */
+  findings?: FindingsLedger
   /**
    * Aborting must actually stop the process tree, not just stop reading its
    * output: the run is being cancelled by a user who pressed stop.

@@ -29,7 +29,7 @@ import {
   type ModelConfig,
 } from "../models/registry"
 import { createMoaPanel } from "../moa/panel"
-import { adaptTools, defaultToolRegistry, type CallScope } from "../tools"
+import { adaptTools, defaultToolRegistry, FindingsLedger, type CallScope } from "../tools"
 import { loadTeam, teamFilePath } from "../team/config"
 import { expertModel } from "../team/models"
 import { writesToDisk } from "@orrery/shared"
@@ -374,7 +374,11 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     // tool list: the lead should not have a half-working second opinion to reach for.
     const lineup = readMoaLineup()
     const panel = lineup ? createMoaPanel(lineup) : undefined
-    const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}) })
+    // One ledger for the delivery gate: the reviewer's `report_findings` writes into it and
+    // the supervisor's review round reads it out. Two objects would mean a gate that
+    // reviews nothing while a model waits for its own findings to be acted on.
+    const findings = new FindingsLedger()
+    const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}), findings })
 
     // One ledger, shared by the view that fills it and the tool that reads it.
     // Two objects would guarantee the two halves disagree about what the model
@@ -384,6 +388,9 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     const contextFor = (scope: CallScope) => ({
       cwd,
       coverage,
+      // The gate's ledger, so a write by any agent is an artifact the reviewer is asked
+      // about - not only the ones that happen to appear in the lead's transcript.
+      findings,
       // The directory named here is never created and never written: measured on
       // this machine, `core.hooksPath` pointing at a path with no hooks in it
       // simply runs no hook, and that is the whole job it has to do.
@@ -449,6 +456,8 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
               team: {
                 team: teamLoad.team,
                 toolRegistry: registry,
+                // The gate's ledger, the same object the reviewer's tool writes into.
+                findings,
                 // The same context factory, so an expert's tool call is guarded,
                 // approval-asked and ledger-published exactly like the lead's.
                 toolsFor: (subset) => adaptTools(subset, contextFor),

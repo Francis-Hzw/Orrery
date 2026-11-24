@@ -103,6 +103,31 @@ const SupervisorState = Annotation.Root({
    * checkpoint. So refusals end the run, and the node that ends it closes the call.
    */
   refusals: Annotation<number>({ reducer: (before, next) => (next ?? 0) + (before ?? 0), default: () => 0 }),
+
+  /**
+   * Review rounds spent. Counted in state rather than in a closure so a resumed run
+   * continues the budget instead of handing the team a fresh one - the same reason
+   * `hops` is a channel.
+   */
+  reviewRounds: Annotation<number>({ reducer: (before, next) => (next ?? 0) + (before ?? 0), default: () => 0 }),
+
+  /**
+   * Rounds in a row that produced no new verifiable finding. This is S5's termination
+   * test: "the reviewer says it is satisfied" is not a stop condition (a model that wants
+   * to finish will say so), while "nobody produced anything checkable this round" is.
+   * Replaced, not added: it counts a streak.
+   */
+  stall: Annotation<number>({ reducer: (_before, next) => next, default: () => 0 }),
+
+  /**
+   * Findings already put in front of the lead, keyed by file/line/claim. "New" is what
+   * the stall counter needs, and without a durable set a second round that repeats the
+   * first would look like progress and buy another round forever.
+   */
+  deliveredKeys: Annotation<string[]>({
+    reducer: (before, next) => [...new Set([...(before ?? []), ...(next ?? [])])],
+    default: () => [],
+  }),
 })
 
 export type SupervisorState = typeof SupervisorState.State
@@ -119,6 +144,39 @@ export interface SupervisorDeps {
   /** Ceiling on "that expert does not exist / budget spent" round trips. */
   maxRefusals?: number
   checkpointer?: BaseCheckpointSaver
+  /** The delivery gate. Absent means the lead's answer is the end of the run, unchanged. */
+  review?: ReviewDeps
+}
+
+/** A ceiling of its own, in code: a gate the team can dial to zero is not a gate. */
+export const MAX_REVIEW_ROUNDS = 2
+export const REVIEW_STALL_LIMIT = 1
+
+export interface ReviewOutcome {
+  /** Verified findings this round that had not already been delivered. */
+  newFindings: number
+  dropped: number
+  overflow: number
+  /** What the lead is shown. Absent when there was nothing verified to show. */
+  message?: BaseMessage
+  deliveredKeys: string[]
+}
+
+/**
+ * The delivery gate, supplied by the team layer.
+ *
+ * The supervisor owns the loop - when it fires, how many rounds, when it stops - and knows
+ * nothing about findings: `run` is handed the round number and returns what happened. That
+ * split is what keeps this file testable with a stub and keeps the review's own vocabulary
+ * (`Finding`, `CheckedFinding`) out of the routing layer.
+ */
+export interface ReviewDeps {
+  reviewerId: string
+  /** Whether there is anything to review at all. A read-only turn must not cost a call. */
+  ready: (state: SupervisorState, config: RunnableConfig) => boolean
+  run: (state: SupervisorState, config: RunnableConfig, round: number) => Promise<ReviewOutcome>
+  maxRounds?: number
+  stallLimit?: number
 }
 
 /**
@@ -129,17 +187,44 @@ export interface SupervisorDeps {
  * reachable path from START **invokes successfully while running zero nodes**
  * (measured - it returned the input state and no error). Every test below asserts
  * on a routing value or on node execution order, never on "it completed".
+ *
+ * `gate` is the delivery gate's two switches: is there an artifact to review, and is
+ * there budget left. Both are computed by the caller so this stays a decision about
+ * numbers, and a lead that finishes its turn with files changed is now a routing case
+ * rather than the end of the run.
  */
 export function routeAfterLead(
   state: Pick<SupervisorState, "pending" | "hops">,
   known: readonly string[],
   maxHops: number,
-): "answer" | "refuse" | "expert" {
+  gate: { reviewReady: boolean; roundsLeft: boolean } = { reviewReady: false, roundsLeft: false },
+): "answer" | "refuse" | "expert" | "review" {
   const pending = state.pending
-  if (pending === null || pending.agentId.length === 0) return "answer"
+  if (pending === null || pending.agentId.length === 0) {
+    return gate.reviewReady && gate.roundsLeft ? "review" : "answer"
+  }
   if (!known.includes(pending.agentId)) return "refuse"
   if (state.hops >= maxHops) return "refuse"
   return "expert"
+}
+
+/**
+ * Whether the run continues after a review round.
+ *
+ * Two stops, both mechanical: the streak of rounds with nothing new reached its limit, or
+ * the rounds spent did. "The reviewer approved" is deliberately not among them - the
+ * evidence base §8.3 cites (Reflexion without test evidence, Self-Refine's gains all in
+ * round one) is about exactly that signal being worthless.
+ */
+export function routeAfterReview(
+  state: Pick<SupervisorState, "reviewRounds" | "stall">,
+  maxRounds: number,
+  stallLimit: number,
+): "lead" | "end" {
+  if (state.stall >= stallLimit) return "end"
+  if (state.reviewRounds >= maxRounds) return "end"
+
+  return "lead"
 }
 
 /**
@@ -172,9 +257,29 @@ export function buildSupervisor(deps: SupervisorDeps) {
   const expertIds = Object.keys(deps.experts)
   const maxHops = deps.maxHops ?? 6
   const maxRefusals = deps.maxRefusals ?? 2
+  const maxRounds = deps.review?.maxRounds ?? MAX_REVIEW_ROUNDS
+  const stallLimit = deps.review?.stallLimit ?? REVIEW_STALL_LIMIT
 
   return new StateGraph(SupervisorState)
     .addNode("lead", async (state: SupervisorState, config: RunnableConfig) => deps.lead(state, config))
+    .addNode("review", async (state: SupervisorState, config: RunnableConfig) => {
+      // Only reachable when a gate was supplied; the graph is built with the node either
+      // way, because a conditional edge to a node that does not exist compiles and then
+      // runs nothing at all.
+      const review = deps.review
+      if (review === undefined) return { stall: stallLimit }
+
+      const outcome = await review.run(state, config, state.reviewRounds + 1)
+
+      return {
+        reviewRounds: 1,
+        // The streak, not the total: three rounds that each find one new thing are a
+        // working gate, and three rounds that find nothing are one round too many.
+        stall: outcome.newFindings === 0 ? state.stall + 1 : 0,
+        deliveredKeys: outcome.deliveredKeys,
+        ...(outcome.message === undefined ? {} : { messages: [outcome.message] }),
+      }
+    })
     .addNode("expert", async (state: SupervisorState, config: RunnableConfig) => {
       const pending = state.pending
       if (pending === null) return { pending: null }
@@ -216,12 +321,22 @@ export function buildSupervisor(deps: SupervisorDeps) {
       }
     })
     .addEdge(START, "lead")
-    .addConditionalEdges("lead", (state: SupervisorState) => routeAfterLead(state, expertIds, maxHops), {
+    .addConditionalEdges("lead", (state: SupervisorState, config: RunnableConfig) => routeAfterLead(state, expertIds, maxHops, {
+      reviewReady: deps.review !== undefined && deps.review.ready(state, config),
+      roundsLeft: state.reviewRounds < maxRounds && state.stall < stallLimit,
+    }), {
       answer: END,
       refuse: "refuse",
       expert: "expert",
+      review: "review",
     })
     .addEdge("expert", "lead")
+    .addConditionalEdges("review", (state: SupervisorState) => routeAfterReview(state, maxRounds, stallLimit), {
+      // Back to the lead with the findings in hand. The lead's next turn is the revision,
+      // and the gate is what made it happen - not a message the user appears to have sent.
+      lead: "lead",
+      end: END,
+    })
     .addConditionalEdges("refuse", (state: SupervisorState) => routeAfterRefusal(state, maxRefusals), {
       lead: "lead",
       end: END,

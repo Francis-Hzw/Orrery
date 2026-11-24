@@ -145,6 +145,7 @@ export const writeFileTool: ToolDefinition = {
 
     if (args.createParents !== false) await fs.mkdir(path.dirname(resolved), { recursive: true })
     await writeFileAtomic(resolved, content)
+    noteArtifact(ctx, resolved)
 
     return {
       path: resolved,
@@ -158,6 +159,18 @@ export const writeFileTool: ToolDefinition = {
       diff: unifiedDiff(before ?? "", content, { maxLines: 40 }),
     }
   },
+}
+
+/**
+ * Record that this conversation changed a file, for the delivery gate.
+ *
+ * After the write succeeded and nowhere earlier: an artifact list that includes a file
+ * the write was refused on would have the reviewer judging a change that never happened.
+ */
+function noteArtifact(ctx: ToolContext, resolved: string): void {
+  const conversationId = ctx.conversationId ?? ctx.threadId
+  if (conversationId === undefined) return
+  ctx.findings?.noteWrite(conversationId, resolved)
 }
 
 /**
@@ -276,7 +289,10 @@ export const editFileTool: ToolDefinition = {
       )
     }
 
-    if (edited.after !== before) await writeFileAtomic(resolved, edited.after)
+    if (edited.after !== before) {
+      await writeFileAtomic(resolved, edited.after)
+      noteArtifact(ctx, resolved)
+    }
 
     return {
       path: resolved,

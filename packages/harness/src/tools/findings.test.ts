@@ -47,6 +47,9 @@ function report(findings: unknown[], context: ToolContext = ctx()) {
   return invokeTool(registry, { callId: "c1", name: "report_findings", args: { findings } }, context)
 }
 
+/** What the gate would find when it reads this conversation's round. */
+const filed = (conversationId = "conv-1") => ledger.peek(conversationId)
+
 beforeAll(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orrery-findings-")))
   workspace = path.join(root, "proj")
@@ -88,8 +91,8 @@ describe("report_findings", () => {
     expect(data.verdicts[2]?.reason).toContain("不是它引用的内容")
 
     // And only the confirmed ones are what the gate will hand to the lead.
-    expect(ledger.peek("conv-1")).toHaveLength(2)
-    expect(ledger.peek("conv-1").every((entry) => entry.verified)).toBe(true)
+    expect(filed().verified).toHaveLength(2)
+    expect(filed().verified.every((entry) => entry.verified)).toBe(true)
   })
 
   it("refuses a finding it cannot submit at all when the quote is missing", async () => {
@@ -118,18 +121,18 @@ describe("report_findings", () => {
     expect(data.verdicts[0]?.reason).toContain("工作区之外")
     // Neither the tool's answer nor the ledger carries the outside line's text.
     expect(JSON.stringify(outcome)).not.toContain("不该被端出去的一行")
-    expect(ledger.peek("conv-1")).toHaveLength(0)
+    expect(filed().verified).toHaveLength(0)
   })
 
   it("the last report is the round's answer, so a corrected second call does not double up", async () => {
     seed("l1\nconst re = /a.b/\nl3\n")
     await report([finding({ line: 9, evidence: "越界的一条" })])
-    expect(ledger.peek("conv-1")).toHaveLength(0)
+    expect(filed().verified).toHaveLength(0)
 
     // The reviewer re-reads, fixes its quote and reports again: the round must carry the
     // corrected list, not the union of everything it ever said.
     await report([finding({ line: 2, evidence: "const re = /a.b/" })])
-    expect(ledger.peek("conv-1")).toHaveLength(1)
+    expect(filed().verified).toHaveLength(1)
   })
 
   it("will not record findings it cannot attribute to a conversation", async () => {
@@ -145,15 +148,18 @@ describe("report_findings", () => {
     expect(outcome.status).toBe("ok")
     if (outcome.status !== "ok") return
     expect(outcome.data).toMatchObject({ filed: false })
-    expect(ledger.peek("")).toHaveLength(0)
-    expect(ledger.peek("conv-1")).toHaveLength(0)
+    expect(filed("").verified).toHaveLength(0)
+    expect(filed().verified).toHaveLength(0)
   })
 
   it("takes a round once, which is what makes 'no new findings' mean anything", async () => {
     seed("l1\nconst re = /a.b/\nl3\n")
     await report([finding()])
 
-    expect(ledger.take("conv-1")).toHaveLength(1)
-    expect(ledger.take("conv-1")).toHaveLength(0)
+    // `take` is the gate's read: the first one sees the round, the second sees nothing,
+    // so a later turn cannot re-deliver the same finding and count it as new.
+    expect(ledger.take("conv-1").verified).toHaveLength(1)
+    expect(ledger.take("conv-1").verified).toHaveLength(0)
+    expect(ledger.peek("conv-1").dropped).toBe(0)
   })
 })

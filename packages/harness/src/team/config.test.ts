@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { AGENT_CAPABILITIES, TEAM_CONFIG_VERSION, defaultTeam, writesToDisk, type TeamConfig } from "@orrery/shared"
 import { ContextStore } from "../context/store"
 import { defaultToolRegistry } from "../tools"
+import { FindingsLedger } from "../tools/findings"
 import { loadTeam, saveTeam, teamFilePath, validateTeam } from "./config"
 
 let tmpRoot: string
@@ -72,17 +73,28 @@ describe("the shipped defaults", () => {
     // and a tool that exists but cannot be named here is a silent gap in the
     // feature. Both fail this test rather than surfacing at runtime.
     const store = ContextStore.fromFilePath(path.join(tmpRoot, "context.sqlite"))
-    const registered = defaultToolRegistry({ store })
+    const registered = defaultToolRegistry({ store, findings: new FindingsLedger() })
       .list()
       .map((tool) => tool.name)
 
     for (const capability of AGENT_CAPABILITIES) {
       expect(registered, `capability ${capability} names no registered tool`).toContain(capability)
     }
+
+    // The other direction, which is the one this file's own comment promised and did
+    // not do: without it, adding a tool and never deciding whether an expert may hold
+    // it passes every test and shows up as a capability the panel cannot offer.
+    for (const name of registered) {
+      expect(AGENT_CAPABILITIES, `tool ${name} is registered but grantable by nobody`).toContain(name)
+    }
+
     // `consult_panel` stays out on purpose: the panel is what the team replaces,
     // and an expert delegating to a second opinion system is a loop waiting to
-    // happen. If it becomes citable, that decision should show up here first.
+    // happen. If it becomes citable, that decision should show up here first. It is
+    // also the only tool left out of the list above, so it is named rather than
+    // absorbed into the loop by a future "just make it grantable" edit.
     expect(AGENT_CAPABILITIES).not.toContain("consult_panel")
+    expect(defaultToolRegistry({ store }).list().map((tool) => tool.name)).not.toContain("report_findings")
     store.close()
   })
 })

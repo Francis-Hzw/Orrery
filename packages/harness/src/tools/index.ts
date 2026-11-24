@@ -1,6 +1,7 @@
 import { editFileTool, readFileTool, writeFileTool } from "./fs"
 import { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 import { createConsultPanelTool } from "./moa"
+import { createReportFindingsTool, type FindingsLedger } from "./findings"
 import { ToolRegistry } from "./registry"
 import { shellTool } from "./shell"
 import type { ContextStore } from "../context/store"
@@ -12,6 +13,7 @@ export { PermissionViolation, guardPath, editFileTool, readFileTool, writeFileTo
 export { shellTool } from "./shell"
 export { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 export { createConsultPanelTool } from "./moa"
+export * from "./findings"
 
 /**
  * The store is optional so the registry stays usable in tests that do not care
@@ -20,10 +22,17 @@ export { createConsultPanelTool } from "./moa"
  * work. The panel is the same rule for the same reason: a `consult_panel` the
  * lead can call but that has no models behind it is worse than no tool.
  */
-export function defaultToolRegistry(options: { store?: ContextStore; panel?: MoaPanel } = {}): ToolRegistry {
-  const { store, panel } = options
+export function defaultToolRegistry(options: {
+  store?: ContextStore
+  panel?: MoaPanel
+  findings?: FindingsLedger
+} = {}): ToolRegistry {
+  const { store, panel, findings } = options
   const tools = [readFileTool, writeFileTool, editFileTool, shellTool]
   if (store) tools.push(createReadConclusionTool(store), createSearchConclusionsTool(store))
   if (panel) tools.push(createConsultPanelTool(panel))
+  // Registered only when there is a ledger to receive them: a tool whose findings go
+  // nowhere would tell a reviewer they had been reported while nobody could act on them.
+  if (findings) tools.push(createReportFindingsTool(findings))
   return new ToolRegistry(tools)
 }

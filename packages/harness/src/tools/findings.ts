@@ -1,0 +1,107 @@
+import { z } from "zod"
+import { MAX_FINDINGS_PER_ROUND, findingSchema, type CheckedFinding, type Finding } from "@orrery/shared"
+import { checkFindings } from "../team/review"
+import type { ToolContext, ToolDefinition } from "./registry"
+
+/**
+ * How a reviewer hands its findings back: one tool call whose arguments *are* the
+ * contract, so a finding without a file, a line, and the text it quotes cannot be
+ * submitted at all.
+ *
+ * The alternative - asking the model to print a block and parsing it - was considered and
+ * rejected: a malformed review would then be indistinguishable from a review that found
+ * nothing, which is the silent-no-op class this project keeps getting bitten by. Here the
+ * failure is a tool error the reviewer sees and can fix inside its own hop.
+ */
+
+/**
+ * What the reviewer reported for one conversation, after the harness checked it.
+ *
+ * A ledger rather than a tool return value because the two consumers are different
+ * processes in time: the reviewer reads the *verdict* now (so it can correct a misquote),
+ * while the delivery gate reads the *verified list* once, when the lead's turn ends. Same
+ * reasoning as `CoverageLedger`: one object, written by the party that knows the answer,
+ * read by the party that has to act on it - and never re-derived from the transcript.
+ */
+export class FindingsLedger {
+  private readonly rounds = new Map<string, CheckedFinding[]>()
+
+  publish(conversationId: string, findings: readonly CheckedFinding[]): void {
+    if (conversationId.length === 0) return
+    this.rounds.set(conversationId, [...findings])
+  }
+
+  peek(conversationId: string): CheckedFinding[] {
+    return this.rounds.get(conversationId) ?? []
+  }
+
+  /**
+   * Read the round's findings and close it.
+   *
+   * Delivery must consume them: a gate that re-reads the same list every turn would
+   * restart the review loop forever, and S5's termination test is about *new* verified
+   * findings, which needs a ledger that empties when consulted.
+   */
+  take(conversationId: string): CheckedFinding[] {
+    const found = this.rounds.get(conversationId) ?? []
+    this.rounds.delete(conversationId)
+
+    return found
+  }
+}
+
+const scopeOf = (ctx: ToolContext): { conversationId: string; cwd: string; roots: string[] } => ({
+  conversationId: ctx.conversationId ?? ctx.threadId ?? "",
+  cwd: ctx.cwd,
+  roots: ctx.policy.workspaceRoots,
+})
+
+export function createReportFindingsTool(ledger: FindingsLedger): ToolDefinition {
+  return {
+    name: "report_findings",
+    description:
+      "Report review findings about the files that were just changed. Every finding names one file, one line, and the exact text on that line - the harness re-reads the line and drops anything it cannot confirm, so quote what you actually saw instead of what you remember. Call it once with all of them.",
+    parameters: z.object({
+      findings: z.array(findingSchema).max(MAX_FINDINGS_PER_ROUND),
+    }),
+    // `read`: reporting an opinion must never be an action that needs a person's
+    // permission, or the delivery gate would pause on the reviewer's own sentence.
+    risk: { name: "report_findings", floor: "read" },
+
+    async execute(args, ctx) {
+      const findings = (args.findings ?? []) as Finding[]
+      const scope = scopeOf(ctx)
+      const { verified, dropped, overflow } = checkFindings(findings, { cwd: scope.cwd, workspaceRoots: scope.roots })
+
+      ledger.publish(scope.conversationId, verified)
+
+      // The verdict comes back to the reviewer, item by item: a model that is told *why* a
+      // quote failed can re-read and correct within this hop, and one that is silently
+      // filtered teaches nobody anything. This is the only place a dropped finding is
+      // visible to a model - the lead never sees it.
+      const verdicts = [...verified, ...dropped].map((entry) => ({
+        line: entry.finding.line,
+        file: entry.finding.file,
+        verified: entry.verified,
+        reason: entry.reason,
+      }))
+
+      return {
+        reported: findings.length,
+        verified: verified.length,
+        dropped: dropped.length,
+        // Not a silent half-state: an unattributed call would otherwise tell the reviewer
+        // its findings were filed for the gate, and the gate would never see them. Not
+        // reachable through the harness today (the adapter always carries a thread id), so
+        // this is the defensive case stated rather than assumed away.
+        ...(scope.conversationId.length === 0 ? { filed: false, warning: "这次调用没有带上会话编号，findings 没有被记入任何交付闸门" } : {}),
+        ...(overflow > 0 ? { overflow } : {}),
+        verdicts,
+        hint:
+          dropped.length > 0
+            ? "未通过核验的发现不会交给 lead。用 read_file 重看那些行，引用原文重新提交一次。"
+            : "已核验的发现会随交付闸门交给 lead。",
+      }
+    },
+  }
+}

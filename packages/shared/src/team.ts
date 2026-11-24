@@ -42,6 +42,11 @@ export const AGENT_CAPABILITIES = [
   "shell",
   "read_conclusion",
   "search_conclusions",
+  // The reviewer's only exit. Grantable to any expert on purpose: what makes a review
+  // trustworthy is not who calls it but that the harness re-reads every line before the
+  // lead sees it (`team/review.ts`), and a reviewer that could not report would be a
+  // delivery gate that silently reviews nothing.
+  "report_findings",
 ] as const
 
 export type AgentCapability = (typeof AGENT_CAPABILITIES)[number]

@@ -101,17 +101,35 @@ const PROMPT =
 let request: { threadId: string; prompt: string; resume?: unknown } = { threadId, prompt: PROMPT }
 const texts: string[] = []
 const hops: string[] = []
+const reviewRows: Array<Record<string, unknown>> = []
 
-for (let round = 0; round < 8; round += 1) {
+/*
+ * The outer loop counts *resume rounds*, and the lead spent eight of them on `shell`
+ * approvals in the previous run, which truncated the run before the re-check could ever
+ * happen. Truncating the thing you are measuring is not a result: the cap now sits well
+ * above what the gate's own budget can produce (2 review rounds + 2 re-checks), and the
+ * probe reports how the loop ended so a future truncation is visible instead of silent.
+ */
+let endedCleanly = false
+
+for (let round = 0; round < 30; round += 1) {
   const pending: Array<{ id?: string; metadata?: unknown }> = []
 
   for await (const event of lead(request)) {
     if (event.kind === "text") texts.push(event.delta)
     else if (event.kind === "tool-call" && (event.name === "terra" || event.name === "saturn")) hops.push(`${event.name} → ${event.result.slice(0, 160)}`)
-    else if (event.kind === "interrupt") pending.push(event.interrupt)
+    else if (event.kind === "activity" && event.activityType === "orrery.agent.review") {
+      // The other half of the re-check's contract: the counts are also streamed as a row,
+      // and a row whose numbers disagree with the durable message is a bug worth catching
+      // here rather than in a window nobody has opened.
+      reviewRows.push(event.content as Record<string, unknown>)
+    } else if (event.kind === "interrupt") pending.push(event.interrupt)
   }
 
-  if (pending.length === 0) break
+  if (pending.length === 0) {
+    endedCleanly = true
+    break
+  }
   const card = pending[0] ?? {}
   const decision = answerApproval(card)
   console.log(`  [审批 ${decision.outcome}] ${JSON.stringify(card.metadata).slice(0, 90)}`)
@@ -119,12 +137,20 @@ for (let round = 0; round < 8; round += 1) {
 }
 
 const transcript = await services.messageLog(threadId)
-const gateBlock = transcript.map((entry) => entry.text).filter((text) => text.includes("交付闸门"))
+const allTexts = transcript.map((entry) => entry.text)
+fs.writeFileSync(path.join(fs.realpathSync(os.tmpdir()), "orrery-gate-transcript.json"), JSON.stringify(transcript, null, 2), "utf8")
+// The two blocks share a prefix in their title, so they are told apart by their own
+// heading: counting them together once produced a "delivered 6" that was really two
+// three-finding lists, one of them the re-check's own output.
+const gateBlock = allTexts.filter((text) => text.includes("评审者已核验的发现"))
+const recheckTexts = allTexts.filter((text) => text.includes("交付闸门 · 复核"))
 console.log("\n=== 闸门是否真的跑过 ===")
 console.log("  转录里带【交付闸门】的消息:", gateBlock.length, "条 | hop:", hops.length, "条 | lead 文本字数:", texts.join("").length)
 for (const line of hops) console.log("    -", JSON.stringify(line.slice(0, 170)))
 
-const shown = gateBlock.join("\n")
+// The re-check looks at the list delivered by the most recent review round, so that is
+// the block its counts have to add up against - not every block in the conversation.
+const shown = gateBlock.at(-1) ?? ""
 console.log("\n=== 交给 lead 的发现，逐条由本脚本回读原文件核对 ===")
 const entries = [...shown.matchAll(/- (\S+):(\d+)（(\w+)｜([^）]*)）：([^\n]*)\n\s*该行原文：([^\n]*)/g)]
 console.log("  解析到条目:", entries.length)
@@ -153,6 +179,55 @@ verdict("每一条交给 lead 的发现都还引用得对", entries.length > 0 &
 verdict("触发它的产出物来自专家的写", fs.readFileSync(target, "utf8").includes("/a\\."), JSON.stringify(fs.readFileSync(target, "utf8").split("\n")[1] ?? ""))
 verdict("run 自己收尾了（没有把审查变成无限轮）", texts.join("").trim().length > 0, `lead 文本 ${texts.join("").length} 字`)
 console.log("  交付闸门那段渲染:\n" + shown.split("\n").slice(0, 8).map((line) => "    " + line).join("\n"))
+
+console.log("\n=== 复核（S5d）===")
+const recheckBlock = recheckTexts
+console.log("  复核段:", recheckBlock.length, "条 | 活动行:", reviewRows.length, "条")
+if (recheckBlock.length > 0) console.log(recheckBlock.at(-1)!.split("\n").map((line) => "    " + line).join("\n"))
+
+// `match` returns `undefined` on no match, not `null` - checking `!== null` here is what
+// crashed the previous run's report at this exact line.
+const counts = recheckBlock.at(-1)?.match(/仍然成立 (\d+) 条；引用行已改动（机器无法判断问题是否解决）(\d+) 条；读不到 (\d+) 条。/)
+// The row format is `- 仍然成立：file:line（severity）引用仍在：<text>`; an earlier pattern
+// here expected a `｜原因` segment that this renderer never emits, and matched nothing.
+const stillRows = [...(recheckBlock.at(-1) ?? "").matchAll(/- 仍然成立：(\S+):(\d+)（[^）]*）引用仍在：([^\n]*)/g)]
+const deliveredCount = (shown.match(/^- \S+:\d+（/gm) ?? []).length
+
+verdict("run 自己跑完了（探针没有截断它）", endedCleanly, endedCleanly ? "" : "外层循环耗尽，后面的判据都不可信")
+verdict("复核跑过（持久转录里出现了复核段）", recheckBlock.length > 0 && counts !== undefined, counts ? "" : "没解析到三桶计数")
+verdict(
+  "三桶的总数对得上交付清单",
+  counts !== undefined && Number(counts[1]) + Number(counts[2]) + Number(counts[3]) === deliveredCount,
+  counts ? `${counts[1]}+${counts[2]}+${counts[3]} vs 交付 ${deliveredCount} 条` : "",
+)
+
+// The re-check's core claim, checked by this script rather than trusted: every line it
+// reports as still present has to read that way on disk right now.
+const stillAgrees = stillRows.length > 0 && stillRows.every((row) => {
+  const named = row[1] ?? ""
+  const resolved = path.isAbsolute(named) ? named : path.join(workspace, named)
+  const quoted = (row[3] ?? "").replace(/^引用仍在：/, "").trim()
+  if (!fs.existsSync(resolved)) return false
+
+  return (fs.readFileSync(resolved, "utf8").split("\n")[Number(row[2]) - 1] ?? "").trim() === quoted
+})
+verdict("每一条\"仍然成立\"都由本脚本回读确认", stillAgrees, `列出 ${stillRows.length} 条`)
+verdict(
+  "报告没有把\"看不见\"说成\"已修好\"",
+  recheckBlock.every((text) => !["已修复", "可以交付", "已解决", "无问题"].some((claim) => text.includes(claim))),
+  "",
+)
+verdict(
+  "活动行的计数与持久段一致",
+  reviewRows.length > 0 && reviewRows.length === recheckBlock.length &&
+    reviewRows.every((row, index) => (recheckBlock[index] ?? "").includes(`仍然成立 ${String(row.still)} 条`)),
+  JSON.stringify(reviewRows.map((row) => ({ still: row.still, changed: row.changed, unreadable: row.unreadable }))),
+)
+verdict(
+  "每张清单只复核一次（没有反复重读同一份）",
+  recheckBlock.length <= gateBlock.length,
+  `复核 ${recheckBlock.length} 次 / 交付 ${gateBlock.length} 次`,
+)
 
 try {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

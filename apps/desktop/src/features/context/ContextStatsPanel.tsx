@@ -108,6 +108,22 @@ function Stats({ stats }: { stats: ContextStats }) {
         <dt>盲写</dt>
         <dd className={stats.blindWrites > 0 ? "kv-num is-warn" : "kv-num"}>{stats.blindWrites.toLocaleString("zh-CN")}</dd>
       </dl>
+
+      {
+        /*
+         * The distiller's bill - the only figure on this panel the provider reported
+         * instead of the harness estimating, which is why it sits on its own line and is
+         * never folded into the headline above. `少放约 …` is a character heuristic; this is
+         * what the calls actually cost, and adding them together would present two
+         * currencies as one number.
+         */
+        stats.distillCalls > 0 ? (
+          <p className="note">
+            蒸馏 {stats.distillCalls} 次 · 输入 {stats.distillInputTokens.toLocaleString("zh-CN")} token
+            {stats.distillUnreported > 0 ? `（另有 ${stats.distillUnreported} 次网关未报数）` : ""}
+          </p>
+        ) : null
+      }
     </>
   )
 }

@@ -16,8 +16,12 @@ export interface ContextStats {
   offloaded: number
   /**
    * What those bodies were holding, from a character heuristic. Estimated on
-   * purpose and labelled as such: nothing in this stack hands back a real token
-   * count per message, and a number presented as exact would be read as one.
+   * purpose and labelled as such: the per-message view is not something any provider
+   * hands a count for, and a number presented as exact would be read as one.
+   *
+   * The distiller's own calls below are the exception - those figures come from the
+   * provider's reply - so `tokensSaved` must never be added to or subtracted from them
+   * as if the two were in the same currency.
    */
   tokensSaved: number
   /** Repeat reads of bytes the agent had already been shown. */
@@ -34,6 +38,26 @@ export interface ContextStats {
    * the row's own column, because the row is what asserts its provenance.
    */
   distilled: number
+  /**
+   * What the distiller's model calls cost, as the provider reported them.
+   *
+   * These are the only token figures in this shape that are **measured rather than
+   * estimated**, because they come from `usage_metadata` on the reply the harness
+   * itself received. Distillation is what turns `tokensSaved` from a net figure into a
+   * trade: one entry moved out is one entry summarised, and until this was counted the
+   * saving was quotable while its cost was not (§9.5's live three-arm run found B
+   * spending calls that appeared in no number at all).
+   */
+  distillCalls: number
+  distillInputTokens: number
+  distillOutputTokens: number
+  /**
+   * Calls whose provider reported no usage. Kept apart from zero rather than added in:
+   * a stack that reports `distillInputTokens: 0` for a run of calls it cannot price
+   * would be handing an estimate the shape of a measurement, which is the exact
+   * confusion the rest of this file exists to avoid.
+   */
+  distillUnreported: number
 }
 
 export interface ContextStatsResponse {

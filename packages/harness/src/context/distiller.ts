@@ -42,20 +42,24 @@ export interface Distiller {
    * Fire and forget. Entries already being worked on are not queued twice: this
    * runs before every model call, so a slow provider would otherwise accumulate
    * duplicate requests for the same body.
+   *
+   * `runId` exists for the ledger: every call this fires is written to
+   * `context_events` with it, so a conversation can be asked "what did improving the
+   * index cost you" and get a number the provider reported rather than an apology.
    */
-  enqueue(threadId: string, ids: readonly string[]): void
+  enqueue(threadId: string, ids: readonly string[], runId?: string): void
 }
 
 export function createDistiller(deps: { model: BaseChatModel; store: ContextStore }): Distiller {
   const inFlight = new Set<string>()
 
   return {
-    enqueue(threadId, ids) {
+    enqueue(threadId, ids, runId) {
       for (const id of ids) {
         if (inFlight.has(id)) continue
         inFlight.add(id)
 
-        void distillEntry(deps.model, deps.store, threadId, id)
+        void distillEntry(deps.model, deps.store, threadId, id, runId)
           .then((upgraded) => {
             if (upgraded) log.info("context entry distilled", { id })
           })
@@ -82,6 +86,7 @@ export async function distillEntry(
   store: ContextStore,
   threadId: string,
   id: string,
+  runId?: string,
 ): Promise<boolean> {
   const record = store.get(threadId, id)
   if (!record || record.summaryKind === "distilled") return false
@@ -104,6 +109,30 @@ export async function distillEntry(
     ],
     { callbacks: [], tags: [DISTILLER_TAG] },
   )
+
+  /*
+   * Charged before the answer is judged, because by then the call is already spent: a
+   * reply that turns out to be prose cost the same input as one that upgrades the entry,
+   * and skipping it would let the ledger read "the index never improved" as "the index
+   * never cost anything" - which is how a saving gets quoted without its price.
+   *
+   * No dedupe key, on purpose: renders re-enqueue, `inFlight` and the distilled check
+   * stop the duplicate *work*, but two calls that really happened are two spends.
+   */
+  const usage = reply.usage_metadata as { input_tokens?: number; output_tokens?: number } | undefined
+  store.record({
+    threadId,
+    runId: runId ?? "no-run-id",
+    kind: "distill-call",
+    detail: {
+      id,
+      input: usage?.input_tokens ?? null,
+      output: usage?.output_tokens ?? null,
+      // The heuristic's own figure, kept next to the measured one so the two currencies
+      // stay visibly different in the row itself.
+      inputChars: input.length,
+    },
+  })
 
   const parsed = parseEntry(textContent(reply.content))
   if (!parsed) {

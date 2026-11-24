@@ -8,7 +8,7 @@ export type ConclusionKind = "tool-result" | "agent-conclusion" | "moa-reference
 /** Whether an index entry is a size-and-opening stub or a model wrote it. */
 export type SummaryKind = "mechanical" | "distilled"
 
-export type ContextEventKind = "offload" | "duplicate-observation" | "dereference" | "blind-write"
+export type ContextEventKind = "offload" | "duplicate-observation" | "dereference" | "blind-write" | "distill-call"
 
 /**
  * An index entry is read on every model call that shows it, so its size is not
@@ -414,10 +414,29 @@ export class ContextStore {
       blindWrites: 0,
       stored: this.count(threadId),
       distilled: distilled.n,
+      distillCalls: 0,
+      distillInputTokens: 0,
+      distillOutputTokens: 0,
+      distillUnreported: 0,
     }
 
     for (const event of events) {
       switch (event.kind) {
+        case "distill-call": {
+          /*
+           * Measured, not inferred: these are the provider's own figures off the reply
+           * this harness received. A call it priced for nobody is counted separately
+           * rather than added in as zero, so a reader can tell "cost nothing" from
+           * "cannot be priced" - the difference decides whether §9.5's net saving is a
+           * number or an anecdote.
+           */
+          stats.distillCalls += 1
+          const detail = JSON.parse(event.detail) as { input?: number | null; output?: number | null }
+          if (typeof detail.input === "number") stats.distillInputTokens += detail.input
+          else stats.distillUnreported += 1
+          if (typeof detail.output === "number") stats.distillOutputTokens += detail.output
+          break
+        }
         case "offload":
           stats.offloaded += 1
           stats.tokensSaved += Number((JSON.parse(event.detail) as { tokens?: number }).tokens ?? 0)

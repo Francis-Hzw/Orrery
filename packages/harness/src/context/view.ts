@@ -94,7 +94,7 @@ export function applyContextView(
 
   // The view has no business calling a model, so it names what needs
   // judgement and this - the thing that owns the run - decides to spend it.
-  context.distiller?.enqueue(scope.conversationId, report.distillPending)
+  context.distiller?.enqueue(scope.conversationId, report.distillPending, scope.runId)
 
   // Published every render, not only a render that offloaded something:
   // the write guard asks "what was this model shown last time", and an

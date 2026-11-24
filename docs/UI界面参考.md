@@ -40,7 +40,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `src/features/shell/Disclosure.tsx` | 唯一的折叠容器（真 `<details>`），刷新按钮在 `<summary>` 里 |
 | `src/features/threads/ThreadList.tsx` | 会话导航，**两级**：工作区行 → 点开才列该工作区的会话；行内删除确认 |
 | `src/features/threads/CheckpointTimeline.tsx` | 检查点时间线 + 「从这里继续」 |
-| `src/features/context/ContextStatsPanel.tsx` | 上下文管理器的账目 |
+| `src/features/context/ContextStatsPanel.tsx` | 上下文管理器的账目。**两种货币不能混**：`少放约 N token` 是字符估算（面板上标着"按字符估算"），最后那行"蒸馏 N 次 · 输入 X token"是 provider 报的实测数（`distillCalls/Input/Unreported`）；两者永不相加。网关没报数的调用走 `distillUnreported`，显示成"另有 N 次网关未报数"而不是 0。**这行还没在打包窗口里看过**（数据面已过 `app.test.ts` 的字段断言与 `distiller.test.ts` 的聚合） |
 | `src/features/moa/BranchActivityRow.tsx` | 转录内的座位行 + **注册 activity 渲染器**（`moaBranchRenderer`） |
 | `src/features/moa/SubagentBoard.tsx` | 右栏座位板 |
 | `src/features/moa/activityStore.ts` | 把转录里的座位镜像到右栏（模块级 store + `useSyncExternalStore`） |

@@ -346,6 +346,13 @@ describe("context stats endpoint", () => {
         blindWrites: expect.any(Number),
         stored: expect.any(Number),
         distilled: expect.any(Number),
+        // The distiller's bill. Asserted here as part of the wire shape because the panel
+        // reads these by name: a renamed field is the failure a packaged build shows as
+        // `undefined` in a sentence, not as a build error.
+        distillCalls: expect.any(Number),
+        distillInputTokens: expect.any(Number),
+        distillOutputTokens: expect.any(Number),
+        distillUnreported: expect.any(Number),
       },
     })
   })

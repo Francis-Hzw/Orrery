@@ -38,19 +38,104 @@ function seed(threadId: string, file: string): string {
 }
 
 /** Stands in for the provider; records what it was asked so cost is assertable. */
-function fakeModel(reply: () => string | Error): { model: BaseChatModel; calls: () => number } {
+function fakeModel(
+  reply: () => string | Error,
+  usage?: { input_tokens: number; output_tokens: number } | null,
+): { model: BaseChatModel; calls: () => number } {
   let invoked = 0
   const model = {
     invoke: async () => {
       invoked += 1
       const value = reply()
       if (value instanceof Error) throw value
-      return new AIMessage({ content: value })
+      if (usage === undefined || usage === null) return new AIMessage({ content: value })
+
+      // `total_tokens` is part of the provider's shape rather than something the harness
+      // adds, so the fake fills it the way a real reply would.
+      return new AIMessage({
+        content: value,
+        usage_metadata: { ...usage, total_tokens: usage.input_tokens + usage.output_tokens },
+      })
     },
   } as unknown as BaseChatModel
 
   return { model, calls: () => invoked }
 }
+
+const entry = JSON.stringify({
+  summary: "session 校验在 render 之前执行，未登录直接重定向，没有软失败路径。",
+  condition: "改动 src/auth/ 下的文件时",
+})
+
+describe("the distiller's own bill", () => {
+  /*
+   * §9.5's live three-arm run found that one offloaded entry is one model call, charged to
+   * no number anyone could read: the saving was quotable and its price was not. These
+   * cases are the price, and the second one is why the field exists at all - a provider
+   * that reports nothing must land in `distillUnreported`, not silently in zero, because
+   * "cost nothing" and "cannot be priced" read identically in a total and mean opposite
+   * things to anyone deciding whether offload is worth turning on.
+   */
+  it("records the provider's token figures for the call it made", async () => {
+    const thread = "t-bill-measured"
+    const id = seed(thread, "measured.ts")
+    const { model } = fakeModel(() => entry, { input_tokens: 4213, output_tokens: 180 })
+
+    expect(await distillEntry(model, store, thread, id, "run-1")).toBe(true)
+
+    expect(store.stats(thread)).toMatchObject({
+      distillCalls: 1,
+      distillInputTokens: 4213,
+      distillOutputTokens: 180,
+      distillUnreported: 0,
+      distilled: 1,
+    })
+  })
+
+  it("counts an unpriced call as unpriced rather than as free", async () => {
+    const thread = "t-bill-unpriced"
+    const id = seed(thread, "unpriced.ts")
+    const { model } = fakeModel(() => entry, null)
+
+    await distillEntry(model, store, thread, id, "run-2")
+
+    const stats = store.stats(thread)
+    expect(stats.distillCalls).toBe(1)
+    expect(stats.distillInputTokens).toBe(0)
+    expect(stats.distillUnreported).toBe(1)
+  })
+
+  it("charges the call even when the answer turns out to be prose", async () => {
+    const thread = "t-bill-wasted"
+    const id = seed(thread, "prose.ts")
+    const { model } = fakeModel(() => "这段输出讲的是一个登录流程。", { input_tokens: 3900, output_tokens: 40 })
+
+    // The entry is not upgraded - the reply was not an entry - but the tokens were spent
+    // before that was known, and a ledger that only counted successful upgrades would make
+    // a run of useless calls look like a run of free ones.
+    expect(await distillEntry(model, store, thread, id, "run-3")).toBe(false)
+
+    const stats = store.stats(thread)
+    expect(stats).toMatchObject({ distillCalls: 1, distillInputTokens: 3900, distilled: 0 })
+  })
+
+  it("charges nothing for an entry it did not need to ask about", async () => {
+    const thread = "t-bill-none"
+    const id = seed(thread, "already.ts")
+    const first = fakeModel(() => entry, { input_tokens: 10, output_tokens: 2 })
+    await distillEntry(first.model, store, thread, id, "run-4")
+
+    const stats = store.stats(thread)
+    const second = fakeModel(() => {
+      throw new Error("不该再发一次")
+    }, { input_tokens: 999, output_tokens: 999 })
+
+    expect(await distillEntry(second.model, store, thread, id, "run-5")).toBe(false)
+    expect(first.calls()).toBe(1)
+    // The retry did not call, so the bill did not grow: the count is spends, not attempts.
+    expect(store.stats(thread).distillCalls).toBe(stats.distillCalls)
+  })
+})
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 

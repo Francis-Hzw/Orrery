@@ -358,7 +358,49 @@ verdict(
 verdict(
   "蒸馏那笔账看得见：B 有 distilled 条目，C 关掉了",
   Number(b.stats.distilled) > 0 && Number(c.stats.distilled) === 0,
-  `distilled A=${String(a.stats.distilled)} B=${String(b.stats.distilled)} C=${String(c.stats.distilled)}（每条一次模型调用，不进上面任何一条曲线）`,
+  `distilled A=${String(a.stats.distilled)} B=${String(b.stats.distilled)} C=${String(c.stats.distilled)}`,
+)
+
+/*
+ * The bill itself, now that the harness can say what it cost. These are the provider's
+ * figures (`usage_metadata` on the distiller's reply, written to `context_events`), not the
+ * character heuristic - which is the only reason a net number is quotable at all.
+ */
+const bill = (run: RunResult) => ({
+  calls: Number(run.stats.distillCalls ?? 0),
+  input: Number(run.stats.distillInputTokens ?? 0),
+  unreported: Number(run.stats.distillUnreported ?? 0),
+})
+console.log(
+  `\n  蒸馏账单（网关报的）：A=${JSON.stringify(bill(a))} B=${JSON.stringify(bill(b))} C=${JSON.stringify(bill(c))}\n` +
+    `  参考：这一趟的输入总量（专家 + lead + 蒸馏，网关口径）A=${sum(a.expertInputTokens) + sum(a.leadInputTokens) + bill(a).input}` +
+    ` B=${sum(b.expertInputTokens) + sum(b.leadInputTokens) + bill(b).input}` +
+    ` C=${sum(c.expertInputTokens) + sum(c.leadInputTokens) + bill(c).input}` +
+    `——但三跑分别发了 ${a.expertCalls}/${b.expertCalls}/${c.expertCalls} 次专家调用，总量混着"跑了多久"，所以它只是参考，不是收益。`,
+)
+
+/*
+ * The question the run can actually answer: eviction makes every *later* call cheaper, and
+ * distillation is paid *once per offloaded entry*. So the honest figure is not a total but a
+ * break-even - how many further calls at the saving this run measured does a bill of
+ * `bill(b).input` need? Read it as "the arm that distills needs N more turns of this size to
+ * be worth it", and as no justification at all for a hop that ends now.
+ */
+const savingAtEnd = base !== undefined && withB !== undefined ? base - withB : 0
+const breakEven = savingAtEnd > 0 ? Math.ceil(bill(b).input / savingAtEnd) : Number.NaN
+console.log(
+  `  同一位置上每次调用省 ${savingAtEnd} token，蒸馏这一趟共花 ${bill(b).input} token` +
+    `（未报数 ${bill(b).unreported} 次）→ 大约 ${Number.isNaN(breakEven) ? "不可算" : `${breakEven} 次同等大小的后续调用`} 才回本。`,
+)
+
+// The read-set control, stated for what it is: equal bytes read is what makes the
+// matched-position delta about the view rather than about the task. It does NOT make the
+// totals comparable - different numbers of calls re-send the same state a different number
+// of times - which is the mistake the first version of this line made.
+verdict(
+  "三跑读过的东西相同，所以同一位置上的差值就是视图的差值",
+  a.state.toolChars === b.state.toolChars && a.state.toolChars === c.state.toolChars && a.state.bodiesWithCodeword === 6,
+  `工具结果正文各 ${a.state.toolChars}/${b.state.toolChars}/${c.state.toolChars} 字符`,
 )
 console.log(
   `  估算口径对照：tokensSaved(估算) B=${String(b.stats.tokensSaved)} C=${String(c.stats.tokensSaved)}，解引用 B=${String(b.stats.dereferences)} C=${String(c.stats.dereferences)}，盲写 B=${String(b.stats.blindWrites)} C=${String(c.stats.blindWrites)}。\n` +
@@ -366,8 +408,8 @@ console.log(
 )
 console.log(
   "\n=== 这组数字说明不了什么 ===\n" +
-    "  - 样本是每档 1 跑，读法由模型决定；同一份 brief 出现过 8 次和 10 次调用两种走法，所以这里报的是同一位置上的 prompt，不是总和之比。\n" +
-    "  - 蒸馏的调用（B 每搬出一条就一次）没算进任何一条曲线，C 是用来把它和搬出本身分开的。\n" +
+    "  - 样本是每档 1 跑，读法由模型决定；同一份 brief 出现过 8 次和 10 次调用两种走法，所以逐次那一行看的是同一位置上的 prompt，总账另附上面那行。\n" +
+    "  - 蒸馏的 token 已经进总账（网关口径），但只有 provider 报了数才报得出；`distillUnreported` 不为 0 就说明那一档的总账是下限而不是准数。\n" +
     "  - 省的量级由**重复读的比例**决定：保护开关开着时，只有同一文件的前一份观测会被换掉，一次性读很多不同文件的 hop 省不到东西。\n" +
-    "  - lead 那一侧的输入也变了（它读专家返回的代价值），总账要把两个数一起看。",
+    "  - 专家那一跳之外还有 lead 自己的读取，那一侧的搬出同样会触发蒸馏；这里的三档只把专家那一跳的开关拨来拨去。",
 )

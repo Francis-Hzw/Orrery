@@ -19,6 +19,15 @@ export type ContextEventKind = "offload" | "duplicate-observation" | "dereferenc
 const MAX_SUMMARY_CHARS = 400
 const MAX_CONDITION_CHARS = 160
 
+/**
+ * The `producer` value for the agent that owns the conversation.
+ *
+ * Both halves of the index need the same spelling - the view writes it, the search
+ * filters on it - and the lead's `agentId` is *absent* rather than `"lead"`, so the
+ * derivation belongs here rather than at either call site.
+ */
+export const LEAD_PRODUCER = "lead"
+
 export interface ConclusionRecord {
   id: string
   threadId: string
@@ -38,6 +47,15 @@ export interface ConclusionRecord {
   summaryKind: SummaryKind
   /** When this is worth reopening, from the distiller. Absent until distilled. */
   reReadCondition?: string
+  /**
+   * Whose view put this here: `lead`, or the expert's id.
+   *
+   * The answer is not derivable from anything else on the row, because one
+   * conversation's entries all share the same key, and because the dedupe below means
+   * the producer is whoever cached those bytes *first* - which is honest only if it is
+   * recorded rather than guessed at read time.
+   */
+  producer: string
   createdAt: string
 }
 
@@ -51,6 +69,8 @@ export interface SearchedConclusion {
   tool?: string
   resourceKey?: string
   subject?: string
+  /** Whose view cached it, so a search can answer for one agent and not the conversation. */
+  producer: string
   tokensBody: number
   createdAt: string
 }
@@ -64,6 +84,7 @@ interface SearchRow {
   tool: string | null
   resource_key: string | null
   subject: string | null
+  producer: string
   tokens_body: number
   created_at: string
 }
@@ -152,6 +173,13 @@ export class ContextStore {
     if (!columns.has("re_read_condition")) {
       this.db.exec(`alter table conclusions add column re_read_condition text`)
     }
+    // Which agent's view caused this row. The store is keyed by *conversation* on
+    // purpose - a handle the lead hands an expert has to resolve, and one partition
+    // per agent would break that - so the separation that keeps an expert's thirty
+    // file reads out of the lead's browsing list belongs on the row, not in the key.
+    if (!columns.has("producer")) {
+      this.db.exec(`alter table conclusions add column producer text not null default 'lead'`)
+    }
   }
 
   static fromFilePath(file: string): ContextStore {
@@ -191,8 +219,8 @@ export class ContextStore {
       .prepare(
         `insert into conclusions
            (id, thread_id, kind, title, summary, body, tool, args_json,
-            resource_key, subject, content_hash, tokens_body, created_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            resource_key, subject, content_hash, tokens_body, producer, created_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -207,6 +235,7 @@ export class ContextStore {
         input.subject ?? null,
         input.contentHash ?? null,
         input.tokensBody,
+        input.producer,
         new Date().toISOString(),
       )
 
@@ -257,6 +286,12 @@ export class ContextStore {
     query?: string
     tool?: string
     path?: string
+    /**
+     * Restrict to one agent's entries. `search_conclusions` calls it with the requester,
+     * which is what keeps an expert's bulk reads out of the lead's browsing list while
+     * `read_conclusion` still opens any id in the conversation - a handle is a handle.
+     */
+    producer?: string
     limit?: number
   }): SearchedConclusion[] {
     const where = ["thread_id = ?"]
@@ -280,12 +315,17 @@ export class ContextStore {
       params.push(`%${escapeLike(input.path)}%`)
     }
 
+    if (input.producer) {
+      where.push("producer = ?")
+      params.push(input.producer)
+    }
+
     params.push(Math.min(Math.max(input.limit ?? 10, 1), 50))
 
     const rows = this.db
       .prepare(
         `select id, title, summary, summary_kind, re_read_condition, tool, resource_key, subject,
-                tokens_body, created_at
+                producer, tokens_body, created_at
          from conclusions where ${where.join(" and ")}
          order by created_at desc limit ?`,
       )
@@ -300,6 +340,7 @@ export class ContextStore {
       ...(row.tool ? { tool: row.tool } : {}),
       ...(row.resource_key ? { resourceKey: row.resource_key } : {}),
       ...(row.subject ? { subject: row.subject } : {}),
+      producer: row.producer,
       tokensBody: row.tokens_body,
       createdAt: row.created_at,
     }))
@@ -412,6 +453,7 @@ interface StoreRow {
   tokens_body: number
   summary_kind: SummaryKind
   re_read_condition: string | null
+  producer: string
   created_at: string
 }
 
@@ -430,6 +472,7 @@ function toRecord(row: StoreRow): ConclusionRecord {
     ...(row.subject ? { subject: row.subject } : {}),
     ...(row.content_hash ? { contentHash: row.content_hash } : {}),
     ...(row.re_read_condition ? { reReadCondition: row.re_read_condition } : {}),
+    producer: row.producer,
     tokensBody: row.tokens_body,
     createdAt: row.created_at,
   }

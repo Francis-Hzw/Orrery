@@ -2,6 +2,7 @@ import type { BaseMessage } from "@langchain/core/messages"
 import { renderForModel } from "./offload"
 import type { CoverageLedger } from "./coverage"
 import type { Distiller } from "./distiller"
+import { LEAD_PRODUCER } from "./store"
 import type { ContextStore } from "./store"
 import { log } from "../logger"
 
@@ -24,6 +25,11 @@ export interface LeadContext {
   thresholdTokens?: number
   liveWindow?: number
   protectNewestPerSubject?: boolean
+  /**
+   * Whether an expert's view may evict too. Absent means no, and the expert path is the
+   * only reader of this - the lead's own view has always been allowed to offload.
+   */
+  agentOffload?: boolean
   /**
    * Upgrades index entries from byte-counts to judgement. Optional because the
    * view is correct without it - a mechanical summary is a dull entry, not a
@@ -79,6 +85,10 @@ export function applyContextView(
     thresholdTokens: context.thresholdTokens,
     liveWindow: context.liveWindow,
     protectNewestPerSubject: context.protectNewestPerSubject,
+    // Derived here rather than passed in: it is the same fact the ledger already keys
+    // on (which agent's view this is), and letting two spellings of it exist is how the
+    // index and the write guard would start disagreeing about who read a file.
+    producer: scope.agentId ?? LEAD_PRODUCER,
     ...(scope.verbatim === undefined ? {} : { verbatim: scope.verbatim }),
   })
 

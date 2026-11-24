@@ -152,8 +152,10 @@ function expertBriefMessage(expert: ExpertAgent, hop: HopRequest | null): HumanM
  * - **The view runs, and publishes.** Same function the lead's prompt uses (§9.4 makes the
  *   view the single authority on "what was this agent shown"), attributed to this expert by
  *   agent id so its reading cannot license the lead's overwrite or borrow it. Eviction is
- *   switched off for a hop: everything it read is verbatim in front of it, so its coverage
- *   answer is exact; giving experts offload is a separate decision with its own cost.
+ *   switched off for a hop by default: everything it read is then verbatim in front of it, so
+ *   its coverage answer is exact. `ORRERY_AGENT_OFFLOAD=1` gives the expert a real context
+ *   budget for a long recon hop, and its own producer-scoped index - the two have to move
+ *   together, because the write guard's question is answered by what the view left visible.
  */
 function expertMessages(
   expert: ExpertAgent,
@@ -176,7 +178,10 @@ function expertMessages(
       conversationId: String(configurable.orrery_conversation ?? configurable.thread_id ?? ""),
       agentId: expert.id,
       runId: config.runId ?? "no-run-id",
-      verbatim: true,
+      // The knob is `ORRERY_AGENT_OFFLOAD`, off by default and read here rather than at
+      // the store so that the one decision covers both halves of what eviction changes:
+      // what the expert is shown, and therefore what `write_file` will believe it holds.
+      verbatim: context.agentOffload !== true,
     }),
   ]
 }

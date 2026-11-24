@@ -10,6 +10,7 @@ let store: ContextStore
 
 const base = {
   threadId: "t",
+  producer: "lead",
   kind: "tool-result" as const,
   title: "read_file src/a.ts",
   summary: "240 行",
@@ -232,6 +233,19 @@ describe("ContextStore", () => {
 
     expect(record?.summaryKind).toBe("mechanical")
     expect(record?.reReadCondition).toBeUndefined()
+
+    /*
+     * The `producer` column is covered by the same case because it is the same kind of
+     * risk, and the row above is the only honest test of it: an entry cached before any
+     * expert could offload *was* cached by the lead, and a default that said otherwise
+     * would quietly relabel history. Verified against the packaged app's own database
+     * shape - thirteen columns, no producer - rather than against a fixture written with
+     * the new schema in mind.
+     */
+    expect(record?.producer).toBe("lead")
+    expect(migrated.search({ threadId: "t", producer: "lead" }).map((hit) => hit.id)).toEqual(["old1"])
+    expect(migrated.search({ threadId: "t", producer: "terra" })).toEqual([])
+
     expect(migrated.distill("t", "old1", { summary: "写好了", reReadCondition: "要核对时" })).toBe(true)
     expect(migrated.get("t", "old1")?.summaryKind).toBe("distilled")
     // Opening it a second time must not fail on columns that are already there.

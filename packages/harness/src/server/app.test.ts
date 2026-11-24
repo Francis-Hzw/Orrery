@@ -514,6 +514,7 @@ describe("deleting a conversation", () => {
     store.upsert({
       threadId: thread,
       kind: "tool-result",
+      producer: "lead",
       title: "read_file src/a.ts",
       summary: "240 行",
       body: "the file contents kept out of the window",

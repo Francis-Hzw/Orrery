@@ -422,6 +422,7 @@ describe("an expert reopening a handle", () => {
     const stored = store.upsert({
       threadId: "T-handles",
       kind: "tool-result",
+      producer: "lead",
       title: "read_file src/a.ts",
       summary: "一行",
       body: "这是被搬出原文的那段内容",
@@ -539,7 +540,11 @@ describe("the expert view", () => {
    * definitions, and the identity mapping imported from `bootstrap` rather than
    * re-derived here - re-deriving it is what left the expert unattributed in the first place.
    */
-  function wired(expertTurns: AIMessage[], source = team()) {
+  function wired(
+    expertTurns: AIMessage[],
+    source = team(),
+    view: { thresholdTokens?: number; liveWindow?: number; agentOffload?: boolean } = {},
+  ) {
     coverage = new CoverageLedger()
     source.experts = source.experts.map((expert) =>
       expert.id === "terra" ? { ...expert, capabilities: ["read_file", "write_file"] } : expert,
@@ -561,7 +566,16 @@ describe("the expert view", () => {
           ...scopeIdentity(scope),
         })),
       modelFor: () => new ScriptedModel(expertTurns, "terra"),
-      context: { store, cwd: workspace, coverage, thresholdTokens: 100_000 },
+      context: {
+        store,
+        cwd: workspace,
+        coverage,
+        // A high threshold by default: these cases are about what the *view* keeps, and a
+        // render that offloads nothing would answer the question only by accident.
+        thresholdTokens: view.thresholdTokens ?? 100_000,
+        ...(view.liveWindow === undefined ? {} : { liveWindow: view.liveWindow }),
+        ...(view.agentOffload === undefined ? {} : { agentOffload: view.agentOffload }),
+      },
       checkpointer: new MemorySaver(),
     })
 
@@ -609,6 +623,70 @@ describe("the expert view", () => {
     expect(coverage.peek({ conversationId: "T-view-whole", agentId: "terra" }, fileSubject(path.join(workspace, "src", "a.ts")))).toMatchObject({
       whole: true,
     })
+  })
+
+  it("loses the whole-file claim when the expert's own view is allowed to offload", async () => {
+    /*
+     * The cost of `ORRERY_AGENT_OFFLOAD=1`, stated as the behaviour it produces instead of
+     * as a warning: protection is per subject, so an expert that read the file whole and
+     * then read a window of it keeps only the newer view, the whole read is replaced by a
+     * handle, and the write guard then refuses the overwrite. That refusal is *correct* -
+     * after the eviction the agent genuinely cannot write the file from what it can see -
+     * and it is the reason this knob was never turned on for experts by default.
+     */
+    const original = reset(`${"这段说明写得很长好让它可以被搬出 ".repeat(20)}\nl2\nl3\nl4\nl5\n`)
+    const built = wired(
+      [
+        new AIMessage({ content: "", tool_calls: [{ id: "rwhole", name: "read_file", args: { path: "src/a.ts" }, type: "tool_call" }] }),
+        readCall({ path: "src/a.ts", offset: 1, limit: 2 }),
+        writeCall("覆盖\n"),
+        new AIMessage({ content: "写完了" }),
+      ],
+      team(),
+      { thresholdTokens: 20, liveWindow: 0, agentOffload: true },
+    )
+
+    await runHop(built, "T-agent-offload-evicts")
+
+    expect(fsNode.readFileSync(path.join(workspace, "src", "a.ts"), "utf8")).toBe(original)
+    expect(coverage.peek({ conversationId: "T-agent-offload-evicts", agentId: "terra" }, fileSubject(path.join(workspace, "src", "a.ts")))).toMatchObject({
+      whole: false,
+    })
+
+    // The refusal's own wording is pinned at the guard (`tools/edit.test.ts`); what this
+    // case owns is that the *expert's view* is what fed it. The refusal's ToolMessage lives
+    // in the expert's own `#terra` thread, so asking the parent state for it here would be
+    // a second answer to a question this layer cannot see.
+    //
+    // And the evicted body is filed under the expert that read it. The index stays
+    // conversation-wide - an expert handed a handle has to find the lead's cached reads too -
+    // so what makes an expert's bulk reads readable is that each entry says whose it is.
+    expect(store.search({ threadId: "T-agent-offload-evicts", producer: "terra" }).length).toBeGreaterThan(0)
+    expect(store.search({ threadId: "T-agent-offload-evicts", producer: "lead" })).toEqual([])
+  })
+
+  it("writes the same file when expert offload is left off", async () => {
+    /*
+     * The control that makes the case above about the switch rather than about the fixture:
+     * the identical script, with verbatim views (today's default), leaves the whole read in
+     * front of the expert and the overwrite goes through.
+     */
+    reset(`${"这段说明写得很长好让它可以被搬出 ".repeat(20)}\nl2\nl3\nl4\nl5\n`)
+    const built = wired(
+      [
+        new AIMessage({ content: "", tool_calls: [{ id: "rwhole", name: "read_file", args: { path: "src/a.ts" }, type: "tool_call" }] }),
+        readCall({ path: "src/a.ts", offset: 1, limit: 2 }),
+        writeCall("覆盖\n"),
+        new AIMessage({ content: "写完了" }),
+      ],
+      team(),
+      { thresholdTokens: 20, liveWindow: 0 },
+    )
+
+    await runHop(built, "T-agent-offload-off")
+
+    expect(fsNode.readFileSync(path.join(workspace, "src", "a.ts"), "utf8")).toBe("覆盖\n")
+    expect(store.search({ threadId: "T-agent-offload-off", producer: "terra" })).toEqual([])
   })
 
   it("shows the expert the result of its own tool call", async () => {

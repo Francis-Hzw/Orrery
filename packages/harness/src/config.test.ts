@@ -61,6 +61,14 @@ describe("readOffloadConfig", () => {
     expect(readOffloadConfig({ ORRERY_OFFLOAD_PROTECT: "TRUE" })).toEqual({ protectNewestPerSubject: true })
   })
 
+  it("treats an unset expert switch as no answer, and 0 as one", () => {
+    // The first half is the convention this file runs on: absence is reported as absence,
+    // so the default belongs to the reader that has to act on it.
+    expect(readOffloadConfig({})).not.toHaveProperty("agentOffload")
+    expect(readOffloadConfig({ ORRERY_AGENT_OFFLOAD: "1" })).toEqual({ agentOffload: true })
+    expect(readOffloadConfig({ ORRERY_AGENT_OFFLOAD: "0" })).toEqual({ agentOffload: false })
+  })
+
   it("ignores garbage instead of turning it into a NaN threshold", () => {
     // A NaN threshold would offload every message or none, silently, for the
     // rest of the session.

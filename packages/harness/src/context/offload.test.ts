@@ -304,6 +304,7 @@ describe("renderForModel", () => {
     // the answer is immediately turned back into a handle.
     const stored = store.upsert({
       threadId: "thread-test",
+      producer: "lead",
       kind: "tool-result",
       title: "read_file src/pinned.ts",
       summary: "s",
@@ -334,6 +335,7 @@ describe("renderForModel", () => {
      */
     const a = store.upsert({
       threadId: "thread-test",
+      producer: "lead",
       kind: "tool-result",
       title: "read_file src/a.ts",
       summary: "s",
@@ -346,6 +348,7 @@ describe("renderForModel", () => {
     })
     const b = store.upsert({
       threadId: "thread-test",
+      producer: "lead",
       kind: "tool-result",
       title: "read_file src/b.ts",
       summary: "s",
@@ -414,6 +417,7 @@ describe("renderForModel", () => {
   it("counts dereferences when read_conclusion results appear", () => {
     const stored = store.upsert({
       threadId: "thread-test",
+      producer: "lead",
       kind: "tool-result",
       title: "read_file src/x.ts",
       summary: "s",
@@ -506,6 +510,7 @@ describe("the coverage handed to the write guard", () => {
     const body = envelope("src/dropped.ts", 1, 900, 900, BIG)
     const stored = store.upsert({
       threadId: "thread-test",
+      producer: "lead",
       kind: "tool-result",
       title: "read_file src/dropped.ts",
       summary: "900 行",

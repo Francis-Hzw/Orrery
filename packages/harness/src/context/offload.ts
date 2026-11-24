@@ -2,6 +2,7 @@ import { AIMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import { checkContainment } from "../permissions/paths"
 import { fileSubject, type FileCoverage } from "./coverage"
+import { LEAD_PRODUCER } from "./store"
 import type { ContextStore } from "./store"
 import { contentHash, estimateTokens } from "./tokens"
 
@@ -49,6 +50,14 @@ export interface OffloadOptions {
    * it, so the ledger's answer about it is exact rather than estimated.
    */
   verbatim?: boolean
+  /**
+   * Whose view this render is, recorded on every conclusion it stores.
+   *
+   * The store is keyed by conversation because a handle the lead hands an expert has to
+   * resolve there, so this is the only thing that can keep one agent's bulk reads out of
+   * another's browsing list once experts are allowed to offload at all.
+   */
+  producer?: string
 }
 
 export interface OffloadReport {
@@ -241,6 +250,7 @@ export function renderForModel(
 
     const { id, created } = store.upsert({
       threadId: options.threadId,
+      producer: options.producer ?? LEAD_PRODUCER,
       kind: "tool-result",
       title: `${observation.tool} ${summariseArgs(observation.args)}`,
       summary: mechanicalSummary(observation),

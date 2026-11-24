@@ -23,6 +23,7 @@ afterAll(() => {
 function seed(threadId: string, file: string): string {
   return store.upsert({
     threadId,
+    producer: "lead",
     kind: "tool-result",
     title: `read_file path="${file}"`,
     summary: "正文约 200 行 / 6000 字符；开头：whatever",

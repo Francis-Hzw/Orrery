@@ -21,6 +21,7 @@ beforeAll(() => {
   store.upsert({
     threadId: "t",
     kind: "tool-result",
+    producer: "lead",
     title: 'read_file path="src/auth.ts"',
     summary: "checks the session cookie before rendering",
     body: "the full file contents",
@@ -35,6 +36,7 @@ beforeAll(() => {
   store.upsert({
     threadId: "elsewhere",
     kind: "tool-result",
+    producer: "lead",
     title: 'read_file path="src/other.ts"',
     summary: "belongs to a session nobody is asking about",
     body: "NOT YOURS",
@@ -103,6 +105,77 @@ describe("read_conclusion", () => {
 
   it("rejects an empty id before running", async () => {
     expect((await call("read_conclusion", { id: "" })).status).toBe("error")
+  })
+})
+
+/**
+ * With experts allowed to offload (`ORRERY_AGENT_OFFLOAD=1`), one conversation's index
+ * holds bodies read by more than one agent. The answer is not a hidden partition - that
+ * would break the handles case above - it is that every entry says whose reading it was,
+ * and that can be asked for.
+ */
+describe("who produced an entry", () => {
+  const mixed = "t-mixed"
+  const asTerra: ToolContext = {
+    cwd: tmpRoot,
+    threadId: `${mixed}#terra`,
+    conversationId: mixed,
+    agentId: "terra",
+    policy: defaultPolicy([tmpRoot], tmpRoot),
+  }
+
+  const hitsOf = async (args: Record<string, unknown>, context: ToolContext) => {
+    const outcome = await call("search_conclusions", args, context)
+    if (outcome.status !== "ok") throw new Error(`search failed: ${JSON.stringify(outcome)}`)
+
+    return (outcome.data as { hits: Array<{ title: string; producer: string }> }).hits
+  }
+
+  beforeAll(() => {
+    store.upsert({
+      threadId: mixed,
+      producer: "lead",
+      kind: "tool-result",
+      title: 'read_file path="src/lead.ts"',
+      summary: "lead 读过的那份",
+      body: "lead 的正文",
+      tool: "read_file",
+      resourceKey: `file:/${mixed}-lead.ts:0-all`,
+      subject: `file:/src/lead.ts`,
+      contentHash: "mix-1",
+      tokensBody: 4,
+    })
+    store.upsert({
+      threadId: mixed,
+      producer: "terra",
+      kind: "tool-result",
+      title: 'read_file path="src/expert.ts"',
+      summary: "专家读过的那份",
+      body: "专家的正文",
+      tool: "read_file",
+      resourceKey: `file:/${mixed}-terra.ts:0-all`,
+      subject: `file:/src/expert.ts`,
+      contentHash: "mix-2",
+      tokensBody: 4,
+    })
+  })
+
+  it("lists both agents' entries to either of them, and says whose each one is", async () => {
+    const hits = await hitsOf({}, asTerra)
+
+    expect(hits.map((hit) => hit.producer).sort()).toEqual(["lead", "terra"])
+    // The other half of the same fact: an expert searching the conversation is not being
+    // shown a list it cannot attribute, which is what makes the shared index usable.
+    expect(hits.every((hit) => typeof hit.producer === "string")).toBe(true)
+  })
+
+  it("narrows to one agent when asked, which is the only thing the label was for", async () => {
+    const only = await hitsOf({ producer: "terra" }, asTerra)
+
+    expect(only.map((hit) => hit.title)).toEqual(['read_file path="src/expert.ts"'])
+    // Control: the unfiltered list above really is longer, so the filter did the work
+    // rather than the fixture happening to hold one row.
+    expect((await hitsOf({}, asTerra)).length).toBeGreaterThan(only.length)
   })
 })
 

@@ -58,10 +58,16 @@ export function createSearchConclusionsTool(store: ContextStore): ToolDefinition
   return {
     name: "search_conclusions",
     description:
-      "Search this conversation's offloaded index by text, producing tool, or file path. Returns ids and summaries, never bodies - follow an id with read_conclusion.",
+      "Search this conversation's offloaded index by text, producing tool, or file path. Returns ids and summaries, never bodies - each hit says which agent's reading produced it, and `producer` narrows to one agent. Follow an id with read_conclusion.",
     parameters: z.object({
       query: z.string().min(1).max(200).optional().describe("substring matched against titles and summaries"),
       tool: z.string().min(1).max(64).optional().describe("only results produced by this tool"),
+      producer: z
+        .string()
+        .min(1)
+        .max(64)
+        .optional()
+        .describe('only entries cached by this agent: "lead", or an expert id like "terra"'),
       path: z.string().min(1).max(300).optional().describe("only results about files under this path fragment"),
       limit: z.number().int().min(1).max(50).optional().describe("how many hits, newest first, default 10"),
     }),
@@ -73,6 +79,15 @@ export function createSearchConclusionsTool(store: ContextStore): ToolDefinition
 
       const hits = store.search({
         threadId: scope,
+        /*
+         * Browsing stays conversation-wide, which is a decision and not an oversight: the
+         * expert that is handed a handle has to be able to find the lead's cached reads too,
+         * or it re-opens files the conversation already holds (§8.3's S4-2 case). So the
+         * answer to "an expert's thirty reads flooding the lead's index" is attribution plus
+         * an optional filter, not a hidden partition - and the partition would have been the
+         * thing that broke handles.
+         */
+        producer: optional(args.producer),
         query: optional(args.query),
         tool: optional(args.tool),
         path: optional(args.path),

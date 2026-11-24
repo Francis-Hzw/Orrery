@@ -117,6 +117,18 @@ export interface OffloadConfig {
    * its own storage.
    */
   distillation?: boolean
+  /**
+   * Off unless `ORRERY_AGENT_OFFLOAD=1`, and unset means unset rather than `false`: this
+   * file answers "what did the operator say", and the reader decides the default.
+   *
+   * What the switch buys is a context budget for a long recon hop. What it costs has to be
+   * measured rather than argued, because the expert's coverage answer is produced by the
+   * same render that evicts: an evicted whole-file read makes the next whole-file
+   * `write_file` a refusal, correctly, since the agent can no longer write what it cannot
+   * see. That is why it is opt-in, and why `runtime.test.ts` carries both the eviction case
+   * and the control that leaves the knob off.
+   */
+  agentOffload?: boolean
 }
 
 export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): OffloadConfig {
@@ -124,6 +136,11 @@ export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): Offload
 
   const threshold = positiveInt(env.ORRERY_OFFLOAD_THRESHOLD)
   if (threshold !== undefined) config.thresholdTokens = threshold
+
+  // Same tri-state as the protection switch: `0` is an answer, an unset variable is not,
+  // and the default (off) is decided by the reader that has to act on it.
+  const agentOffload = triState(env.ORRERY_AGENT_OFFLOAD)
+  if (agentOffload !== undefined) config.agentOffload = agentOffload
 
   const window = positiveInt(env.ORRERY_OFFLOAD_LIVE_WINDOW)
   if (window !== undefined) config.liveWindow = window

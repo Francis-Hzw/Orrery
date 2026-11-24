@@ -95,6 +95,16 @@ export const MAX_FINDINGS_PER_ROUND = 20
  */
 export const REVIEW_ACTIVITY = "orrery.agent.review"
 
+/**
+ * The key a re-check leaves its report under, on the `SystemMessage` it also writes.
+ *
+ * That message is already the durable half - the transcript the probe reads - and the row
+ * is the same numbers in the same object. Carrying the record on the message means
+ * reopening a conversation restores the row a user watched rather than rebuilding it from
+ * prose, and prose is precisely what no renderer can turn back into counts.
+ */
+export const REVIEW_RECORD_KWARG = "orreryReview"
+
 /** The three honest outcomes of re-reading a line a reviewer pointed at. */
 export const REVIEW_BUCKETS = ["still", "changed", "unreadable"] as const
 

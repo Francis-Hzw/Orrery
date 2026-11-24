@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import type { ChatGeneration, ChatResult } from "@langchain/core/outputs"
 import { BaseChatModel } from "@langchain/core/language_models/chat_models"
@@ -605,5 +605,38 @@ describe("the gate running", () => {
     for (const chunk of reviews) {
       expect(reviewActivityProgress(chunk)).toBeDefined()
     }
+
+    /*
+     * And the durable half, which is all a replay has: the report on the SystemMessage has
+     * to be the chunk that was just shown, not a second reading of the ledger. History
+     * rebuilds the row from it (`server/history.ts`), so if these two ever disagree, the
+     * reopened conversation paints numbers the live run never said out loud.
+     */
+    const state = await run.supervisor.getState({ configurable: { thread_id: "gate-streamed-row" } })
+    const stored = ((state?.values as { messages?: SystemMessage[] }).messages ?? []).filter(
+      (entry) => (entry.additional_kwargs as Record<string, unknown> | undefined)?.orreryReview !== undefined,
+    )
+
+    expect(stored.length).toBe(reviews.length)
+    for (const [index, message] of stored.entries()) {
+      const durable = ((message.additional_kwargs as Record<string, unknown> | undefined)?.orreryReview ?? {}) as Record<string, unknown>
+      expect({ type: "agent-review", ...durable }).toEqual(reviews[index])
+    }
+
+    /*
+     * The reviewer's own row. Its hop result is dropped on purpose (a ToolMessage closing a
+     * call the lead never made is the malformed-request shape), so without the record
+     * travelling on the findings message the live board would show a Saturn row that no
+     * reopened conversation can produce.
+     */
+    const withHop = ((state?.values as { messages?: SystemMessage[] }).messages ?? []).filter(
+      (entry) => (entry.additional_kwargs as Record<string, unknown> | undefined)?.orreryHop !== undefined,
+    )
+
+    expect(withHop).toHaveLength(1)
+    expect(withHop[0]?.additional_kwargs).toMatchObject({
+      orreryHop: { hopId: "review-1", agentId: "saturn", status: "done" },
+    })
+    expect(textOf(withHop[0]!)).toContain("交付闸门")
   })
 })

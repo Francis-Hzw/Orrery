@@ -7,17 +7,21 @@
  * honest check is the packaged exe with `--remote-debugging-port`, which is what §12/§16
  * have been saying about S6c all along.
  *
- * Two phases, because the expensive one should only run once the DOM queries are known to
+ * Three phases, because the expensive one should only run once the DOM queries are known to
  * work against the real page:
  *
  *   node scripts/probe-window-s6c.mjs          phase 1: window, settings, team editor
  *   node scripts/probe-window-s6c.mjs --run    phase 2: also drive a real run and look for
  *                                               the board row, the approval card and the
  *                                               re-check row (spends model calls)
+ *                                   phase 3: reload the window, reopen the conversation and
+ *                                               check the two rows come back from storage
  *   node scripts/probe-window-s6c.mjs --run --direct
  *                                              phase 2 with the short prompt that does not
  *                                              delegate - reaches the gate but never an
  *                                              expert-side card
+ *   node scripts/probe-window-s6c.mjs --run --no-replay
+ *                                              stop after the live run
  *
  * The default prompt delegates on purpose: one run then produces both observations the
  * packaged window had not given yet - a card raised *inside* an expert (the `来自专家`
@@ -43,6 +47,13 @@ const withRun = process.argv.includes("--run")
 // window: the approval card raised inside an expert (the `来自专家` line) and the re-check
 // row that follows the gate.
 const direct = process.argv.includes("--direct")
+// `--no-replay` stops after the live run. Reopening costs no model calls, so it runs by
+// default; switching it off is for when the live half is what changed.
+const skipReplay = process.argv.includes("--no-replay")
+// `--replay-only` spends no model calls: it drives phase 3 against the newest conversation
+// already in the store. Replay needs no fresh run to be judged, and paying for one to find
+// a bug in a wait loop is how this phase burned three runs.
+const replayOnly = process.argv.includes("--replay-only")
 
 fs.rmSync(OUT, { recursive: true, force: true })
 fs.mkdirSync(OUT, { recursive: true })
@@ -304,7 +315,7 @@ async function main() {
     ? "直接调用 write_file 把 src/a.ts 整文件写成三行：第一行 const re = /a.b/，第二行和第三行是中文占位说明（不带注释符）。不要 delegate，不要 shell。写完收尾。"
     : "必须先调用 delegate 把任务交给 terra：让 terra 用 read_file 读 src/a.ts，用 write_file 把第 2 行的正则里的点转义成 \\.，" +
       "再用 shell 执行一次 node -v（这条命令是无害的，闸门会弹审批卡，不要绕开它）。拿到 terra 的结果后你自己确认一遍再收尾，报告第 2 行现在是什么。"
-  const typed = await evaluate(`(() => {
+  const typed = replayOnly ? "跳过（--replay-only）" : await evaluate(`(() => {
     const box = document.querySelector("textarea")
     if (!box) return "没有输入框"
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set
@@ -314,7 +325,7 @@ async function main() {
   })()`)
   note("输入", String(typed))
   await wait(600)
-  const sent = await evaluate(`(() => {
+  const sent = replayOnly ? "跳过" : await evaluate(`(() => {
     const box = document.querySelector("textarea")
     const form = box?.closest("form")
     const send = [...document.querySelectorAll("button")].find((b) => /发送|Run|run/.test(b.innerText || b.getAttribute("aria-label") || ""))
@@ -327,8 +338,10 @@ async function main() {
   let answered = 0
   let sawAgentLine = false
   let sawExpertCardWithoutAgent = false
+  let liveBoardRows = []
+  let liveReviewRows = []
 
-  for (let tick = 0; tick < 70; tick += 1) {
+  for (let tick = 0; tick < (replayOnly ? 0 : 70); tick += 1) {
     await wait(4000)
 
     /*
@@ -348,6 +361,14 @@ async function main() {
     })()`)
     if (clicked?.clicked === true) {
       answered += 1
+      /*
+       * Latched from the card's own text, read before the click: answering a card is what
+       * removes it, and the previous version only looked at the page *after* clicking, so a
+       * run in which `来自专家：terra` was on screen and clicked still reported the
+       * observation as never having happened. The instrument must not be able to lose the
+       * thing it is there to catch.
+       */
+      if (String(clicked.text).includes("来自专家")) sawAgentLine = true
       report.found[`approval${answered}`] = clicked.text
       note(`批准了第 ${answered} 张卡`, clicked.text)
       await shot(`04-approved-${answered}`)
@@ -385,6 +406,8 @@ async function main() {
       if (state.review > 0) {
         note("复核行内容", JSON.stringify(state.reviewRows))
         note("看板行内容", JSON.stringify(state.boardRows))
+        liveBoardRows = state.boardRows
+        liveReviewRows = state.reviewRows
         if (sawAgentLine) break
       }
     }
@@ -401,6 +424,135 @@ async function main() {
     // that is a harness gap, not a renderer gap, and the two need saying apart.
     有卡但没带专家字段: sawExpertCardWithoutAgent,
     审批轮数: answered,
+  }))
+
+  if (skipReplay) {
+    note("回放阶段跳过", "--no-replay")
+    return
+  }
+
+  /*
+   * Phase 3: the rows must come back with nothing streaming. This is a separate
+   * observation from the live run on purpose: a green live row only proves the emitter,
+   * while a row that survives a reload and a thread switch proves the graph left its
+   * numbers on its own messages - the only thing a replay can read. Reloading is also what
+   * makes the check non-vacuous: if the app merely kept the DOM it painted, the counters
+   * here would still be there without anything being stored.
+   */
+  let idle = false
+  for (let tick = 0; tick < 30 && !idle; tick += 1) {
+    await wait(3000)
+    idle = (await evaluate(`document.body.innerText.includes("空闲")`)) === true
+  }
+  note("等 run 收尾", idle ? "空闲" : "仍在运行，仍继续回放（结论按回放看，不按这一跑看）")
+
+  await cdp("Page.navigate", { url: await evaluate(`location.href`) })
+
+  /*
+   * Waited for a condition, not a duration. The previous version slept 6s + 9s and read
+   * back a blank screen the second time it ran - the shell shows `正在启动 harness…` until
+   * the sidecar answers, and on a cold start that is longer than any fixed wait here. A
+   * timeout on the instrument is not a result about the product, and it is the third time
+   * this file has had to be told that.
+   */
+  const pageCounts = () =>
+    evaluate(`(() => ({
+      ready: !!document.querySelector("textarea"),
+      turns: document.querySelectorAll(".conv-row").length,
+      board: document.querySelectorAll(".agent-task").length,
+      review: document.querySelectorAll(".review-row").length,
+      rows: document.querySelectorAll(".thread-row").length,
+      // Told apart on purpose: a collapsed group and an empty list both report zero thread
+      // rows, and the second run of this phase said "the rows did not come back" while the
+      // cause may well have been that nothing was expanded. The sidebar's own note
+      // distinguishes a third case - the history database refusing to open.
+      groups: [...document.querySelectorAll(".workspace-row")].map((b) => b.getAttribute("aria-expanded")),
+      note: [...document.querySelectorAll(".empty, .warn")].map((n) => n.innerText.slice(0, 40)),
+    }))()`)
+
+  // The group is collapsed after a cold start, so the threads exist but are not in the
+  // DOM until the row is opened - and the list arrives *after* the shell does, so this is
+  // re-applied on every pass. The first version clicked once immediately after navigating,
+  // read zero rows for 90 seconds, and reported the product's replay as broken when the
+  // instrument had simply looked before the data was there.
+  const expand = () =>
+    evaluate(`(() => {
+    [...document.querySelectorAll(".workspace-row")].forEach((b) => {
+      if (b.getAttribute("aria-expanded") !== "true") b.click()
+    })
+    return true
+  })()`)
+
+  let seen = await pageCounts()
+  for (let tick = 0; tick < 30; tick += 1) {
+    await expand()
+    if (seen.ready && (seen.turns > 0 || seen.rows > 0)) break
+    await wait(3000)
+    seen = await pageCounts()
+  }
+  await expand()
+  seen = await pageCounts()
+  note("重开后（未点会话）", JSON.stringify(seen))
+
+  /*
+   * Picked by title, not by position. The store holds conversations from every workspace
+   * this probe has pointed at, and "the first row in the first group" turned out to be a
+   * three-message one with no delegation in it - so a zero here would have been reported as
+   * "the rows did not come back" while the instrument was reading somebody else's
+   * transcript. The titles are printed too, because the last two failures of this phase were
+   * both the instrument looking at the wrong thing, and guessing is not cheaper than reading.
+   */
+  let switched = false
+  let picked = { total: 0, titles: [], hit: "" }
+  if (seen.turns === 0) {
+    for (let tick = 0; tick < 12; tick += 1) {
+      picked = await evaluate(`(() => {
+        [...document.querySelectorAll(".workspace-row")].forEach((b) => {
+          if (b.getAttribute("aria-expanded") !== "true") b.click()
+        })
+        const rows = [...document.querySelectorAll(".thread-row")]
+        const hit = rows.find((b) => b.innerText.includes("delegate")) ?? null
+        if (hit) hit.click()
+
+        return { total: rows.length, titles: rows.slice(0, 6).map((b) => b.innerText.replace(/\\s+/g, " ").slice(0, 44)), hit: hit ? (hit.title ?? "") : "" }
+      })()`)
+      if (picked.hit.length > 0) break
+      await wait(3000)
+    }
+    switched = picked.hit.length > 0
+    note("会话列表", JSON.stringify(picked))
+    for (let tick = 0; tick < 20 && (await pageCounts()).turns === 0; tick += 1) await wait(3000)
+  }
+
+  const replay = await evaluate(`(() => {
+    const rows = (sel) => [...document.querySelectorAll(sel)].map((n) => n.innerText.replace(/\\s+/g, " ").slice(0, 120))
+
+    return {
+      turns: document.querySelectorAll(".conv-row").length,
+      board: document.querySelectorAll(".agent-task").length,
+      review: document.querySelectorAll(".review-row").length,
+      boardRows: rows(".agent-task"),
+      reviewRows: rows(".review-row"),
+      tail: document.body.innerText.slice(-200),
+    }
+  })()`)
+  report.found.replay = replay
+  await shot("05-replay")
+  note("回放结果", JSON.stringify({ turns: replay.turns, board: replay.board, review: replay.review }))
+  note("回放的看板行", JSON.stringify(replay.boardRows))
+  note("回放的复核行", JSON.stringify(replay.reviewRows))
+  note("回放判定", JSON.stringify({
+    转录读得通: replay.turns > 0,
+    板子行回来了: replay.board > 0,
+    复核行回来了: replay.review > 0,
+    // Same text, not just the same count: a row that returns with different numbers is a
+    // replay contradicting what the user watched. Only comparable when this invocation
+    // actually watched a live run - reporting "false" for a --replay-only pass would be a
+    // verdict on a comparison that was never made.
+    板子行与直播一致: liveBoardRows.length === 0 ? "无直播基线" : replay.boardRows.length > 0 && replay.boardRows.every((line) => liveBoardRows.includes(line)),
+    复核行与直播一致: liveReviewRows.length === 0 ? "无直播基线" : replay.reviewRows.length > 0 && replay.reviewRows.every((line) => liveReviewRows.includes(line)),
+    靠点列表才回来: switched,
+    列表行数: seen.rows,
   }))
 }
 

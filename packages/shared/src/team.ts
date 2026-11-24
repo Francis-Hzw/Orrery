@@ -79,6 +79,20 @@ export const agentTaskContentSchema = z.object({
 
 export type AgentTaskContent = z.infer<typeof agentTaskContentSchema>
 
+/**
+ * The key a hop leaves its board record under, in the closing `ToolMessage`'s
+ * `additional_kwargs`.
+ *
+ * The row itself is a stream event and the stream is not conversation state, so without
+ * this a reopened conversation shows the delegation and its answer but no trace of who
+ * did the work or how it ended - which is the difference between "Terra did this" being a
+ * fact in the record and being a sentence in the answer. It is carried as message
+ * metadata rather than inside the result text on purpose: the result text is what the lead
+ * reads as its own tool output, and JSON-wrapping that to feed a renderer would make the
+ * model's input serve the UI.
+ */
+export const HOP_RECORD_KWARG = "orreryHop"
+
 /** Capability names whose tool call writes. The concurrency class is derived from these. */
 export const WRITING_CAPABILITIES: readonly AgentCapability[] = ["edit_file", "write_file", "shell"]
 

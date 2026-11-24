@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages"
 import { emptyCheckpoint } from "@langchain/langgraph"
 import type { CheckpointTuple } from "@langchain/langgraph"
 import { NodeSqliteSaver } from "./checkpointer"
@@ -281,6 +281,64 @@ describe("NodeSqliteSaver", () => {
       expect(await saver.readMessageLog(thread)).toHaveLength(4)
 
       expect(await saver.readMessageLog("t-nothing")).toEqual([])
+
+      saver.close()
+    })
+
+    it("carries a hop's board record through the serde, which is all a replay has to read", async () => {
+      /*
+       * The row the user watched is a stream event, and a stream is not conversation
+       * state, so the hop runner and the recheck node leave their numbers on the message
+       * instead. If `additional_kwargs` did not survive this layer, every replay test
+       * would still pass - they fabricate the read model by hand - while the packaged app
+       * kept showing no board row after a conversation was reopened. That is the same
+       * fixture-does-not-match-production gap that hid the re-check row, so the assumption
+       * gets tested where the bytes are actually written.
+       *
+       * The keys are spelled out rather than imported: this is the wire name, and renaming
+       * the constant without migrating the record has to make something red here.
+       */
+      const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "cp-records.sqlite"))
+      const thread = "t-records"
+      const record = { hopId: "call-1", agentId: "terra", label: "Terra", status: "done", chars: 1180 }
+      const report = {
+        round: 1,
+        checked: 1,
+        still: 1,
+        changed: 0,
+        unreadable: 0,
+        adopted: 0,
+        rejected: 0,
+        unanswered: 1,
+        offList: 0,
+        unansweredBlockers: 1,
+        findings: [{ file: "src/a.ts", line: 2, severity: "blocker", bucket: "still", detail: "引用仍在：const re = /a.b/", answered: false }],
+      }
+
+      const state = {
+        ...emptyCheckpoint(),
+        id: "1300",
+        ts: "2026-11-24T00:00:00.000Z",
+        channel_values: {
+          messages: [
+            new ToolMessage({ content: "改了 a.ts", tool_call_id: "call-1", name: "terra", additional_kwargs: { orreryHop: record } }),
+            new SystemMessage({ content: "【交付闸门 · 复核】仍然成立 1 条。", additional_kwargs: { orreryReview: report, reasoning_content: "不属于这条通道的厂商字段" } }),
+            // A message from before these records existed must come back with no `meta`
+            // at all: an empty object would let "looked, found nothing" read as "no
+            // record was written", and the mapper downstream tells those apart.
+            new AIMessage({ content: "第 2 行现在是 const re = /a\\.b/。" }),
+          ],
+        },
+      }
+
+      await saver.put(config(thread), state, meta(6), {})
+      const log = await saver.readMessageLog(thread)
+
+      expect(log.map((entry) => entry.kind)).toEqual(["tool", "system", "ai"])
+      expect(log[0]?.meta).toMatchObject({ orreryHop: record })
+      expect(log[1]?.meta).toMatchObject({ orreryReview: report })
+      expect(JSON.stringify(log[1]?.meta ?? {})).not.toContain("厂商字段")
+      expect(log[2]?.meta).toBeUndefined()
 
       saver.close()
     })

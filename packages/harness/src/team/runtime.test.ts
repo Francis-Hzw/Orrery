@@ -269,6 +269,25 @@ describe("the board channel", () => {
     expect(tasks[0]).toMatchObject({ agentId: "terra", label: "Terra", hopId: "hop-1", chars: 0 })
     // Counted, not estimated: this is the length of what the expert actually sent.
     expect(tasks[1]?.chars).toBe("改了 a.ts:12".length)
+
+    /*
+     * The stream is not conversation state, so the same numbers have to be on the message
+     * for a reopened conversation to show the row at all. Asserting the two are equal -
+     * rather than asserting twice on one of them - is the point: a record written from a
+     * second derivation is how a replay ends up contradicting what the user watched, which
+     * is the failure this project has now been caught making twice.
+     */
+    const state = await built.supervisor.getState({ configurable: { thread_id: "T-board" } })
+    const recorded = ((state?.values as { messages?: ToolMessage[] }).messages ?? [])
+      .filter((entry) => entry instanceof ToolMessage)
+      .find((entry) => (entry.additional_kwargs as Record<string, unknown> | undefined)?.orreryHop !== undefined)
+
+    expect(recorded).toBeDefined()
+    expect(recorded?.additional_kwargs).toMatchObject({
+      orreryHop: { hopId: "hop-1", agentId: "terra", label: "Terra", status: "done", chars: "改了 a.ts:12".length },
+    })
+    const durable = ((recorded?.additional_kwargs as Record<string, unknown> | undefined)?.orreryHop ?? {}) as Record<string, unknown>
+    expect({ type: "agent-task", ...durable }).toEqual(tasks.at(-1))
   })
 
   it("reports failure with the reason, which the answer stream cannot carry", async () => {

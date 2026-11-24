@@ -196,3 +196,82 @@ describe("the seat board", () => {
     expect(painted).toEqual([])
   })
 })
+
+/**
+ * The team's two rows. Live they are stream events; a stream is not conversation state,
+ * so the graph leaves their numbers on its own messages and this is where they come back.
+ * A reopened conversation that shows the delegation but not who did it - or a re-check the
+ * user watched and cannot now see - is the same silent loss the seat board was built to
+ * stop, which is why the refusal cases below matter as much as the painting ones.
+ */
+describe("the team rows", () => {
+  const hopRecord = { hopId: "call-1", agentId: "terra", label: "Terra", status: "done", chars: 1180 }
+  const reviewRecord = {
+    round: 2,
+    checked: 2,
+    still: 1,
+    changed: 1,
+    unreadable: 0,
+    adopted: 1,
+    rejected: 0,
+    unanswered: 1,
+    offList: 1,
+    unansweredBlockers: 1,
+    findings: [
+      { file: "src/a.ts", line: 2, severity: "blocker", bucket: "still", detail: "引用仍在：const re = /a.b/", answered: false },
+      { file: "src/a.ts", line: 3, severity: "warn", bucket: "changed", detail: "该行已变为：l3", answered: true },
+    ],
+  }
+
+  const rows = (stored: CheckpointedMessage[]) =>
+    historyMessages(stored).filter((m) => m.role === "activity") as unknown as Array<{
+    id: string
+    activityType: string
+    content: Record<string, unknown>
+  }>
+
+  it("rebuilds the board row from the hop's record, ahead of the answer it produced", () => {
+    const all = historyMessages([
+      message({ kind: "human", id: "m1", text: "把 a.ts 改掉" }),
+      message({ kind: "ai", id: "m2", toolCalls: [{ id: "call-1", name: "delegate", args: { agent: "terra", brief: "修正则" } }] }),
+      message({ kind: "tool", id: "m3", name: "terra", toolCallId: "call-1", text: "改了 a.ts 第 2 行", meta: { orreryHop: hopRecord } }),
+    ])
+
+    expect(all.map((m) => m.role)).toEqual(["user", "assistant", "activity", "tool"])
+    expect(all[2]).toMatchObject({ id: "hop-call-1", activityType: "orrery.agent.task" })
+    expect(JSON.stringify(all[2])).toContain('"chars":1180')
+  })
+
+  it("rebuilds the re-check row from the system message, with its own per-round id", () => {
+    const stored = [
+      message({ kind: "tool", id: "m3", name: "terra", toolCallId: "call-1", text: "改了", meta: { orreryHop: hopRecord } }),
+      message({ kind: "system", id: "m4", text: "【交付闸门 · 复核】仍然成立 1 条。", meta: { orreryReview: reviewRecord } }),
+    ]
+
+    const painted = rows(stored)
+
+    // The id is the live id, so a run that is still streaming after a `connect` folds into
+    // the row it already painted instead of drawing a second one above it.
+    expect(painted.map((row) => row.id)).toEqual(["hop-call-1", "recheck-2"])
+    expect(painted[1]?.activityType).toBe("orrery.agent.review")
+    expect(painted[1]?.content.still).toBe(1)
+    expect(painted[1]?.content.offList).toBe(1)
+  })
+
+  it("paints nothing for a record it cannot read, including counts that disagree with the list", () => {
+    const painted = rows([
+      // No record at all - the conversation predates this, or the hop never ran.
+      message({ kind: "tool", id: "m1", name: "terra", toolCallId: "c1", text: "改了" }),
+      // A row with no agent to name is not a row.
+      message({ kind: "tool", id: "m2", name: "terra", toolCallId: "c2", text: "改了", meta: { orreryHop: { hopId: "c2", status: "done", chars: 3 } } }),
+      // The exact payload shape that hid the row in the packaged window: an extra verdict
+      // counted outside the list. Refusing it here is the same decision the live stream
+      // makes, so a replay cannot show a row the run itself would have dropped.
+      message({ kind: "system", id: "m3", text: "【交付闸门 · 复核】", meta: { orreryReview: { ...reviewRecord, adopted: 2 } } }),
+      // And a report whose rows are not rows.
+      message({ kind: "system", id: "m4", text: "【交付闸门 · 复核】", meta: { orreryReview: { ...reviewRecord, findings: [] } } }),
+    ])
+
+    expect(painted).toEqual([])
+  })
+})

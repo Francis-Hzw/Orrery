@@ -1,4 +1,14 @@
-import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } from "@orrery/shared"
+import {
+  AGENT_TASK_ACTIVITY,
+  HOP_RECORD_KWARG,
+  MOA_BRANCH_ACTIVITY,
+  REVIEW_ACTIVITY,
+  REVIEW_RECORD_KWARG,
+  agentTaskContentSchema,
+  moaBranchContentSchema,
+  reviewActivityContentSchema,
+  type MoaBranchContent,
+} from "@orrery/shared"
 import type { Message } from "@ag-ui/core"
 import type { CheckpointedMessage } from "../persistence/checkpointer"
 
@@ -40,6 +50,7 @@ export function historyMessages(stored: readonly CheckpointedMessage[]): Message
     }
 
     if (message.kind === "system") {
+      messages.push(...recordRows(message))
       messages.push({ id, role: "system", content: message.text })
       continue
     }
@@ -84,6 +95,7 @@ export function historyMessages(stored: readonly CheckpointedMessage[]): Message
       // seats are rebuilt from the tool result before the result itself is
       // painted, which is the order they appeared in live.
       messages.push(...seatMessages(message, id))
+      messages.push(...recordRows(message))
       messages.push({
         id,
         role: "tool",
@@ -138,6 +150,39 @@ function uniqueToolCallId(id: string, used: Set<string>): string {
   used.add(candidate)
 
   return candidate
+}
+
+/**
+ * The team's rows, rebuilt from the records the graph left on its own messages.
+ *
+ * A board row and a re-check row are stream events, and a stream is not conversation
+ * state: without the record the hop runner attaches, reopening a conversation shows the
+ * delegation and the answer but never who did the work, how many characters it took, or
+ * that it failed - the exact class of silent loss `seatMessages` was written for above.
+ *
+ * The ids are the live ids (`hop-<hopId>`, `recheck-<round>`) rather than fresh ones, so
+ * a run that is still streaming after the connect folds into the row it already painted
+ * instead of drawing a second copy of it. And a record that does not parse is dropped,
+ * not guessed at: a row whose counts disagree with its own list is the failure the
+ * renderer's schema exists to refuse, and inventing numbers here would put the refusal
+ * back where it cannot be seen.
+ */
+function recordRows(message: CheckpointedMessage): Message[] {
+  const meta = message.meta
+  if (meta === undefined) return []
+
+  const rows: Message[] = []
+  const hop = agentTaskContentSchema.safeParse(meta[HOP_RECORD_KWARG])
+  if (hop.success) {
+    rows.push({ id: `hop-${hop.data.hopId}`, role: "activity", activityType: AGENT_TASK_ACTIVITY, content: hop.data })
+  }
+
+  const review = reviewActivityContentSchema.safeParse(meta[REVIEW_RECORD_KWARG])
+  if (review.success) {
+    rows.push({ id: `recheck-${review.data.round}`, role: "activity", activityType: REVIEW_ACTIVITY, content: review.data })
+  }
+
+  return rows
 }
 
 /**

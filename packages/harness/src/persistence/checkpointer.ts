@@ -15,6 +15,7 @@ import {
   type CheckpointTuple,
   type Interrupt,
 } from "@langchain/langgraph"
+import { HOP_RECORD_KWARG, REVIEW_RECORD_KWARG } from "@orrery/shared"
 import type {
   ChannelVersions,
   CheckpointPendingWrite,
@@ -71,7 +72,13 @@ interface StoredMessageLike {
   status?: string
   tool_call_id?: string
   tool_calls?: Array<{ id?: string; name?: string; args?: unknown }>
-  additional_kwargs?: { reasoning_content?: unknown }
+  additional_kwargs?: {
+    reasoning_content?: unknown
+    /** The board row's durable copy, written by the hop runner. See `HOP_RECORD_KWARG`. */
+    [HOP_RECORD_KWARG]?: unknown
+    /** The re-check's durable report, written by the recheck node. See `REVIEW_RECORD_KWARG`. */
+    [REVIEW_RECORD_KWARG]?: unknown
+  }
   getType?: () => string
   lc_kwargs?: { type?: string }
 }
@@ -121,6 +128,16 @@ export interface CheckpointedMessage {
    * answer or present the reasoning as if the user had asked for it.
    */
   reasoning?: string
+  /**
+   * The harness's own records about this message, lifted out of `additional_kwargs`.
+   *
+   * Only the keys this app writes - not the whole object. `additional_kwargs` is also
+   * where a vendor's extra fields arrive (`reasoning_content` among them), and a replay
+   * that carried all of it would put provider payload in front of the transcript view.
+   * This is what lets a reopened conversation rebuild the board row and the re-check row
+   * instead of showing the delegation with no trace of who did it.
+   */
+  meta?: Record<string, unknown>
   name?: string
   toolCallId?: string
   status?: string
@@ -138,12 +155,14 @@ function logOf(message: StoredMessageLike): CheckpointedMessage {
    * after, which is the kind of difference that makes people doubt the replay.
    */
   const reasoning = named(message.additional_kwargs?.reasoning_content) || blocksText(message.content, "thinking").trim()
+  const meta = harnessMeta(message.additional_kwargs)
 
   return {
     kind: messageType(message),
     id: named(message.id),
     text: firstText(message.content),
     ...(reasoning.length > 0 ? { reasoning } : {}),
+    ...(meta === undefined ? {} : { meta }),
     ...(message.name === undefined ? {} : { name: message.name }),
     ...(message.tool_call_id === undefined ? {} : { toolCallId: message.tool_call_id }),
     ...(message.status === undefined ? {} : { status: message.status }),
@@ -153,6 +172,24 @@ function logOf(message: StoredMessageLike): CheckpointedMessage {
       ...(call.args === undefined ? {} : { args: call.args }),
     })),
   }
+}
+
+/**
+ * The harness's own keys out of `additional_kwargs`, and nothing else.
+ *
+ * Returning `undefined` rather than `{}` when neither is present keeps the read model
+ * byte-stable for every conversation written before these records existed: the mapper
+ * downstream distinguishes "no record" from "empty record", and an `{}` would let a plain
+ * old message look like it had been considered and found to have nothing to show.
+ */
+function harnessMeta(kwargs: StoredMessageLike["additional_kwargs"]): Record<string, unknown> | undefined {
+  if (kwargs === undefined) return undefined
+
+  const picked: Record<string, unknown> = {}
+  if (kwargs[HOP_RECORD_KWARG] !== undefined) picked[HOP_RECORD_KWARG] = kwargs[HOP_RECORD_KWARG]
+  if (kwargs[REVIEW_RECORD_KWARG] !== undefined) picked[REVIEW_RECORD_KWARG] = kwargs[REVIEW_RECORD_KWARG]
+
+  return Object.keys(picked).length === 0 ? undefined : picked
 }
 
 /** A checkpoint whose state was never written, or was written by another graph. */

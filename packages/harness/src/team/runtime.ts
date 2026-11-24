@@ -7,8 +7,8 @@ import type { StructuredToolInterface } from "@langchain/core/tools"
 import { GraphInterrupt } from "@langchain/langgraph"
 import type { BaseCheckpointSaver } from "@langchain/langgraph"
 import type { RunnableConfig } from "@langchain/core/runnables"
-import { VERDICT_PROMPT_LIMIT, writesToDisk } from "@orrery/shared"
-import type { ExpertAgent, TeamConfig } from "@orrery/shared"
+import { HOP_RECORD_KWARG, REVIEW_RECORD_KWARG, VERDICT_PROMPT_LIMIT, writesToDisk } from "@orrery/shared"
+import type { AgentTaskContent, ExpertAgent, TeamConfig } from "@orrery/shared"
 import { buildLeadGraph, DELEGATE_TOOL, type LeadState } from "../graph/agentGraph"
 import { buildSupervisor, type ExpertRunner, type HopOutcome, type HopRequest, type SupervisorState } from "../graph/supervisor"
 import { expertRegistry, expertSystemPrompt, expertUserMessage } from "./experts"
@@ -283,20 +283,27 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
       const pending = state.pending
       const threadId = String(config.configurable?.thread_id ?? "thread")
       const hopId = pending?.callId ?? `${expert.id}-hop`
+      /*
+       * The row's own latest state, so the durable record is the very object the stream
+       * showed rather than a second answer to "how did this hop end". The stream is not
+       * conversation state, so this copy is the only thing a reopened conversation can
+       * read - see `HOP_RECORD_KWARG`.
+       */
+      let record: AgentTaskContent = { hopId, agentId: expert.id, label: expert.label, status: "running", chars: 0 }
       const emit = (status: "running" | "done" | "failed", chars: number, error?: string): void => {
         // The board is written from here because this is the only place that knows
         // both the character count and the failure reason. Inferring them from what
         // reaches the answer stream cannot see the error at all, and would mislabel
         // rows the moment an error string is reworded.
-        ;(config as { writer?: (chunk: unknown) => void }).writer?.({
-          type: "agent-task",
+        record = {
           hopId,
           agentId: expert.id,
           label: expert.label,
           status,
           chars,
           ...(error === undefined ? {} : { error: error.slice(0, 400) }),
-        })
+        }
+        ;(config as { writer?: (chunk: unknown) => void }).writer?.({ type: "agent-task", ...record })
       }
 
       const answered: HopOutcome = { agentId: expert.id, text: "", ok: true }
@@ -391,7 +398,17 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
       }
 
       return {
-        messages: [new ToolMessage({ tool_call_id: pending?.callId ?? "", name: expert.id, content: answered.text })],
+        messages: [
+          new ToolMessage({
+            tool_call_id: pending?.callId ?? "",
+            name: expert.id,
+            content: answered.text,
+            // The lead reads `content`; the renderer reads this. Keeping them apart is
+            // what lets a replayed row carry the same numbers without turning the
+            // expert's answer into a data format for the model to interpret.
+            additional_kwargs: { [HOP_RECORD_KWARG]: record },
+          }),
+        ],
         lastOutcome: answered,
       }
     }
@@ -435,7 +452,17 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                  * a dangling ToolMessage is the malformed-request shape §S2b refuses. What
                  * reaches the lead is the checked list, rendered from the ledger below.
                  */
-                await runner({ ...state, pending: hop }, config)
+                /*
+                 * The reviewer's own board record is taken off the hop's result before that
+                 * result is dropped, and travels on the findings message instead. Without
+                 * this the live run paints a Saturn row that no reopened conversation can
+                 * show - a replay contradicting what the user watched, which is the exact
+                 * class of gap this whole change exists to close. Read off the runner's own
+                 * message rather than re-derived here, so there is still only one answer to
+                 * "how did that hop end".
+                 */
+                const update = await runner({ ...state, pending: hop }, config)
+                const reviewerRecord = (update.messages?.[0] as ToolMessage | undefined)?.additional_kwargs?.[HOP_RECORD_KWARG]
 
                 const reported = findings.take(conversationId)
                 const already = new Set(state.deliveredKeys)
@@ -457,7 +484,18 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                   newFindings: fresh.length,
                   dropped: reported.dropped,
                   overflow: reported.overflow,
-                  ...(fresh.length === 0 ? {} : { message: new SystemMessage(renderFindingsForLead(fresh, reported.dropped, reported.overflow)) }),
+                  ...(fresh.length === 0
+                    ? {}
+                    : {
+                        message: new SystemMessage({
+                          content: renderFindingsForLead(fresh, reported.dropped, reported.overflow),
+                          // A round that produced nothing has no message to carry the row,
+                          // so that one reviewer row genuinely does not come back on replay
+                          // - stated rather than left to be discovered.
+                          additional_kwargs:
+                            reviewerRecord === undefined ? {} : { [HOP_RECORD_KWARG]: reviewerRecord },
+                        }),
+                      }),
                   deliveredKeys: fresh.map((entry) => findingKey(entry.finding)),
                 }
               },
@@ -510,7 +548,10 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                   // The owed lines appear in the transcript either way: an unadjudicated
                   // blocker being invisible would be the gate hiding its own weakest point.
                   // What the nag adds is the instruction to answer.
-                  message: new SystemMessage(renderRecheckReport(report, owed, nagging)),
+                  message: new SystemMessage({
+                    content: renderRecheckReport(report, owed, nagging),
+                    additional_kwargs: { [REVIEW_RECORD_KWARG]: report },
+                  }),
                 }
               },
             },

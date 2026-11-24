@@ -16,7 +16,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
                     └── 其余读接口走自建 /api/*（不经过 CopilotKit）
 ```
 
-- **两条通道，别混用**：对话本身 = CopilotKit（`/copilotkit`）；会话列表、时间线、上下文统计、供应商 = 自己的 `/api/*`（Hono），带同一个 bearer token。
+- **两条通道，别混用**：对话本身 = CopilotKit（`/copilotkit`）；会话列表、时间线、上下文统计、供应商、团队 = 自己的 `/api/*`（Hono），带同一个 bearer token。
 - 前端**不碰文件系统**，一切经 sidecar；原生能力只有文件夹选择器与读写设置文件（Tauri `invoke`）。
 - 窗口在 Rust 侧创建：`apps/desktop/src-tauri/src/lib.rs:108`，`inner_size 1280×840`、`min_inner_size 900×600`。**最小宽度 900 决定了哪条 CSS 断点可达**（见 §3），也决定了 220px 栏宽是硬约束。
 
@@ -29,7 +29,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `apps/desktop/index.html` | `lang="zh-CN"`、只有 `#root` |
 | `src/main.tsx` | 挂 `App`，**开着 `StrictMode`**（dev 下 effect 跑两遍，见 §5.4） |
 | `src/App.tsx` | boot 解析 + 两个兜底屏（`无法连接 harness：…` / `正在启动 harness…`） |
-| `src/features/chat/ChatShell.tsx` | CopilotKit provider + 三栏骨架；把 `OrreryChatView` 与 `toolRowRenderer` 交进去 |
+| `src/features/chat/ChatShell.tsx` | CopilotKit provider + 三栏骨架；把 `OrreryChatView` 与 `toolRowRenderer` 交进去，并**在这里挂三个 activity 渲染器**（`renderActivityMessages={[moaBranchRenderer, agentTaskRenderer, reviewRenderer]}`，`:34`） |
 | `src/features/chat/Conversation.tsx` | **对话区本体**（原型 `newchat_and_chat.html` 落地）：会话头（线程标题 + 运行状态）、输入框、两条气泡；转录仍由 CopilotKit 拥有 |
 | `src/features/chat/Welcome.tsx` | 空状态两行都是品牌语（「拨动星轨」/「让我们联结群星」），不承载说明。只接 `welcomeScreen.welcomeMessage`，输入框与建议词条仍由出厂屏渲染 |
 | `src/features/chat/ToolRow.tsx` | 一次工具调用在卡片里的**一行**（`renderToolCalls` 的通配渲染器） |
@@ -44,6 +44,9 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `src/features/moa/BranchActivityRow.tsx` | 转录内的座位行 + **注册 activity 渲染器**（`moaBranchRenderer`） |
 | `src/features/moa/SubagentBoard.tsx` | 右栏座位板 |
 | `src/features/moa/activityStore.ts` | 把转录里的座位镜像到右栏（模块级 store + `useSyncExternalStore`） |
+| `src/features/team/AgentTaskRow.tsx` | **板子行**：一次派遣在转录里的一行（注册名 `agentTaskRenderer`，`activityType = orrery.agent.task`） |
+| `src/features/team/ReviewRow.tsx` | **复核行**：交付闸门在作者回合之后重读文件的结果（`reviewRenderer`，`orrery.agent.review`） |
+| `src/features/team/TeamForm.tsx` | 团队编辑窗：协作开关、lead 模型、每个专家一卡片；**保存成功后立刻重启 harness** |
 | `src/features/approvals/ApprovalHost.tsx` | 审批卡（`useInterrupt`），渲染在对话下方 |
 | `src/features/settings/SettingsSections.tsx` | 拆两半：`SettingsSummaries` 留在栏里只报告，`SettingsForm` 进弹层只修改。**两边共用父级传入的 `settings`，不各自 `useSettings`** |
 | `src/lib/boot.ts` | `BootInfo{url,token}`；Tauri 走 `invoke("boot_info")`，否则用 `VITE_ORRERY_*` |
@@ -52,7 +55,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | `src/lib/useSettings.ts` | 设置状态与保存后重启的处理 |
 | `src/lib/useRunNonce.ts` | **run 结束信号**，驱动各面板自动重读 |
 | `src/lib/format.ts` | `when / counted / seconds` 三个格式化函数（多处共用，勿另写） |
-| `src/styles/app.css` | 全部样式，1078 行，按节分隔（见 §3） |
+| `src/styles/app.css` | 全部样式，1810 行，按节分隔（见 §3） |
 
 ---
 
@@ -129,13 +132,22 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 
 `<CopilotKit agent="lead">`。写 `agentId="lead"` **类型合法、被接受、然后完全忽略**，UI 静默绑回 `default`（一个逐字复读的探针 agent）。判据不是 tsc，是**回复长得像 echo**。见 `features/chat/ChatShell.tsx`。
 
-### 5.2 activity 通道是 MoA 进度的唯一活路
+### 5.2 activity 通道是所有"进度"的唯一活路（座位 / 派遣 / 复核）
 
-`@ag-ui/core` 有原生 `SUBAGENT_*` / `subagentRunId`，但**在 1.87 的 dist 里 grep 到 0 处**（`ACTIVITY_*` 147 处）。所以座位进度走 `ACTIVITY_SNAPSHOT`：
+`@ag-ui/core` 有原生 `SUBAGENT_*` / `subagentRunId`，但**在 1.87 的 dist 里 grep 到 0 处**（`ACTIVITY_*` 147 处）。所以三类进度都走 `ACTIVITY_SNAPSHOT`，注册在 `ChatShell.tsx:34` 的 `renderActivityMessages` 数组里（**顺序无关**，按 `activityType` 匹配）：
 
-- 注册点：`<CopilotKit renderActivityMessages={[moaBranchRenderer]}>`，`activityType = "orrery.moa.branch"`（常量在 `@orrery/shared`）。
-- **每个座位一个稳定 `messageId`**，快照按 id 折叠成一行；`replace:true`。
-- 协议有字段 ≠ 渲染层认。任何"能不能显示"的结论必须**grep 消费方产物**，最后还要开浏览器看那一行有没有变。
+| `activityType` | 渲染器 | 折叠用的 `messageId` |
+| --- | --- | --- |
+| `orrery.moa.branch` | `features/moa/BranchActivityRow.tsx` | `branchId`（座位） |
+| `orrery.agent.task` | `features/team/AgentTaskRow.tsx` | `hop-<hopId>`（一次派遣一行） |
+| `orrery.agent.review` | `features/team/ReviewRow.tsx` | `recheck-<round>`（一轮复核一行，**不折叠进上一轮**） |
+
+四条都必须知道的：
+
+- **协议有字段 ≠ 渲染层认**。任何"能不能显示"的结论必须 grep 消费方产物，最后开浏览器看那一行有没有变。
+- **activity 载荷与持久消息是两半，schema 只跑在 activity 这一半**。闸门给模型的是一段 `SystemMessage` 文本（没人解析它），给界面的是一条 chunk（要过 `reviewActivityContentSchema` 的 refine）。**chunk 被拒时界面上什么都不出现，也不报错**——而转录、探针、单测可以全绿，因为它们读的都是消息。改计数/字段时，测试必须解析**生产者的输出**：`team/review.test.ts` 那条直接对 `recheckFindings` 的返回值跑 schema（三种计数变异各让它变红），`graph/reviewGate.test.ts` 那条保证**真图 stream 出来的 chunk** 过得了 `reviewActivityProgress`（它管的是"这一半有没有走到解析"，不再靠手写 fixture 自证）。
+- **回放只重建 MoA 座位行**：`packages/harness/src/server/history.ts:254-258` 的 `asActivity` 只认 `MOA_BRANCH_ACTIVITY`。重开一个旧会话时 `.agent-task` / `.review-row` 归零是**已知现状**，不是这次改动弄坏的（派遣本身在转录里读得通：`tool:delegate` 的 AIMessage + 闭合它的 ToolMessage 都在）。
+- **闸门在界面上的可见面就是复核行**。`【交付闸门】` / `【交付闸门 · 复核】` 那两段是 SystemMessage，**写给模型而不是写给人的**。打包窗口实测：`body.innerText` 里搜不到复核段那句计数（`采纳 N 条 · 驳回 N 条`），而同一段在 sidecar 的 sqlite 转录里读得到；`交付闸门` 四个字倒是能搜到，命中的是复核行的标题。**所以判"闸门跑没跑"读转录，判"人看没看见"读 `.review-row`**，两者不能互相替代——也别为了可见性把系统消息塞进气泡。
 
 ### 5.3 历史会话的回放来自 `connect`，不是本地缓存
 
@@ -161,7 +173,9 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 ### 5.7 审批卡
 
-`useInterrupt({render})`，真实参数在 `interrupt.metadata`（harness 的 `ApprovalRequest`，定义在 `packages/shared/src/permissions.ts:14`：`callId / toolName / level / gate / reason / summary / preview? / args`）。`summary` 是解析后的路径或命令行而不是模型的转述，`args` 全量展示——**审批不能是盲签**。两个按钮**都不设默认**，Enter 不能凭反射批准一次写入。`cancel()` 语义上等于拒绝，不要当"稍后再说"用。
+`useInterrupt({render})`，真实参数在 `interrupt.metadata`（harness 的 `ApprovalRequest`，定义在 `packages/shared/src/permissions.ts:14`：`callId / toolName / level / gate / reason / summary / preview? / args / agent?`）。`summary` 是解析后的路径或命令行而不是模型的转述，`args` 全量展示——**审批不能是盲签**。两个按钮**都不设默认**，Enter 不能凭反射批准一次写入。`cancel()` 语义上等于拒绝，不要当"稍后再说"用。
+
+**`agent` 是"这一问来自谁"**：只在专家那一侧存在，lead 那一侧是**没有这个键**。所以渲染条件是 `request?.agent ? <p className="approval-agent">来自专家：{agent}</p> : null`（`ApprovalHost.tsx:35`）——**不要写"来自 lead"补位**：一个凭"没设值"就断言谁在说话的表情，正是让专家的请求看起来像用户自己那个 agent 在说话的东西。这里显示的是 **id（`terra`）而不是面板上的显示名（`Terra`）**，因为这个组件手上没有 team 配置，现造显示名会让卡和设置窗各说一套。**打包窗口实测（S6c）**：一次跑里 4 张卡，只有 terra 发起 `shell` 的那张带这一行。`callId` 与 `gate` 在卡上不显示（前者是协议内部用的，后者已经反映在按钮语义里）。
 
 ### 5.8 工具调用行：注册 prop 不够，必须挂载视图
 
@@ -210,6 +224,38 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 **这条没在 GUI 里验证过**：协议下拉框、两条 warn、note 文案都只过了类型检查和逻辑（`SettingsSections.tsx` 的派生值在浏览器里可以构造，但保存要真 IPC + 重启 harness）。要验仍走 §8 的打包 + CDP 路子，并且要先在设置文件里配上 `ORRERY_CUSTOM_*`。
 
+### 5.11 板子行：一次派遣在转录里的一行
+
+`orrery.agent.task`，组件 `features/team/AgentTaskRow.tsx:16-24`。一行代表**一次派遣**（`messageId = hop-<hopId>`），状态从 `running → done / failed` 原地折叠，不是每来一块加一行。
+
+- 类名：`.agent-task` + `.agent-task-{running|done|failed}`，子元素 `.agent-task-dot / -name / -state`，容器 `role="status"`。
+- 文案：running `工作中 N 字`、done `N 字`、failed `失败：{error ?? "未知原因"}`。字数走 `lib/format.ts` 的 `counted()`（≥1000 → `1.2k 字`）；**这三个格式化函数别另写一份**。
+- 载荷里 **`agentId` 不显示**，显示的是 `label`（截 40 字，`team.ts:110`），`error` 截 400。名字超长靠 CSS 省略号（`app.css:1479-1485`），圆点颜色与脉冲在 `app.css:1466-1478`，failed 用 danger（`:1492`）。
+- 进度节流是 harness 侧的 `PROGRESS_CHARS = 200`（`team/runtime.ts:49`），所以字数是"每 200 字一跳"的近似节奏，不是实时计数——别在 UI 上再做平滑。
+- 打包窗口实测：一次跑里同时出现 `Terra 1.2k 字` 与 `Saturn 614 字` 两行（派遣行 + 审查者那一跳），**同一条 custom 通道，两种行**——解析按载荷的 `type` 字段分流，不靠 schema 相似。
+
+### 5.12 复核行：交付闸门重读文件之后
+
+`orrery.agent.review`，组件 `features/team/ReviewRow.tsx:21-45`，一行代表**一轮复核**（`messageId = recheck-<round>`）。**故意不折叠进上一轮**：有意义的数字是轮与轮之间的变化，两行各说各的比一行"最新的"更能说明闸门在动。
+
+- 标题 `交付闸门复核 · 第 {round} 轮`；三桶 `仍然成立 X · 行已改动 Y · 读不到 Z`；表态 `采纳 a · 驳回 b · 未表态 c`，**只在 `offList > 0` 时**追加 ` · 另有 N 条针对清单外的行`。
+- 两个视觉状态由 `still > 0` 决定：`.review-row-open`（此时计数文字用 danger 色，`app.css:1522`）/ `.review-row-clear`。**分色是有意的**：`仍然成立 0` 与 `行已改动 3` 对读者是两件事——后者只说"这行我看不见了"，不说"问题解决了"。
+- 逐条列表**只列 `bucket === "still"`** 的行，格式 `{file}:{line} · {detail}`，未表态的追加 ` · 未表态`。
+- **不显示的字段**：`checked`、`unansweredBlockers`、每条的 `severity`。这三个是刻意的（前者与行数同义，后两者分别由颜色和追问行为体现），**不要当遗漏补上**。
+- 载荷约束：`detail` ≤160、清单 ≤20 且 still 优先；**计数与清单加起来不等于长度就整条被拒**（见 §5.2 第二条）。窗口实测文本：`交付闸门复核 · 第 1 轮 仍然成立 3 · 行已改动 0 · 读不到 0 / 采纳 0 · 驳回 3 · 未表态 0`。
+
+### 5.13 团队编辑窗，以及"保存之后为什么窗口闪一下"
+
+`features/team/TeamForm.tsx`（入口在左栏，走 §5.9 的 `Dialog`）。开发模式下这些入口是 **disabled** 的——判据不是 DEV 标志而是 `canConfigure() = inTauri()`（`lib/settings.ts:22-24`），tooltip 是 `开发模式下配置来自仓库 .env，不可修改`（`LeftRail.tsx:58-59,69-70,80-81`）。**所以团队界面只能在打包版里验**（§8）。
+
+- 头部：`开启多专家协作` 开关 + lead 的模型（lead 用 `model: null` 是"用会话正在跑的那个"，不是没填完）。
+- `新建专家`（`TeamForm.tsx:68-85`）追加一张**带默认值的空卡片**：id `agent-xxxx`、label `新专家`、`persona` 空、能力只有 `read_file`、`可被派遣` 打开。所以开着协作直接保存会被拒（"每个启用专家的模型与职责提示词非空"）——**这是有意的**：一个没有职责提示词的专家等于用同一个提示词多问一次。每卡片另有 `删除`（`:188`）。
+- 每个专家一卡片：代号 `id`、显示名 `label`、启用、删除、职责提示词 `persona`（textarea）、供应商 + 模型 id、能力勾选（来自 `AGENT_CAPABILITIES`）、触发方式 `可被派遣` / `交付前审查`。
+- 卡片下面那句 note（`会写盘 → 串行执行` / `只读 → 可与其他只读专家并行`，`.is-serial`）是**从能力清单推导的**，不是第二个可配的字段——存储里出现"并发类别"这种字段就是下一个 bug。
+- **校验错误不禁用保存**：`POST /api/team` 逐条回显在 `<ul className="team-errors">`（`:132-140`），错误文案形如 `experts[2] (saturn)：模型未指定`，因为屏幕上是五行卡片而不是一个能标红的字段。`beforeDelivery` 只能有一个也是这么报的。
+- **保存 = 重启**：`saveTeam` 成功 → `await restartHarness()` → `onClose()`（`:47-51`），按钮文案 `保存中… / 保存并重启`，note `保存会重启 harness。`。图拓扑在 harness 启动时定（项目详细说明 §8.1），不重启就还是旧队伍。
+- **没有 spinner**：Rust 侧 `restart_harness` 只置一个标志位（`harness.rs:330-332`），worker 在 `wait_for_exit` 里重启 sidecar、写新的 `BootInfo`，然后 `window.reload()`（`:414-421,489-496`）。**窗口闪一下／白一下就是重启的全部可见信号**，不要为此加假进度条；要改这个体验就得连 `BootInfo` 的读回一起做，别只动 UI。
+
 ---
 
 ## 6. 数据契约（`/api/*`，全部带 `Authorization: Bearer <token>`）
@@ -222,13 +268,15 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 | `GET /api/threads/:id/checkpoints[/:cid]` | CheckpointTimeline |
 | `GET/POST /api/threads/:id/resume-point` | 「从这里继续」/「取消」 |
 | `GET /api/providers` | SettingsSections |
+| `GET /api/team` → 队伍 + 可能的错误说明；`POST /api/team` → 逐条问题 | TeamForm（保存后紧接 `invoke("restart_harness")`） |
 | `GET /health` | Rust 侧握手轮询，**不鉴权**（拿到 token 之前就要能用） |
 
-两个必须知道的字段语义：
+几条必须知道的字段语义：
 
 - **`durable` 与列表分开返回**：空数组表达不出"你还没有会话"和"历史库没打开"的区别，而这两件事对担心丢工作的人完全不同。
 - **`ThreadSummary.workspace` 可以缺失**：缺失 = 早于该记录的历史，UI 归入「未分类」，**不要猜一个当前目录填上去**。
 - **`GET /api/providers` 报的是"问到了什么"，不是"能用的是什么"**：`active` 是请求的名字（未注册也照原样回，面板显示"未注册"），`protocol` 同理（不认识的值照原样回，选择框给它留一个标着「不认识」的 option）。**表单不修复配置**——把它归一成 `openai` 会让窗口显示一个"没坏"的值，而 harness 正在因为同一个值拒绝启动。`defaultModel: ""` 与 `endpointRequired: true` 成对出现：前者是"没有兜底"，后者是"这件事要告诉用户"，缺了后者表单就会承诺 留空不修改。
+- **`GET /api/team` 把"没配好"当一种可显示的状态**，而不是一个 4xx：损坏、版本不认识、结构不符，都返回"未配置 + 一句错误说明"，**磁盘字节原样保留**。这条决定了面板的行为——界面可以在读完之后立刻显示错误，但**不能因此替用户"重置成默认值"**（看一眼界面就丢了队伍是不可接受的）。`POST` 的返回是**一行一个问题**，面板原样列出，不做汇总。
 
 ---
 
@@ -249,10 +297,11 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 
 浏览器打开 **`http://localhost:1420/`**（`localhost` 与 `127.0.0.1` 两个 origin 都已在 `allowedOrigins` 里，实测用前者；`tauri://localhost` 那两个只在打包版里出现）。用 browser-use 时：
 
-1. **判据用 DOM 计数**，不用"看起来对"：`.conv-row`（一轮）、`.tool-row`（一次工具调用）、`.reasoning-head` 的 `aria-expanded`、`.moa-branch-name` 的条数、`body.innerText` 里不该出现的英文串。两条气泡现在都带 `data-message-id`，但**别拿它当轮数**（思考块也带，会多算）。
-2. **服务端事实用 curl 直读**，比看 UI 快且不含糊：SSE 事件数、`GET /api/threads` 的 JSON。
-3. 涉及"跨重启"的行为必须**真的重启 sidecar**（`touch packages/harness/src/index.ts` 让 tsx watch 重启即可），否则你验的是进程内存。
-4. 最后**截图**，并说清哪些部分仍未肉眼验证。
+1. **判据用 DOM 计数**，不用"看起来对"：`.conv-row`（一轮）、`.tool-row`（一次工具调用）、`.reasoning-head` 的 `aria-expanded`、`.moa-branch-name` 的条数、`.agent-task`（派遣行）、`.review-row`（复核行）、`.approval` + `.approval-agent`（审批卡与其"来自谁"那一行）、`body.innerText` 里不该出现的英文串。两条气泡现在都带 `data-message-id`，但**别拿它当轮数**（思考块也带，会多算）。
+2. **团队那三样只能在打包版里验**：`canConfigure() = inTauri()` 让开发模式下审批卡、板子行、团队编辑窗全都 disabled（§5.13），浏览器里看到的"没有卡"是**仪器问题不是产品问题**。走 `node scripts/probe-window-s6c.mjs --run`（打包 exe + `--remote-debugging-port=9333`，自己点审批卡的 `允许这一次`，截图与 `report.json` 落到 `%TEMP%/orrery-s6c/`）。三条实测教训已经写进脚本注释：**别在点卡之后再读卡**（回答就是让它消失的动作，卡的文本要在点之前抓）；**成功路径也要落 report.json**（早先只在异常分支写，跑完 4 张卡的证据只剩 stdout）；**注释里的反引号会终结模板字符串**（这些脚本语句是内联进 `evaluate` 的模板字面量写的）。
+3. **服务端事实用 curl 直读**，比看 UI 快且不含糊：SSE 事件数、`GET /api/threads` 的 JSON。闸门这类"持久消息 + 活动行"双产物尤其要看两半：转录里有没有 `【交付闸门】`/`【交付闸门 · 复核】` 说明**跑没跑**，`.review-row` 在不在说明**画面有没有**——这两件事不一致时，问题在 chunk 的 schema 那一半（§5.2）。
+4. 涉及"跨重启"的行为必须**真的重启 sidecar**（`touch packages/harness/src/index.ts` 让 tsx watch 重启即可），否则你验的是进程内存。
+5. 最后**截图**，并说清哪些部分仍未肉眼验证。
 
 `pnpm -r typecheck && pnpm -r test && pnpm -r build` 是底线，不是证据——它们证明代码能编译，不证明界面变了。
 
@@ -277,13 +326,17 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 | 改了 `body` 字体但转录没变 | 转录在 `[data-copilotkit]` 下，它读 `--cpk-font-sans`（§3）。另外 CopilotKit 还会从远端拉 Plus Jakarta Sans——桌面应用离线时那请求必然失败，赋了这个变量就不依赖它 |
 | 字体"用了"但其实是回退 | 别信 CSS 写没写，量：`performance.getEntriesByType("resource")` 里要有那个 `.otf`，且同一段文字在目标字体与 `system-ui`/等宽下测出**不同宽度** |
 | 用宽度验证 CJK 字体是否生效 | **无效**：汉字全角，回退与真字体都是 1em。改用像素墨量（画 canvas 数非透明像素）+ 一个私有区码位作"必然无字形"基线，见 §3 |
+| 重开旧会话后板子行/复核行都没了 | 已知现状：`server/history.ts:254-258` 的回放只重建 `MOA_BRANCH_ACTIVITY`（§5.2 第三条）。**别在前端"缓存一下再补"**，那是回放路径的活 |
+| 闸门明明跑了（转录里有复核段），界面上一个复核行都没有 | activity chunk 过不了 `reviewActivityContentSchema` 的 refine（计数与清单不一致就整条丢，且不报错）。查生产者：`team/review.ts` 的 `recheckFindings`。这条真中过一次——单测与探针全绿，因为它们读的都是消息那一半（§5.2） |
+| 审批卡在开发模式下永远不出现 | `canConfigure() = inTauri()`，不是 bug（§5.13、§8 第 2 条）。要用打包版 + CDP 才算验过 |
+| 存了团队但行为没变 | 拓扑在 harness 启动时读一次；保存路径已经替你 `restart_harness`，**手工改 team.json 不会**。可见信号是窗口 reload，没有 spinner（§5.13） |
 
 ---
 
 ## 10. 别做的事
 
 - **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
-- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 29 个文件（25 个 TS/TSX + `app.css` + 三个打包字体）、一个模块级 store，够了。
+- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 33 个文件（29 个 TS/TSX + `app.css` + 三个打包字体）、一个模块级 store，够了。
 - **字体/图片这类第三方资产：随包分发，不要引用系统安装的东西。** 任何被复制进发布物的资产都必须带上它的许可——字体放 `src/assets/fonts/`，许可文本放 **`public/licenses/`**（否则不进 dist）。
 - 不在 `app.css` 之外写样式，不加新 token；要新颜色先问"它表达状态还是装饰"。
 - 不为了"看起来更满"往栏里加解释性句子（§7）。

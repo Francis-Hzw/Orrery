@@ -2,6 +2,7 @@ import { editFileTool, readFileTool, writeFileTool } from "./fs"
 import { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 import { createConsultPanelTool } from "./moa"
 import { createReportFindingsTool, type FindingsLedger } from "./findings"
+import { createRespondFindingsTool } from "./verdicts"
 import { ToolRegistry } from "./registry"
 import { shellTool } from "./shell"
 import type { ContextStore } from "../context/store"
@@ -14,6 +15,7 @@ export { shellTool } from "./shell"
 export { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 export { createConsultPanelTool } from "./moa"
 export * from "./findings"
+export * from "./verdicts"
 
 /**
  * The store is optional so the registry stays usable in tests that do not care
@@ -33,6 +35,6 @@ export function defaultToolRegistry(options: {
   if (panel) tools.push(createConsultPanelTool(panel))
   // Registered only when there is a ledger to receive them: a tool whose findings go
   // nowhere would tell a reviewer they had been reported while nobody could act on them.
-  if (findings) tools.push(createReportFindingsTool(findings))
+  if (findings) tools.push(createReportFindingsTool(findings), createRespondFindingsTool(findings))
   return new ToolRegistry(tools)
 }

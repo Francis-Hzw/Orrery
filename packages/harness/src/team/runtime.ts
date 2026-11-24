@@ -7,12 +7,12 @@ import type { StructuredToolInterface } from "@langchain/core/tools"
 import { GraphInterrupt } from "@langchain/langgraph"
 import type { BaseCheckpointSaver } from "@langchain/langgraph"
 import type { RunnableConfig } from "@langchain/core/runnables"
-import { writesToDisk } from "@orrery/shared"
+import { VERDICT_PROMPT_LIMIT, writesToDisk } from "@orrery/shared"
 import type { ExpertAgent, TeamConfig } from "@orrery/shared"
 import { buildLeadGraph, DELEGATE_TOOL, type LeadState } from "../graph/agentGraph"
 import { buildSupervisor, type ExpertRunner, type HopOutcome, type HopRequest, type SupervisorState } from "../graph/supervisor"
 import { expertRegistry, expertSystemPrompt, expertUserMessage } from "./experts"
-import { findingKey, recheckFindings, renderFindingsForLead, renderRecheckReport } from "./review"
+import { findingAddress, findingKey, recheckFindings, renderFindingsForLead, renderRecheckReport } from "./review"
 import type { FindingsLedger } from "../tools/findings"
 import { applyContextView, type LeadContext } from "../context/view"
 import { blocksText } from "../models/content"
@@ -445,6 +445,13 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                 // this list is waiting for, and if the run ends without one (rounds spent)
                 // the open list is dropped rather than delivered with a stale claim.
                 findings.publishOpen(conversationId, fresh)
+                // The same list, as addresses the author owes an answer to. Registering it
+                // here rather than in the tool means a verdict can only ever refer to
+                // something the gate actually put in front of the author.
+                findings.markDelivered(
+                  conversationId,
+                  fresh.map((entry) => findingAddress(entry.finding.file, entry.finding.line, roots)),
+                )
 
                 return {
                   newFindings: fresh.length,
@@ -458,14 +465,35 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
               recheck: async (_state, config) => {
                 const conversationId = conversationOf(config)
                 const open = findings.takeOpen(conversationId)
-                if (open.length === 0) return { outstanding: 0 }
+                if (open.length === 0) return { owedBlockers: 0, nagging: false, worthAnotherLook: false }
 
-                const report = recheckFindings(open, { cwd: roots.cwd, workspaceRoots: roots.workspaceRoots })
+                const scope = { cwd: roots.cwd, workspaceRoots: roots.workspaceRoots }
+                // The author's answers, read from the same ledger the verdict tool wrote
+                // into - which is why an answer about a line nobody flagged cannot count.
+                const report = recheckFindings(open, scope, findings.verdictMap(conversationId))
+                const owed = report.findings.filter((row) => !row.answered && row.severity === "blocker")
+                /*
+                 * The budget is tested here, where asking is decided, and the router only
+                 * reads the flag back. Having both places decide is what let the first nag
+                 * cancel itself out in an earlier draft of this file.
+                 */
+                const nagging = owed.length > 0 && _state.verdictPrompts < VERDICT_PROMPT_LIMIT
 
-                // The list was taken, not re-published: one delivered list gets exactly
-                // one look. Re-queueing what is still visible would let a stubborn line
-                // drive round after round of re-reads instead of the author's next change
-                // earning a fresh review.
+                /*
+                 * A nag means nothing unless the answers get read back, so the owed items
+                 * are re-queued for exactly one more look - and only when we actually
+                 * asked. Re-queueing unconditionally is how one stubborn line would drive
+                 * round after round of re-reads; not re-queueing at all is how the gate
+                 * would ask a question it had already stopped listening for.
+                 */
+                if (nagging) {
+                  findings.publishOpen(
+                    conversationId,
+                    open.filter((entry) =>
+                      owed.some((row) => row.line === entry.finding.line && row.file === entry.finding.file),
+                    ),
+                  )
+                }
 
                 // The row is the visible half (see `AgentTaskRow` for the sibling that
                 // already works) and the message is the durable half: activity events are
@@ -473,7 +501,17 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                 // re-check's finding otherwise.
                 ;(config as { writer?: (chunk: unknown) => void }).writer?.({ type: "agent-review", ...report })
 
-                return { outstanding: report.still, message: new SystemMessage(renderRecheckReport(report)) }
+                return {
+                  owedBlockers: owed.length,
+                  nagging,
+                  // Still visible, or files changed after the last review: either one is
+                  // a reason the next round has work to do.
+                  worthAnotherLook: report.still > 0 || findings.pendingArtifacts(conversationId).length > 0,
+                  // The owed lines appear in the transcript either way: an unadjudicated
+                  // blocker being invisible would be the gate hiding its own weakest point.
+                  // What the nag adds is the instruction to answer.
+                  message: new SystemMessage(renderRecheckReport(report, owed, nagging)),
+                }
               },
             },
           }),

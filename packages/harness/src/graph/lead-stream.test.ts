@@ -203,9 +203,13 @@ describe("reviewActivityProgress", () => {
     still: 1,
     changed: 1,
     unreadable: 0,
+    adopted: 1,
+    rejected: 0,
+    unanswered: 1,
+    unansweredBlockers: 0,
     findings: [
-      { file: "src/a.ts", line: 2, severity: "blocker", bucket: "still", detail: "引用仍在：const re = /a.b/" },
-      { file: "src/a.ts", line: 3, severity: "warn", bucket: "changed", detail: "该行已变为：l3" },
+      { file: "src/a.ts", line: 2, severity: "blocker", bucket: "still", detail: "引用仍在：const re = /a.b/", answered: false },
+      { file: "src/a.ts", line: 3, severity: "warn", bucket: "changed", detail: "该行已变为：l3", answered: true },
     ],
   }
 
@@ -231,7 +235,11 @@ describe("reviewActivityProgress", () => {
   it("drops a drifted report instead of forwarding a row the renderer would have to guess about", () => {
     expect(reviewActivityProgress({ ...report, still: "1" })).toBeUndefined()
     expect(reviewActivityProgress({ ...report, findings: [] })).toBeUndefined()
-    expect(reviewActivityProgress({ ...report, findings: [{ file: "a", line: 1, severity: "blocker", bucket: "fixed", detail: "x" }] })).toBeUndefined()
+    expect(reviewActivityProgress({ ...report, findings: [{ file: "a", line: 1, severity: "blocker", bucket: "fixed", detail: "x", answered: false }] })).toBeUndefined()
+    // The verdict tallies are checked against the rows too: a row that both exists and is
+    // not counted anywhere is exactly the drift that would show "全部已表态" while it lies.
+    expect(reviewActivityProgress({ ...report, unanswered: 5 })).toBeUndefined()
+    expect(reviewActivityProgress({ ...report, unansweredBlockers: 2 })).toBeUndefined()
     expect(reviewActivityProgress(null)).toBeUndefined()
   })
 })

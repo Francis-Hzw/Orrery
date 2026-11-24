@@ -120,14 +120,23 @@ const SupervisorState = Annotation.Root({
   stall: Annotation<number>({ reducer: (_before, next) => next, default: () => 0 }),
 
   /**
-   * Findings the re-check could still see.
-   *
-   * One number, not a budget: each delivered list is re-checked exactly once, because the
-   * re-check drains it. Giving this its own counter looked tidy and quietly broke the
-   * second review round - the budget would end the run before the team got to look at the
-   * author's changes again - so the review ceiling bounds the whole gate instead.
+   * Times the gate asked for owed verdicts. Bounded and deliberately non-blocking: after
+   * the budget the run ships with the unanswered count in the transcript. Refusing to
+   * answer at all is worse for the user than an answer that carries an unfinished review,
+   * and a gate that can starve the conversation is a gate nobody will turn on.
    */
-  recheckOutstanding: Annotation<number>({ reducer: (_before, next) => next, default: () => 0 }),
+  verdictPrompts: Annotation<number>({ reducer: (before, next) => (next ?? 0) + (before ?? 0), default: () => 0 }),
+
+  /**
+   * Whether the last re-check asked. A flag rather than a number the router compares,
+   * because an earlier draft had the node increment `verdictPrompts` and the router then
+   * test `verdictPrompts < LIMIT` - so the first nag cancelled itself out before the
+   * author ever got the turn. One place decides, the other reads.
+   */
+  recheckNagged: Annotation<number>({ reducer: (_before, next) => next, default: () => 0 }),
+
+  /** Whether the last re-check left a reason to keep the loop open. */
+  recheckContinue: Annotation<number>({ reducer: (_before, next) => next, default: () => 0 }),
 
   /**
    * Findings already put in front of the lead, keyed by file/line/claim. "New" is what
@@ -198,11 +207,19 @@ export interface ReviewDeps {
   stallLimit?: number
 }
 
-/** What a re-check leaves behind: a message for the transcript, and a count. */
+/** What a re-check leaves behind: a message for the transcript, and the nag decision. */
 export interface RecheckOutcome {
   message?: BaseMessage
-  /** Findings the harness could still see. Not "unfixed" - see `recheckFindings`. */
-  outstanding: number
+  /** `blocker` findings the author never adjudicated. */
+  owedBlockers: number
+  /** True when this re-check asked the author to answer them, budget permitting. */
+  nagging: boolean
+  /**
+   * True when the re-check left a reason to continue: a line still visible, or files the
+   * author changed after the last review. Without the second half a fix that introduced a
+   * new problem would ship unreviewed, which is the one outcome the gate must not produce.
+   */
+  worthAnotherLook: boolean
 }
 
 /**
@@ -275,14 +292,23 @@ export function routeAfterRefusal(state: Pick<SupervisorState, "refusals">, maxR
 /**
  * Whether the run continues after a re-check.
  *
- * Nothing left visible → deliver: the machine can no longer see a problem, and asking the
- * author for another paragraph about it would be the review equivalent of a rubber stamp.
- * Still visible → one more turn, because a line the harness can quote back is the most
- * concrete instruction the lead can be given. Bounded from above by the review ceiling,
- * since the re-check drains its list and cannot fire twice on the same findings.
+ * One question, one answer: did the gate just ask the author for owed verdicts? If so it
+ * gets exactly one more turn, and the second re-check settles what it said. Otherwise the
+ * run ships.
+ *
+ * An earlier version also routed on "a line the harness can still see", which sounds right
+ * and is not: the author had already been told about that line, and a turn bought with
+ * nobody owing anything is a turn spent producing the same paragraph again. Visibility is
+ * reported; obligation is what defers delivery.
  */
-export function routeAfterRecheck(state: Pick<SupervisorState, "recheckOutstanding">): "lead" | "end" {
-  return state.recheckOutstanding > 0 ? "lead" : "end"
+export function routeAfterRecheck(
+  state: Pick<SupervisorState, "recheckNagged" | "recheckContinue" | "reviewRounds">,
+  maxRounds: number,
+): "lead" | "end" {
+  if (state.recheckNagged === 1) return "lead"
+  if (state.reviewRounds < maxRounds && state.recheckContinue === 1) return "lead"
+
+  return "end"
 }
 
 /** Why a delegation was refused, worded for the model that has to act on it. */
@@ -320,7 +346,11 @@ export function buildSupervisor(deps: SupervisorDeps) {
       const outcome = await review.recheck(state, config)
 
       return {
-        recheckOutstanding: outcome.outstanding,
+        recheckNagged: outcome.nagging ? 1 : 0,
+        recheckContinue: outcome.worthAnotherLook ? 1 : 0,
+        // Spent only by a nag that actually happened, so a re-check that owed nothing
+        // cannot consume the budget by existing.
+        ...(outcome.nagging ? { verdictPrompts: 1 } : {}),
         ...(outcome.message === undefined ? {} : { messages: [outcome.message] }),
       }
     })
@@ -395,7 +425,7 @@ export function buildSupervisor(deps: SupervisorDeps) {
       recheck: "recheck",
     })
     .addEdge("expert", "lead")
-    .addConditionalEdges("recheck", (state: SupervisorState) => routeAfterRecheck(state), {
+    .addConditionalEdges("recheck", (state: SupervisorState) => routeAfterRecheck(state, maxRounds), {
       // The author's turn after a report is the point of the report: the lines it names
       // are the ones the harness will look at again.
       lead: "lead",

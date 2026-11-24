@@ -137,18 +137,23 @@ export function findingKey(finding: Finding): string {
 export function recheckFindings(
   delivered: readonly CheckedFinding[],
   options: FindingCheckOptions,
+  verdicts: ReadonlyMap<string, "adopt" | "reject"> = new Map(),
 ): ReviewActivityContent {
   const rows: ReviewFinding[] = delivered.slice(0, MAX_FINDINGS_PER_ROUND).map((entry) => {
     const finding = entry.finding
     const containment = checkContainment(finding.file, options.workspaceRoots, options.cwd)
+    const address = `${containment.resolved}:${finding.line}`
+    // The verdict question is asked of the *address*, because that is what both sides can
+    // name: the reviewer wrote a file and a line, the author answers a file and a line.
+    const answered = containment.inside ? verdicts.has(address) : false
 
     if (!containment.inside) {
-      return { file: finding.file, line: finding.line, severity: finding.severity, bucket: "unreadable", detail: "解析后已不在工作区内" }
+      return { file: finding.file, line: finding.line, severity: finding.severity, bucket: "unreadable", detail: "解析后已不在工作区内", answered }
     }
 
     const read = readLine(containment.resolved, finding.line)
     if ("error" in read) {
-      return { file: finding.file, line: finding.line, severity: finding.severity, bucket: "unreadable", detail: read.error }
+      return { file: finding.file, line: finding.line, severity: finding.severity, bucket: "unreadable", detail: read.error, answered }
     }
 
     if (finding.line > read.totalLines) {
@@ -158,6 +163,7 @@ export function recheckFindings(
         severity: finding.severity,
         bucket: "changed",
         detail: `行号已超出（现在 ${read.totalLines} 行）`,
+        answered,
       }
     }
 
@@ -170,6 +176,7 @@ export function recheckFindings(
         // Quote it back: a row that says "still there" without the line asks the reader
         // to trust the check rather than look at it.
         detail: `引用仍在：${read.text.replace(/\r$/, "").trim().slice(0, 80)}`,
+        answered,
       }
     }
 
@@ -179,10 +186,12 @@ export function recheckFindings(
       severity: finding.severity,
       bucket: "changed",
       detail: `该行已变为：${read.text.replace(/\r$/, "").trim().slice(0, 60) || "空行"}`,
+      answered,
     }
   })
 
   const countOf = (bucket: ReviewFinding["bucket"]) => rows.filter((row) => row.bucket === bucket).length
+  const unansweredRows = rows.filter((row) => !row.answered)
 
   return {
     round: 1,
@@ -190,6 +199,15 @@ export function recheckFindings(
     still: countOf("still"),
     changed: countOf("changed"),
     unreadable: countOf("unreadable"),
+    // The verdict side of the same list. `adopted`/`rejected` are read off the map rather
+    // than off the rows, because an author may well answer a finding whose line has since
+    // moved - the adjudication happened and deserves its tally.
+    adopted: [...verdicts.values()].filter((verdict) => verdict === "adopt").length,
+    rejected: [...verdicts.values()].filter((verdict) => verdict === "reject").length,
+    unanswered: unansweredRows.length,
+    // The only number in this payload that drives behaviour: a `warn` nobody answered is
+    // the author's choice, a `blocker` nobody answered is the review going unwitnessed.
+    unansweredBlockers: unansweredRows.filter((row) => row.severity === "blocker").length,
     // Still-present first: it is the row a reader has to act on, and a list ordered by
     // file would bury it among the ones this check can say nothing about.
     findings: [...rows.filter((row) => row.bucket === "still"), ...rows.filter((row) => row.bucket !== "still")],
@@ -203,18 +221,47 @@ export function recheckFindings(
  * transcript is the difference between what was measured and what is merely no longer
  * visible to the measurement.
  */
-export function renderRecheckReport(report: ReviewActivityContent): string {
+export function renderRecheckReport(
+  report: ReviewActivityContent,
+  owed: readonly ReviewFinding[] = [],
+  nagging = false,
+): string {
   const lines = [
     "【交付闸门 · 复核】作者改动之后，harness 重新读了这些行。",
     `仍然成立 ${report.still} 条；引用行已改动（机器无法判断问题是否解决）${report.changed} 条；读不到 ${report.unreadable} 条。`,
+    `作者表态：采纳 ${report.adopted} 条 · 驳回 ${report.rejected} 条 · 未表态 ${report.unanswered} 条。`,
   ]
 
   for (const row of report.findings.filter((entry) => entry.bucket === "still")) {
     lines.push(`- 仍然成立：${row.file}:${row.line}（${row.severity}）${row.detail}`)
   }
 
+  // Only blockers are chased, and only once: a `nit` nobody answered is a choice the
+  // author is allowed to make silently, while an unaddressed blocker shipped without a
+  // word is the case where the review would have been theatre.
+  if (owed.length > 0) {
+    lines.push("", nagging
+      ? "以下 blocker 你还没有表态。调用 respond_findings 逐条给出 采纳/驳回 + 理由；不表态也能交付，但会照原样记在交付里。"
+      : "以下 blocker 至今没有表态，已照原样记入交付。")
+    for (const row of owed) lines.push(`- 未表态：${row.file}:${row.line} ${row.detail}`)
+  }
 
   return lines.join("\n")
+}
+
+/**
+ * The address a finding is identified by, resolved the way the gates resolve a path.
+ *
+ * Both the gate (marking what it delivered) and the author (answering it) go through this
+ * one function, so "the same finding" means the same resolved file and line rather than
+ * whatever spelling each side happened to use - `src/a.ts` and the absolute path are one
+ * address, and a path that escapes the workspace is refused here exactly as it is when a
+ * write is judged.
+ */
+export function findingAddress(file: string, line: number, options: FindingCheckOptions): string {
+  const resolved = checkContainment(file, options.workspaceRoots, options.cwd).resolved
+
+  return `${resolved}:${line}`
 }
 
 /**

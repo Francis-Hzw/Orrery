@@ -95,6 +95,71 @@ export class FindingsLedger {
     return found
   }
 
+  /**
+   * Addresses the gate delivered and the author has not adjudicated yet.
+   *
+   * Addressed as `resolved-path:line`, and only ever populated by the gate with findings
+   * it actually checked. That is what makes an author's verdict mean something: a verdict
+   * about a line nobody flagged is not a review, it is the author picking an easier
+   * question, so `claim` refuses it instead of counting it.
+   */
+  private readonly owed = new Map<string, Set<string>>()
+  private readonly verdicts = new Map<string, Map<string, "adopt" | "reject">>()
+
+  markDelivered(conversationId: string, addresses: readonly string[]): void {
+    if (conversationId.length === 0) return
+    this.owed.set(conversationId, new Set(addresses))
+  }
+
+  owedAddresses(conversationId: string): string[] {
+    return [...(this.owed.get(conversationId) ?? [])]
+  }
+
+  /**
+   * Record the author's verdicts against the open list.
+   *
+   * Returns what did not match instead of failing: the author is a model, and a model that
+   * mistypes a path should get told which one it missed rather than have its whole answer
+   * dropped. Matched addresses leave the open list and cannot be answered twice.
+   */
+  claim(
+    conversationId: string,
+    verdicts: ReadonlyArray<{ address: string; verdict: "adopt" | "reject" }>,
+  ): { matched: number; unmatched: string[] } {
+    const open = this.owed.get(conversationId)
+    const recorded = this.verdicts.get(conversationId) ?? new Map<string, "adopt" | "reject">()
+    let matched = 0
+    const unmatched: string[] = []
+
+    for (const entry of verdicts) {
+      if (open === undefined || !open.has(entry.address)) {
+        unmatched.push(entry.address)
+        continue
+      }
+      open.delete(entry.address)
+      recorded.set(entry.address, entry.verdict)
+      matched += 1
+    }
+
+    this.verdicts.set(conversationId, recorded)
+
+    return { matched, unmatched }
+  }
+
+  verdictTally(conversationId: string): { adopted: number; rejected: number } {
+    const recorded = [...(this.verdicts.get(conversationId)?.values() ?? [])]
+
+    return {
+      adopted: recorded.filter((verdict) => verdict === "adopt").length,
+      rejected: recorded.filter((verdict) => verdict === "reject").length,
+    }
+  }
+
+  /** The author's answers, by finding address - what the re-check reads to tally. */
+  verdictMap(conversationId: string): ReadonlyMap<string, "adopt" | "reject"> {
+    return this.verdicts.get(conversationId) ?? new Map<string, "adopt" | "reject">()
+  }
+
   publish(conversationId: string, round: FindingsRound): void {
     if (conversationId.length === 0) return
     this.rounds.set(conversationId, { ...round, verified: [...round.verified] })

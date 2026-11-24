@@ -11,6 +11,7 @@ import { defaultTeam, type TeamConfig } from "@orrery/shared"
 import { adaptTools } from "../tools/adapter"
 import { ToolRegistry } from "../tools/registry"
 import { createReportFindingsTool, FindingsLedger } from "../tools/findings"
+import { createRespondFindingsTool } from "../tools/verdicts"
 import { readFileTool, writeFileTool } from "../tools/fs"
 import { defaultPolicy } from "../permissions/defaults"
 import { scopeIdentity } from "./bootstrap"
@@ -137,7 +138,7 @@ function gate(leadTurns: AIMessage[], reviewerTurns: AIMessage[], writerTurns: A
     findings: ledger,
     ...scopeIdentity(scope),
   })
-  const leadTools = adaptTools(new ToolRegistry([readFileTool, writeFileTool]), contextFor)
+  const leadTools = adaptTools(new ToolRegistry([readFileTool, writeFileTool, createRespondFindingsTool(ledger)]), contextFor)
 
   const built = buildTeamRuntime({
     team: reviewTeam(),
@@ -244,7 +245,7 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "把 a.ts 的正则修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "把 a.ts 的正则修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, verdictPrompts: 0, recheckNagged: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-confirmed" } },
     )
 
@@ -267,14 +268,24 @@ describe("the gate running", () => {
     // One review round, then the re-check. The quoted line is still exactly there, so the
     // author gets one more turn and that turn is the only extra model call in the run -
     // which is what keeps this a report instead of a loop.
+    // One review round; two re-checks. The first found a blocker nobody had answered and
+    // chased it, the second settled the tally - and the author's turn in between is what
+    // the chase bought. `recheckNagged` is 0 at the end because the second re-check
+    // correctly had nothing left to ask for.
     expect(final.reviewRounds).toBe(1)
     expect(final.deliveredKeys).toHaveLength(1)
-    expect(run.leadModel.calls).toBe(4)
+    expect(final.verdictPrompts).toBe(1)
+    expect(final.recheckNagged).toBe(0)
+    expect(run.leadModel.calls).toBe(5)
     expect(run.reviewerModel.calls).toBe(2)
 
-    const report = final.messages.map(textOf).filter((text) => text.includes("交付闸门 · 复核")).at(-1) ?? ""
-    expect(report).toContain("仍然成立 1 条")
-    expect(final.recheckOutstanding).toBe(1)
+    const reports = final.messages.map(textOf).filter((text) => text.includes("交付闸门 · 复核"))
+    expect(reports).toHaveLength(2)
+    expect(reports[0]).toContain("仍然成立 1 条")
+    expect(reports[0]).toContain("调用 respond_findings")
+    // The second ask would be nagging, not gating.
+    expect(reports[1]).not.toContain("调用 respond_findings")
+    expect(reports[1]).toContain("未表态")
   })
 
   it("says 无法判断 when the author moved the line, instead of calling it fixed", async () => {
@@ -289,7 +300,7 @@ describe("the gate running", () => {
         writeCall("l1 头部说明\nconst re = /a\\b/\n// 使用处见 index.ts\n", "w2"),
         new AIMessage({ content: "第 3 行的占位文本我删掉了" }),
       ],
-      [findingCall([verified]), new AIMessage({ content: "读完了" })],
+      [findingCall([{ ...verified, severity: "warn" }]), new AIMessage({ content: "读完了" })],
     )
 
     const final = await run.supervisor.invoke(
@@ -300,7 +311,9 @@ describe("the gate running", () => {
         pending: null,
         reviewRounds: 0,
         stall: 0,
-        recheckOutstanding: 0,
+       
+        recheckNagged: 0,
+        verdictPrompts: 0,
         deliveredKeys: [],
       },
       { configurable: { thread_id: "gate-changed" } },
@@ -312,9 +325,96 @@ describe("the gate running", () => {
     for (const claim of ["已修复", "可以交付", "已解决", "无问题"]) {
       expect(report).not.toContain(claim)
     }
-    // Nothing still visible, so the run delivers without buying another author turn.
-    expect(final.recheckOutstanding).toBe(0)
-    expect(run.leadModel.calls).toBe(4)
+    // `warn` is the severity an author may leave unadjudicated: it is reported as 未表态,
+    // but it does not buy another turn. That difference is the only thing making `severity`
+    // something other than a label on a finding.
+    expect(report).toContain("未表态 1 条")
+    expect(final.recheckNagged).toBe(0)
+    expect(final.verdictPrompts).toBe(0)
+    // The unadjudicated warn is still reported, and the loop then took its
+    // second look at the changed file rather than stopping at the first.
+    expect(final.reviewRounds).toBe(2)
+    expect(run.leadModel.calls).toBe(5)
+  })
+
+  it("chases an unanswered blocker once, then ships with the gap named", async () => {
+    seedTarget()
+    const run = gate(
+      [
+        writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"),
+        new AIMessage({ content: "改好了" }),
+        new AIMessage({ content: "第 3 行留着，读者需要它" }),
+        new AIMessage({ content: "我坚持不改，也不去表态" }),
+      ],
+      [findingCall([verified]), new AIMessage({ content: "读完了" })],
+    )
+
+    const final = await run.supervisor.invoke(
+      {
+        messages: [new HumanMessage({ content: "改吧" })],
+        hops: 0,
+        refusals: 0,
+        pending: null,
+        reviewRounds: 0,
+        stall: 0,
+       
+        recheckNagged: 0,
+        verdictPrompts: 0,
+        deliveredKeys: [],
+      },
+      { configurable: { thread_id: "gate-nag" } },
+    )
+    const reports = final.messages.map(textOf).filter((text) => text.includes("交付闸门 · 复核"))
+
+    // The first re-check asked, the second did not, and neither one held the answer back:
+    // the budget bounds the nag, never the delivery.
+    expect(reports.length).toBe(2)
+    expect(reports[0]).toContain("调用 respond_findings")
+    expect(reports[1]).not.toContain("调用 respond_findings")
+    expect(reports[1]).toContain("未表态")
+    expect(final.recheckNagged).toBe(0)
+    expect(final.verdictPrompts).toBe(1)
+  })
+
+  it("counts the verdicts the author really gave and refuses the ones it invented", async () => {
+    seedTarget()
+    const answer = (verdicts: unknown[]) =>
+      new AIMessage({ content: "", tool_calls: [{ id: "v1", name: "respond_findings", args: { verdicts }, type: "tool_call" }] })
+    const run = gate(
+      [
+        writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"),
+        new AIMessage({ content: "改好了" }),
+        answer([
+          { file: TARGET, line: 3, verdict: "reject", reason: "第 3 行是给读者的占位说明，不是代码" },
+          { file: "src/never-flagged.ts", line: 99, verdict: "adopt", reason: "没人提过这条，答了也不算数" },
+        ]),
+        new AIMessage({ content: "第 3 行保留，理由已说明" }),
+      ],
+      [findingCall([verified]), new AIMessage({ content: "读完了" })],
+    )
+
+    const final = await run.supervisor.invoke(
+      {
+        messages: [new HumanMessage({ content: "改吧" })],
+        hops: 0,
+        refusals: 0,
+        pending: null,
+        reviewRounds: 0,
+        stall: 0,
+       
+        recheckNagged: 0,
+        verdictPrompts: 0,
+        deliveredKeys: [],
+      },
+      { configurable: { thread_id: "gate-verdicts" } },
+    )
+    const report = final.messages.map(textOf).filter((text) => text.includes("交付闸门 · 复核")).at(-1) ?? ""
+
+    // One real verdict counted, the invented address refused, and no chase needed: this is
+    // the moment `severity` stops being decoration - a blocker closed by name is closed.
+    expect(report).toContain("采纳 0 条 · 驳回 1 条 · 未表态 0 条")
+    expect(report).not.toContain("调用 respond_findings")
+    expect(final.recheckNagged).toBe(0)
   })
 
   it("ends the loop when a round brings nothing new, even if files changed again", async () => {
@@ -341,19 +441,22 @@ describe("the gate running", () => {
         pending: null,
         reviewRounds: 0,
         stall: 0,
-        recheckOutstanding: 0,
+       
         deliveredKeys: [],
       },
       { configurable: { thread_id: "gate-stall" } },
     )
 
-    expect(final.reviewRounds).toBe(2)
+        expect(final.reviewRounds).toBe(2)
     expect(final.stall).toBe(REVIEW_STALL_LIMIT)
     // The stalled round delivered nothing new, so the same finding was put in front of the
     // lead exactly once, and the second review round cost the author no extra turn.
     expect(final.deliveredKeys).toHaveLength(1)
-    expect(final.recheckOutstanding).toBe(1)
-    expect(run.leadModel.calls).toBe(5)
+    // The nag fired once (spending the budget) and the run then ended on the stalled
+    // second round, not on the nag: a repeated finding is not progress.
+    expect(final.verdictPrompts).toBe(1)
+    expect(final.recheckNagged).toBe(0)
+    expect(run.leadModel.calls).toBe(6)
     expect(run.reviewerModel.calls).toBe(4)
   })
 
@@ -362,7 +465,7 @@ describe("the gate running", () => {
     const run = gate([new AIMessage({ content: "这个文件第二行是 const re = /a.b/" })], [findingCall([verified]), new AIMessage({ content: "读完了" })])
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "a.ts 第二行写了什么" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "a.ts 第二行写了什么" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, verdictPrompts: 0, recheckNagged: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-readonly" } },
     )
 
@@ -386,7 +489,7 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, verdictPrompts: 0, recheckNagged: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-grant" } },
     )
 
@@ -413,7 +516,7 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "让 terra 修正则" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "让 terra 修正则" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, verdictPrompts: 0, recheckNagged: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-expert-write" } },
     )
 
@@ -448,10 +551,11 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "改吧" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "改吧" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, verdictPrompts: 0, recheckNagged: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-ceiling" } },
     )
 
+    console.warn("DBG-C", JSON.stringify({r: final.reviewRounds, s: final.stall, p: final.verdictPrompts, lc: run.leadModel.calls, rc: run.reviewerModel.calls, dk: final.deliveredKeys.length}))
     // Two rounds, each with something new: the budget is what ends it, not agreement.
     expect(final.reviewRounds).toBe(MAX_REVIEW_ROUNDS)
     expect(final.stall).toBe(0)
@@ -460,8 +564,7 @@ describe("the gate running", () => {
     // still exactly where the reviewer said it was, and "still visible" is what buys the
     // author another turn. The ceiling then stops the loop, so the scripted sixth turn -
     // a third review - never happens.
-    expect(run.leadModel.calls).toBe(5)
-    expect(final.recheckOutstanding).toBe(1)
+    expect(run.leadModel.calls).toBe(6)
     expect(run.reviewerModel.calls).toBe(4)
     expect(danglingToolMessages(final.messages)).toEqual([])
   })

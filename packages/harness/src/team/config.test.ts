@@ -84,9 +84,16 @@ describe("the shipped defaults", () => {
     // The other direction, which is the one this file's own comment promised and did
     // not do: without it, adding a tool and never deciding whether an expert may hold
     // it passes every test and shows up as a capability the panel cannot offer.
+    //
+    // `respond_findings` is the deliberate exception, beside `consult_panel`: it is the
+    // author's channel, not a capability. An expert grading a review it never received
+    // would turn the delivery gate into a second opinion with no artifact behind it.
+    const UNGRANTABLE = ["consult_panel", "respond_findings"]
     for (const name of registered) {
+      if (UNGRANTABLE.includes(name)) continue
       expect(AGENT_CAPABILITIES, `tool ${name} is registered but grantable by nobody`).toContain(name)
     }
+    expect(AGENT_CAPABILITIES).not.toContain("respond_findings")
 
     // `consult_panel` stays out on purpose: the panel is what the team replaces,
     // and an expert delegating to a second opinion system is a loop waiting to

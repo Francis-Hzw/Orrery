@@ -21,11 +21,20 @@ export function ReviewRow({ content }: { content: ReviewActivityContent }): Reac
       <span className="review-row-counts">
         仍然成立 {content.still} · 行已改动 {content.changed} · 读不到 {content.unreadable}
       </span>
+      {/*
+        The author's side of the same list, next to the machine's: "3 条仍然成立" and
+        "1 条已驳回" is a different situation from "3 条无人表态", and collapsing them would
+        hide exactly the case the gate exists to surface.
+      */}
+      <span className="review-row-verdicts">
+        采纳 {content.adopted} · 驳回 {content.rejected} · 未表态 {content.unanswered}
+      </span>
       {visible.length > 0 ? (
         <ul className="review-row-list">
           {visible.map((finding) => (
             <li key={`${finding.file}:${finding.line}`}>
               {finding.file}:{finding.line} · {finding.detail}
+              {finding.answered ? "" : " · 未表态"}
             </li>
           ))}
         </ul>

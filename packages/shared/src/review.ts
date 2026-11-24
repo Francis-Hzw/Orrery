@@ -53,6 +53,29 @@ export const checkedFindingSchema = z.object({
   reason: z.string(),
 })
 
+/** What the author can say about a finding: it acted, or it refused, with a reason. */
+export const FINDING_VERDICTS = ["adopt", "reject"] as const
+
+/**
+ * One author verdict.
+ *
+ * `file` and `line` are the finding's address, and they have to match something the gate
+ * actually delivered - a verdict against a line nobody flagged is the author answering a
+ * question that was not asked, so it is recorded as unmatched rather than counting.
+ */
+export const findingVerdictSchema = z.object({
+  file: z.string().min(1).max(500),
+  line: z.number().int().min(1),
+  verdict: z.enum(FINDING_VERDICTS),
+  /** Why. Required even for `adopt`, because "I agree" without a cause is not review. */
+  reason: z.string().min(1).max(300),
+})
+
+export type FindingVerdict = z.infer<typeof findingVerdictSchema>
+
+/** How many times the gate may ask for the owed verdicts before it ships anyway. */
+export const VERDICT_PROMPT_LIMIT = 1
+
 /**
  * A round's ceiling on findings. A reviewer that returns sixty items is not reviewing, it
  * is generating a bill - and the stall counter S5 needs only works if a round is bounded.
@@ -83,6 +106,12 @@ export const reviewFindingSchema = z.object({
   /** Short for a row, not a report: the claim itself stays in the delivered findings. */
   detail: z.string().min(1).max(160),
   /**
+   * Whether the author adjudicated this one. Shown per row rather than only as a count:
+   * a still-visible line that was explicitly rejected is a decision, and a still-visible
+   * line nobody answered is the thing the reader should push on.
+   */
+  answered: z.boolean(),
+  /**
    * `still` - the quoted text is still exactly there, so the machine still sees the
    * problem. `changed` - the line no longer matches the quote, which is *not* the same as
    * fixed: it means this check can no longer tell. `unreadable` - the file is gone, is not
@@ -99,6 +128,20 @@ export const reviewActivityContentSchema = z
     still: z.number().int().nonnegative(),
     changed: z.number().int().nonnegative(),
     unreadable: z.number().int().nonnegative(),
+    /**
+     * What the author said about each delivered finding.
+     *
+     * `unanswered` is the number that makes `severity` mean something: a `blocker` nobody
+     * adjudicated is reported as such, and it is the only kind of finding allowed to buy
+     * one more author turn. It is never a reason to withhold the answer - the run ships
+     * with the count visible, because "no delivery until you explain yourself" trades a
+     * soft review for no answer at all, which is the worse of the two.
+     */
+    adopted: z.number().int().nonnegative(),
+    rejected: z.number().int().nonnegative(),
+    unanswered: z.number().int().nonnegative(),
+    /** `blocker` findings still without a verdict, after the prompt budget. */
+    unansweredBlockers: z.number().int().nonnegative(),
     /** Capped at `MAX_FINDINGS_PER_ROUND`, newest first, for the row to show. */
     findings: z.array(reviewFindingSchema).max(MAX_FINDINGS_PER_ROUND),
   })
@@ -108,7 +151,9 @@ export const reviewActivityContentSchema = z
   .refine(
     (value) =>
       value.findings.length === Math.min(value.checked, MAX_FINDINGS_PER_ROUND) &&
-      value.still + value.changed + value.unreadable === value.findings.length,
+      value.still + value.changed + value.unreadable === value.findings.length &&
+      value.adopted + value.rejected + value.unanswered === value.findings.length &&
+      value.unansweredBlockers <= value.unanswered,
     { message: "counts do not match the findings list" },
   )
 

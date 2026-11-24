@@ -120,6 +120,16 @@ const SupervisorState = Annotation.Root({
   stall: Annotation<number>({ reducer: (_before, next) => next, default: () => 0 }),
 
   /**
+   * Findings the re-check could still see.
+   *
+   * One number, not a budget: each delivered list is re-checked exactly once, because the
+   * re-check drains it. Giving this its own counter looked tidy and quietly broke the
+   * second review round - the budget would end the run before the team got to look at the
+   * author's changes again - so the review ceiling bounds the whole gate instead.
+   */
+  recheckOutstanding: Annotation<number>({ reducer: (_before, next) => next, default: () => 0 }),
+
+  /**
    * Findings already put in front of the lead, keyed by file/line/claim. "New" is what
    * the stall counter needs, and without a durable set a second round that repeats the
    * first would look like progress and buy another round forever.
@@ -151,6 +161,7 @@ export interface SupervisorDeps {
 /** A ceiling of its own, in code: a gate the team can dial to zero is not a gate. */
 export const MAX_REVIEW_ROUNDS = 2
 export const REVIEW_STALL_LIMIT = 1
+/** How many times the harness may look again before it delivers what it saw. */
 
 export interface ReviewOutcome {
   /** Verified findings this round that had not already been delivered. */
@@ -175,8 +186,23 @@ export interface ReviewDeps {
   /** Whether there is anything to review at all. A read-only turn must not cost a call. */
   ready: (state: SupervisorState, config: RunnableConfig) => boolean
   run: (state: SupervisorState, config: RunnableConfig, round: number) => Promise<ReviewOutcome>
+  /**
+   * The post-author look, which asks no model anything: it re-reads the lines the
+   * reviewer quoted and reports what is still there. Called instead of `run` when the
+   * author has already had its turn on a delivered list.
+   */
+  recheck: (state: SupervisorState, config: RunnableConfig) => Promise<RecheckOutcome>
+  /** Findings delivered and not yet re-checked - the author has to get its turn first. */
+  hasOpen: (state: SupervisorState, config: RunnableConfig) => boolean
   maxRounds?: number
   stallLimit?: number
+}
+
+/** What a re-check leaves behind: a message for the transcript, and a count. */
+export interface RecheckOutcome {
+  message?: BaseMessage
+  /** Findings the harness could still see. Not "unfixed" - see `recheckFindings`. */
+  outstanding: number
 }
 
 /**
@@ -197,10 +223,19 @@ export function routeAfterLead(
   state: Pick<SupervisorState, "pending" | "hops">,
   known: readonly string[],
   maxHops: number,
-  gate: { reviewReady: boolean; roundsLeft: boolean } = { reviewReady: false, roundsLeft: false },
-): "answer" | "refuse" | "expert" | "review" {
+  gate: { reviewReady: boolean; roundsLeft: boolean; recheckPending: boolean } = {
+    reviewReady: false,
+    roundsLeft: false,
+    recheckPending: false,
+  },
+): "answer" | "refuse" | "expert" | "review" | "recheck" {
   const pending = state.pending
   if (pending === null || pending.agentId.length === 0) {
+    // The re-check goes first when the author has just had its turn on a delivered list:
+    // that is the one moment its answer can be compared against the files, and sending
+    // the run to another review round instead would ask the reviewer about code the
+    // author had already changed but never verified.
+    if (gate.recheckPending) return "recheck"
     return gate.reviewReady && gate.roundsLeft ? "review" : "answer"
   }
   if (!known.includes(pending.agentId)) return "refuse"
@@ -237,6 +272,19 @@ export function routeAfterRefusal(state: Pick<SupervisorState, "refusals">, maxR
   return state.refusals >= maxRefusals ? "end" : "lead"
 }
 
+/**
+ * Whether the run continues after a re-check.
+ *
+ * Nothing left visible → deliver: the machine can no longer see a problem, and asking the
+ * author for another paragraph about it would be the review equivalent of a rubber stamp.
+ * Still visible → one more turn, because a line the harness can quote back is the most
+ * concrete instruction the lead can be given. Bounded from above by the review ceiling,
+ * since the re-check drains its list and cannot fire twice on the same findings.
+ */
+export function routeAfterRecheck(state: Pick<SupervisorState, "recheckOutstanding">): "lead" | "end" {
+  return state.recheckOutstanding > 0 ? "lead" : "end"
+}
+
 /** Why a delegation was refused, worded for the model that has to act on it. */
 export function refusalText(
   pending: HopRequest | null,
@@ -262,6 +310,20 @@ export function buildSupervisor(deps: SupervisorDeps) {
 
   return new StateGraph(SupervisorState)
     .addNode("lead", async (state: SupervisorState, config: RunnableConfig) => deps.lead(state, config))
+    .addNode("recheck", async (state: SupervisorState, config: RunnableConfig) => {
+      // No model is called here. The point of this node is that the claim it produces is
+      // one the harness can make by itself: it re-reads lines, it does not ask anyone what
+      // they think of them.
+      const review = deps.review
+      if (review === undefined) return {}
+
+      const outcome = await review.recheck(state, config)
+
+      return {
+        recheckOutstanding: outcome.outstanding,
+        ...(outcome.message === undefined ? {} : { messages: [outcome.message] }),
+      }
+    })
     .addNode("review", async (state: SupervisorState, config: RunnableConfig) => {
       // Only reachable when a gate was supplied; the graph is built with the node either
       // way, because a conditional edge to a node that does not exist compiles and then
@@ -324,13 +386,21 @@ export function buildSupervisor(deps: SupervisorDeps) {
     .addConditionalEdges("lead", (state: SupervisorState, config: RunnableConfig) => routeAfterLead(state, expertIds, maxHops, {
       reviewReady: deps.review !== undefined && deps.review.ready(state, config),
       roundsLeft: state.reviewRounds < maxRounds && state.stall < stallLimit,
+      recheckPending: deps.review !== undefined && deps.review.hasOpen(state, config),
     }), {
       answer: END,
       refuse: "refuse",
       expert: "expert",
       review: "review",
+      recheck: "recheck",
     })
     .addEdge("expert", "lead")
+    .addConditionalEdges("recheck", (state: SupervisorState) => routeAfterRecheck(state), {
+      // The author's turn after a report is the point of the report: the lines it names
+      // are the ones the harness will look at again.
+      lead: "lead",
+      end: END,
+    })
     .addConditionalEdges("review", (state: SupervisorState) => routeAfterReview(state, maxRounds, stallLimit), {
       // Back to the lead with the findings in hand. The lead's next turn is the revision,
       // and the gate is what made it happen - not a message the user appears to have sent.

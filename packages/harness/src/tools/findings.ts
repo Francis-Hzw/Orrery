@@ -68,6 +68,33 @@ export class FindingsLedger {
     return found
   }
 
+  /**
+   * Findings delivered to the lead that nobody has re-checked yet.
+   *
+   * Kept in the ledger rather than in graph state so the gate's "is there anything open"
+   * question and the re-check's "what do I look at again" question read the same object -
+   * and so the supervisor does not have to know what a finding is. It survives the review
+   * round and is consumed by the re-check, which is what makes "the author had its turn"
+   * mean something: an open list that never emptied would keep the gate from delivering.
+   */
+  private readonly open = new Map<string, CheckedFinding[]>()
+
+  publishOpen(conversationId: string, findings: readonly CheckedFinding[]): void {
+    if (conversationId.length === 0) return
+    this.open.set(conversationId, [...findings])
+  }
+
+  peekOpen(conversationId: string): CheckedFinding[] {
+    return this.open.get(conversationId) ?? []
+  }
+
+  takeOpen(conversationId: string): CheckedFinding[] {
+    const found = this.open.get(conversationId) ?? []
+    this.open.delete(conversationId)
+
+    return found
+  }
+
   publish(conversationId: string, round: FindingsRound): void {
     if (conversationId.length === 0) return
     this.rounds.set(conversationId, { ...round, verified: [...round.verified] })

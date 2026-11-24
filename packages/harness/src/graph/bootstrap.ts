@@ -458,6 +458,9 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
                 toolRegistry: registry,
                 // The gate's ledger, the same object the reviewer's tool writes into.
                 findings,
+                // So the re-check resolves a path exactly the way the tools did: the same
+                // roots, the same cwd, and no line counted in a file nobody could write.
+                reviewRoots: { cwd, workspaceRoots: config.workspaceRoots },
                 // The same context factory, so an expert's tool call is guarded,
                 // approval-asked and ledger-published exactly like the lead's.
                 toolsFor: (subset) => adaptTools(subset, contextFor),

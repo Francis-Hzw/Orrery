@@ -6,7 +6,7 @@ import type { RunnableConfig } from "@langchain/core/runnables"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
-import { AGENT_TASK_ACTIVITY, MOA_BRANCH_ACTIVITY, agentTaskContentSchema, moaBranchContentSchema, type AgentTaskContent, type MoaBranchContent } from "@orrery/shared"
+import { AGENT_TASK_ACTIVITY, MOA_BRANCH_ACTIVITY, REVIEW_ACTIVITY, agentTaskContentSchema, moaBranchContentSchema, reviewActivityContentSchema, type AgentTaskContent, type MoaBranchContent, type ReviewActivityContent } from "@orrery/shared"
 import { buildTeamRuntime, type TeamRuntimeDeps } from "../team/runtime"
 import { DISTILLER_TAG } from "../context/distiller"
 import { applyContextView, type LeadContext } from "../context/view"
@@ -247,6 +247,19 @@ export function createLeadRuntime(deps: {
             activityType: AGENT_TASK_ACTIVITY,
             content: task,
           }
+          continue
+        }
+
+        const review = reviewActivityProgress(item.payload)
+        if (review !== undefined) {
+          yield {
+            kind: "activity",
+            // One row per re-check round: the counts are only meaningful against the
+            // round that delivered them, so a second round must not fold into the first.
+            messageId: `recheck-${review.round}`,
+            activityType: REVIEW_ACTIVITY,
+            content: review,
+          }
         }
         continue
       }
@@ -409,6 +422,23 @@ export function interpretStreamItem(yielded: unknown): StreamItem {
  */
 export function agentTaskProgress(chunk: unknown): AgentTaskContent | undefined {
   const parsed = agentTaskContentSchema.safeParse(unwrappedPayload(chunk))
+
+  return parsed.success ? parsed.data : undefined
+}
+
+/**
+ * The gate's re-check report, as written by the supervisor's recheck node.
+ *
+ * Matched on its `type` marker rather than only by schema: the hop row and this one can
+ * both be parsed as objects with numbers in them, and a re-check that rendered as a
+ * delegation row would hide the one number the user is being asked to look at.
+ */
+export function reviewActivityProgress(chunk: unknown): ReviewActivityContent | undefined {
+  const payload = unwrappedPayload(chunk) as Record<string, unknown> | null
+
+  if (payload === null || typeof payload !== "object" || payload.type !== "agent-review") return undefined
+
+  const parsed = reviewActivityContentSchema.safeParse(payload)
 
   return parsed.success ? parsed.data : undefined
 }

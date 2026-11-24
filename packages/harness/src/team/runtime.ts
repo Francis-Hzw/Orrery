@@ -12,7 +12,7 @@ import type { ExpertAgent, TeamConfig } from "@orrery/shared"
 import { buildLeadGraph, DELEGATE_TOOL, type LeadState } from "../graph/agentGraph"
 import { buildSupervisor, type ExpertRunner, type HopOutcome, type HopRequest, type SupervisorState } from "../graph/supervisor"
 import { expertRegistry, expertSystemPrompt, expertUserMessage } from "./experts"
-import { findingKey, renderFindingsForLead } from "./review"
+import { findingKey, recheckFindings, renderFindingsForLead, renderRecheckReport } from "./review"
 import type { FindingsLedger } from "../tools/findings"
 import { applyContextView, type LeadContext } from "../context/view"
 import { blocksText } from "../models/content"
@@ -83,6 +83,12 @@ export interface TeamRuntimeDeps {
    * ever wrote.
    */
   findings?: FindingsLedger
+  /**
+   * Where the gate looks when it re-reads a line: the same roots the tools resolve a path
+   * against, so a re-check cannot be pointed at a file the writer could not have touched.
+   * Supplied by the bootstrap, which is the only place that knows both.
+   */
+  reviewRoots?: { cwd: string; workspaceRoots: string[] }
   checkpointer: BaseCheckpointSaver
   maxHops?: number
 }
@@ -220,6 +226,7 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
   const reviewer = active.find((expert) => expert.triggers.beforeDelivery)
   // Captured once so the gate below cannot be built with a ledger that is absent by the time a round runs.
   const findings = deps.findings
+  const roots = deps.reviewRoots
 
   // The reviewer's exit is derived, not configured: a `beforeDelivery` row that cannot
   // report would make the gate a model call whose result nobody can read out of. It is
@@ -400,7 +407,7 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
       // The delivery gate. Absent unless a reviewer row is enabled *and* the ledger the
       // reviewer's tool writes into exists - a gate whose findings go nowhere would review
       // nothing while spending a call to say so.
-      ...(reviewer === undefined || findings === undefined
+      ...(reviewer === undefined || findings === undefined || roots === undefined
         ? {}
         : {
             review: {
@@ -423,12 +430,6 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                 }
 
                 /*
-                 * The reviewer's own answer is deliberately dropped. It closes a tool call
-                 * the lead never made - which is how a hop's result normally travels - and
-                 * a dangling ToolMessage is the malformed-request shape §S2b refuses. What
-                 * reaches the lead is the checked list, rendered from the ledger, below.
-                 */
-                /*
                  * The reviewer's answer is deliberately dropped. It closes a tool call
                  * the lead never made - which is how a hop's result normally travels - and
                  * a dangling ToolMessage is the malformed-request shape §S2b refuses. What
@@ -440,6 +441,11 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                 const already = new Set(state.deliveredKeys)
                 const fresh = reported.verified.filter((entry) => !already.has(findingKey(entry.finding)))
 
+                // Handed to the re-check, not kept as a receipt: the author's turn is what
+                // this list is waiting for, and if the run ends without one (rounds spent)
+                // the open list is dropped rather than delivered with a stale claim.
+                findings.publishOpen(conversationId, fresh)
+
                 return {
                   newFindings: fresh.length,
                   dropped: reported.dropped,
@@ -447,6 +453,27 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                   ...(fresh.length === 0 ? {} : { message: new SystemMessage(renderFindingsForLead(fresh, reported.dropped, reported.overflow)) }),
                   deliveredKeys: fresh.map((entry) => findingKey(entry.finding)),
                 }
+              },
+              hasOpen: (_state, config) => findings.peekOpen(conversationOf(config)).length > 0,
+              recheck: async (_state, config) => {
+                const conversationId = conversationOf(config)
+                const open = findings.takeOpen(conversationId)
+                if (open.length === 0) return { outstanding: 0 }
+
+                const report = recheckFindings(open, { cwd: roots.cwd, workspaceRoots: roots.workspaceRoots })
+
+                // The list was taken, not re-published: one delivered list gets exactly
+                // one look. Re-queueing what is still visible would let a stubborn line
+                // drive round after round of re-reads instead of the author's next change
+                // earning a fresh review.
+
+                // The row is the visible half (see `AgentTaskRow` for the sibling that
+                // already works) and the message is the durable half: activity events are
+                // not part of state, so a run reopened after a restart would lose the
+                // re-check's finding otherwise.
+                ;(config as { writer?: (chunk: unknown) => void }).writer?.({ type: "agent-review", ...report })
+
+                return { outstanding: report.still, message: new SystemMessage(renderRecheckReport(report)) }
               },
             },
           }),

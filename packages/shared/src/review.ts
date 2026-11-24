@@ -58,3 +58,59 @@ export const checkedFindingSchema = z.object({
  * is generating a bill - and the stall counter S5 needs only works if a round is bounded.
  */
 export const MAX_FINDINGS_PER_ROUND = 20
+
+/**
+ * The activity channel for the post-author re-check: what the machine can still see after
+ * the author had its turn.
+ *
+ * One row per conversation, folded by `round`, because the interesting number is the
+ * change between rounds and two rows drifting apart would read as two different reviews.
+ *
+ * It exists as data rather than as a sentence in the answer because the claim is about
+ * files, not about anybody's opinion: "the author says it addressed it" is worth nothing on
+ * its own, and the ledger can simply look again.
+ */
+export const REVIEW_ACTIVITY = "orrery.agent.review"
+
+/** The three honest outcomes of re-reading a line a reviewer pointed at. */
+export const REVIEW_BUCKETS = ["still", "changed", "unreadable"] as const
+
+export const reviewFindingSchema = z.object({
+  /** Path as the reviewer named it, resolved the way the gates resolve it. */
+  file: z.string().min(1).max(500),
+  line: z.number().int().min(1),
+  severity: z.enum(FINDING_SEVERITIES),
+  /** Short for a row, not a report: the claim itself stays in the delivered findings. */
+  detail: z.string().min(1).max(160),
+  /**
+   * `still` - the quoted text is still exactly there, so the machine still sees the
+   * problem. `changed` - the line no longer matches the quote, which is *not* the same as
+   * fixed: it means this check can no longer tell. `unreadable` - the file is gone, is not
+   * text, or moved outside the workspace.
+   */
+  bucket: z.enum(REVIEW_BUCKETS),
+})
+
+export const reviewActivityContentSchema = z
+  .object({
+    round: z.number().int().min(1),
+    /** Findings delivered to the lead before the author's turn. */
+    checked: z.number().int().nonnegative(),
+    still: z.number().int().nonnegative(),
+    changed: z.number().int().nonnegative(),
+    unreadable: z.number().int().nonnegative(),
+    /** Capped at `MAX_FINDINGS_PER_ROUND`, newest first, for the row to show. */
+    findings: z.array(reviewFindingSchema).max(MAX_FINDINGS_PER_ROUND),
+  })
+  // The counts and the rows have to agree, or the renderer is being handed a row about
+  // findings it cannot show. `recheckFindings` builds both from the same list, so this
+  // only ever fires on a payload that drifted - which is the case worth refusing.
+  .refine(
+    (value) =>
+      value.findings.length === Math.min(value.checked, MAX_FINDINGS_PER_ROUND) &&
+      value.still + value.changed + value.unreadable === value.findings.length,
+    { message: "counts do not match the findings list" },
+  )
+
+export type ReviewFinding = z.infer<typeof reviewFindingSchema>
+export type ReviewActivityContent = z.infer<typeof reviewActivityContentSchema>

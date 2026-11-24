@@ -3,8 +3,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { defaultPolicy } from "../permissions/defaults"
-import { MAX_FINDINGS_PER_ROUND, type Finding } from "@orrery/shared"
-import { checkFinding, checkFindings } from "./review"
+import { MAX_FINDINGS_PER_ROUND, type CheckedFinding, type Finding, type ReviewActivityContent } from "@orrery/shared"
+import { checkFinding, checkFindings, recheckFindings, renderRecheckReport } from "./review"
 
 /**
  * The mechanical check behind the delivery gate, tested against the shapes a reviewer
@@ -174,5 +174,102 @@ describe("checkFindings", () => {
     expect(before).toBe(1)
     expect(after.verified).toHaveLength(0)
     expect(after.dropped[0]?.reason).toContain("不是它引用的内容")
+  })
+})
+
+/**
+ * The look the harness takes *after* the author has had its turn.
+ *
+ * These three buckets are the whole honesty of the feature, so they are tested against
+ * the shapes that could make them lie: a line that moved (which is not "fixed"), a file
+ * that disappeared (which is not "resolved"), and a line that still says exactly what the
+ * reviewer quoted (the only case where "仍然成立" is defensible).
+ */
+describe("recheckFindings", () => {
+  const entry = (over: Partial<Finding> = {}): CheckedFinding => ({
+    finding: { file: "src/a.ts", line: 2, claim: "点没转义", evidence: "const re = /a.b/", severity: "blocker", ...over } as Finding,
+    verified: true,
+    reason: "第 2 行确实是它引用的内容",
+  })
+  const rowOf = (report: ReviewActivityContent, line: number) => report.findings.find((row) => row.line === line)
+
+  it("says 仍然成立 only when the quoted text is still exactly there", () => {
+    seed("l1\nconst re = /a.b/\nl3\n")
+    const report = recheckFindings([entry()], options())
+
+    expect(report.still).toBe(1)
+    expect(report.changed).toBe(0)
+    expect(report.checked).toBe(1)
+    // The row quotes the line back: a claim of "still there" that the reader cannot check
+    // is the thing this whole stage was built to stop.
+    expect(rowOf(report, 2)?.detail).toContain("const re = /a.b/")
+  })
+
+  it("calls a moved line 已改动, never 已修复", () => {
+    // The dangerous wording. "Fixed" would be a claim the harness cannot support: the
+    // line changed, that is all that is known.
+    seed("l1\nconst re = /a\\b/  // 改了\nl3\n")
+    const report = recheckFindings([entry()], options())
+
+    expect(report.still).toBe(0)
+    expect(report.changed).toBe(1)
+    const text = renderRecheckReport(report)
+    expect(text).toContain("机器无法判断问题是否解决")
+    // Two phrasings, because the lie has more than one way to be said: the gate does not
+    // know the problem is gone, and it is not the thing that clears a delivery.
+    for (const claim of ["已修复", "可以交付", "已解决", "无问题"]) {
+      expect(text).not.toContain(claim)
+    }
+  })
+
+  it("sorts the still-visible ones first, because those are the ones to act on", () => {
+    seed("l1\nconst re = /a.b/\nl3 尾部说明\n")
+    const report = recheckFindings(
+      [entry({ line: 3, evidence: "旧的第三行" }), entry({ line: 2, evidence: "const re = /a.b/" })],
+      options(),
+    )
+
+    expect(report.findings.map((row) => row.bucket)).toEqual(["still", "changed"])
+  })
+
+  it("buckets a deleted file as unreadable, not as resolved", () => {
+    seed("l1\nconst re = /a.b/\n")
+    fs.rmSync(file("src/a.ts"))
+
+    const report = recheckFindings([entry()], options())
+    expect(report.unreadable).toBe(1)
+    expect(report.still).toBe(0)
+    const text = renderRecheckReport(report)
+    expect(text).toContain("读不到 1 条")
+    // The wording that would let a reader think the review passed is absent.
+    expect(text).not.toContain("仍然成立 1 条")
+    seed("l1\nconst re = /a.b/\nl3\n")
+  })
+
+  it("treats a line beyond the new end as moved, and says how long the file is", () => {
+    seed("只有一行\n")
+    const report = recheckFindings([entry({ line: 9, evidence: "const re = /a.b/" })], options())
+
+    expect(report.changed).toBe(1)
+    expect(rowOf(report, 9)?.detail).toContain("现在 2 行")
+  })
+
+  it("refuses to re-check a file that is no longer inside the workspace", () => {
+    const outsideFile = path.join(outside, "moved.ts")
+    fs.writeFileSync(outsideFile, "l1\nconst re = /a.b/\n", { encoding: "utf8" })
+
+    const report = recheckFindings([entry({ file: outsideFile })], options())
+
+    expect(report.unreadable).toBe(1)
+    expect(rowOf(report, 2)?.detail).toContain("工作区")
+    // The line's content is not echoed for a file the tools could not have written.
+    expect(JSON.stringify(report)).not.toContain("const re = /a.b/")
+  })
+
+  it("caps the list at the round ceiling, the same number the reviewer was held to", () => {
+    seed("l1\nconst re = /a.b/\nl3\n")
+    const many = Array.from({ length: MAX_FINDINGS_PER_ROUND + 3 }, () => entry())
+
+    expect(recheckFindings(many, options()).checked).toBe(MAX_FINDINGS_PER_ROUND)
   })
 })

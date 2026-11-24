@@ -1493,6 +1493,44 @@ body {
   color: var(--danger);
 }
 
+/*
+ * The delivery gate's re-check row: same grammar as the delegation row above, because it
+ * is the same kind of fact - something the harness measured, not something a model
+ * claimed. The two states are coloured apart because "仍然成立 0" and "行已改动 3" mean
+ * different things to the reader, and a single "review passed" colour would be the lie.
+ */
+.review-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+  padding: 4px 7px;
+  font-size: var(--text-meta);
+  background: var(--panel-inset);
+  border-radius: var(--radius);
+}
+
+.review-row-title {
+  color: var(--ink-muted);
+}
+
+.review-row-counts {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-row-open .review-row-counts {
+  color: var(--danger);
+}
+
+.review-row-list {
+  flex: 1 1 100%;
+  margin: 2px 0 0;
+  padding-left: 18px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
 /* ---------------------------------------------------------------------------
    The model's working-out
 

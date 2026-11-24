@@ -146,6 +146,10 @@ function gate(leadTurns: AIMessage[], reviewerTurns: AIMessage[], writerTurns: A
     buildLeadMessages: (state) => state.messages,
     toolRegistry: registry,
     findings: ledger,
+    // The re-check needs the same roots the tools resolve against. Left this out and the
+    // whole gate quietly disables itself - which is the right failure mode for a missing
+    // dependency, and the reason it is spelled out here rather than defaulted.
+    reviewRoots: { cwd: workspace, workspaceRoots: [workspace] },
     toolsFor: (subset) => adaptTools(subset, contextFor),
     // One model per agent id: the reviewer is the only one enabled by default, so the
     // writer is wired only in the cases that enable it.
@@ -168,6 +172,13 @@ function danglingToolMessages(messages: readonly BaseMessage[]): string[] {
     .map((message) => `${String(message.name)}:${message.tool_call_id}`)
 }
 
+/** Every message's text, for the assertions that are about what somebody was shown. */
+function textOf(message: BaseMessage): string {
+  const content = (message as { content?: unknown }).content
+
+  return typeof content === "string" ? content : JSON.stringify(content ?? "")
+}
+
 function seedTarget(): void {
   fs.mkdirSync(path.dirname(path.join(workspace, TARGET)), { recursive: true })
   fs.writeFileSync(path.join(workspace, TARGET), ORIGINAL, { encoding: "utf8" })
@@ -185,14 +196,28 @@ afterAll(() => {
 })
 
 describe("the routing decision", () => {
-  const gateOff = { reviewReady: false, roundsLeft: false }
+  const gateOff = { reviewReady: false, roundsLeft: false, recheckPending: false }
 
   it("intercepts an answer only when there is an artifact and budget left", () => {
     const finished = { pending: null, hops: 0 }
 
     expect(routeAfterLead(finished, ["saturn"], 6, gateOff)).toBe("answer")
-    expect(routeAfterLead(finished, ["saturn"], 6, { reviewReady: true, roundsLeft: false })).toBe("answer")
-    expect(routeAfterLead(finished, ["saturn"], 6, { reviewReady: true, roundsLeft: true })).toBe("review")
+    expect(routeAfterLead(finished, ["saturn"], 6, { ...gateOff, reviewReady: true, roundsLeft: false })).toBe("answer")
+    expect(routeAfterLead(finished, ["saturn"], 6, { ...gateOff, reviewReady: true, roundsLeft: true })).toBe("review")
+  })
+
+  it("re-checks a delivered list before it reviews anything new", () => {
+    // Order matters here: after the author's turn, the one thing worth saying is what the
+    // harness can still see in the files. Sending that turn to another reviewer instead
+    // would both cost a call and lose the comparison.
+    const finished = { pending: null, hops: 0 }
+
+    expect(routeAfterLead(finished, ["saturn"], 6, { ...gateOff, recheckPending: true })).toBe("recheck")
+    expect(routeAfterLead(finished, ["saturn"], 6, { reviewReady: true, roundsLeft: true, recheckPending: true })).toBe("recheck")
+    // And a mid-flight delegation is still a delegation.
+    const hopping = { pending: { agentId: "terra", brief: "x", handles: [], callId: "h1" }, hops: 0 }
+
+    expect(routeAfterLead(hopping, ["terra", "saturn"], 6, { reviewReady: true, roundsLeft: true, recheckPending: true })).toBe("expert")
   })
 
   it("does not interrupt a delegation for a review", () => {
@@ -200,7 +225,7 @@ describe("the routing decision", () => {
     // mid-flight, and routing it to the reviewer would drop the hop.
     const hopping = { pending: { agentId: "terra", brief: "x", handles: [], callId: "h1" }, hops: 0 }
 
-    expect(routeAfterLead(hopping, ["terra", "saturn"], 6, { reviewReady: true, roundsLeft: true })).toBe("expert")
+    expect(routeAfterLead(hopping, ["terra", "saturn"], 6, { reviewReady: true, roundsLeft: true, recheckPending: false })).toBe("expert")
   })
 
   it("stops on a round with nothing new, and on the ceiling", () => {
@@ -214,12 +239,12 @@ describe("the gate running", () => {
   it("shows the lead the confirmed finding, and never the invented one", async () => {
     seedTarget()
     const run = gate(
-      [writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"), new AIMessage({ content: "改好了" }), new AIMessage({ content: "按评审意见我确认了那行" })],
+      [writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"), new AIMessage({ content: "改好了" }), new AIMessage({ content: "按评审意见我确认了那行" }), new AIMessage({ content: "第 3 行保留，因为它是给读者看的占位说明" })],
       [findingCall([verified, invented]), new AIMessage({ content: "读完了" }), findingCall([verified]), new AIMessage({ content: "还是那条" })],
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "把 a.ts 的正则修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "把 a.ts 的正则修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-confirmed" } },
     )
 
@@ -238,22 +263,70 @@ describe("the gate running", () => {
     expect(danglingToolMessages(final.messages)).toEqual([])
     expect(final.messages.filter((message: BaseMessage) => message instanceof ToolMessage && message.name === "saturn")).toHaveLength(0)
 
-    // One round: the artifacts it reviewed are consumed, and the lead's revision did not
-    // change any file again - so there is nothing left to review, and the run delivers.
-    // (Re-reviewing untouched files until a budget runs out would be the expensive
-    // reading of "审产出物"; the cheap one asks whether anything changed.)
+
+    // One review round, then the re-check. The quoted line is still exactly there, so the
+    // author gets one more turn and that turn is the only extra model call in the run -
+    // which is what keeps this a report instead of a loop.
     expect(final.reviewRounds).toBe(1)
-    expect(final.stall).toBe(0)
     expect(final.deliveredKeys).toHaveLength(1)
-    expect(run.leadModel.calls).toBe(3)
+    expect(run.leadModel.calls).toBe(4)
     expect(run.reviewerModel.calls).toBe(2)
-    expect(final.messages.filter((message: BaseMessage) => (message as AIMessage).getType?.() === "ai")).toHaveLength(3)
+
+    const report = final.messages.map(textOf).filter((text) => text.includes("交付闸门 · 复核")).at(-1) ?? ""
+    expect(report).toContain("仍然成立 1 条")
+    expect(final.recheckOutstanding).toBe(1)
+  })
+
+  it("says 无法判断 when the author moved the line, instead of calling it fixed", async () => {
+    // The honest half of the re-check: a quote that no longer matches proves the line
+    // changed, not that the problem was solved. Getting this wrong is how a review gate
+    // starts signing off work it never looked at.
+    seedTarget()
+    const run = gate(
+      [
+        writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"),
+        new AIMessage({ content: "改好了" }),
+        writeCall("l1 头部说明\nconst re = /a\\b/\n// 使用处见 index.ts\n", "w2"),
+        new AIMessage({ content: "第 3 行的占位文本我删掉了" }),
+      ],
+      [findingCall([verified]), new AIMessage({ content: "读完了" })],
+    )
+
+    const final = await run.supervisor.invoke(
+      {
+        messages: [new HumanMessage({ content: "改吧" })],
+        hops: 0,
+        refusals: 0,
+        pending: null,
+        reviewRounds: 0,
+        stall: 0,
+        recheckOutstanding: 0,
+        deliveredKeys: [],
+      },
+      { configurable: { thread_id: "gate-changed" } },
+    )
+    const report = final.messages.map(textOf).filter((text) => text.includes("交付闸门 · 复核")).at(-1) ?? ""
+
+    expect(report).toContain("仍然成立 0 条")
+    expect(report).toContain("机器无法判断问题是否解决")
+    for (const claim of ["已修复", "可以交付", "已解决", "无问题"]) {
+      expect(report).not.toContain(claim)
+    }
+    // Nothing still visible, so the run delivers without buying another author turn.
+    expect(final.recheckOutstanding).toBe(0)
+    expect(run.leadModel.calls).toBe(4)
   })
 
   it("ends the loop when a round brings nothing new, even if files changed again", async () => {
     seedTarget()
     const run = gate(
-      [writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"), new AIMessage({ content: "改好了" }), writeCall("l1 头部说明\nconst re = /a\\b/c\nl3 尾部说明\n", "w2"), new AIMessage({ content: "又改了一次" })],
+      [
+        writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"),
+        new AIMessage({ content: "改好了" }),
+        writeCall("l1 头部说明\nconst re = /a\\b/c\nl3 尾部说明\n", "w2"),
+        new AIMessage({ content: "又改了一次" }),
+        new AIMessage({ content: "就这样交付" }),
+      ],
       // Round two reports the same finding the lead was already given: repeating yourself
       // is not progress, and this is the counter that stops the loop rather than the
       // reviewer's opinion that things are fine.
@@ -261,16 +334,26 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, deliveredKeys: [] },
+      {
+        messages: [new HumanMessage({ content: "修一下" })],
+        hops: 0,
+        refusals: 0,
+        pending: null,
+        reviewRounds: 0,
+        stall: 0,
+        recheckOutstanding: 0,
+        deliveredKeys: [],
+      },
       { configurable: { thread_id: "gate-stall" } },
     )
 
     expect(final.reviewRounds).toBe(2)
     expect(final.stall).toBe(REVIEW_STALL_LIMIT)
-    // The stalled round delivered nothing new, and bought the lead no further turn: four
-    // calls is exactly write, answer, write, answer.
+    // The stalled round delivered nothing new, so the same finding was put in front of the
+    // lead exactly once, and the second review round cost the author no extra turn.
     expect(final.deliveredKeys).toHaveLength(1)
-    expect(run.leadModel.calls).toBe(4)
+    expect(final.recheckOutstanding).toBe(1)
+    expect(run.leadModel.calls).toBe(5)
     expect(run.reviewerModel.calls).toBe(4)
   })
 
@@ -279,7 +362,7 @@ describe("the gate running", () => {
     const run = gate([new AIMessage({ content: "这个文件第二行是 const re = /a.b/" })], [findingCall([verified]), new AIMessage({ content: "读完了" })])
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "a.ts 第二行写了什么" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "a.ts 第二行写了什么" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-readonly" } },
     )
 
@@ -303,7 +386,7 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "修一下" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-grant" } },
     )
 
@@ -330,7 +413,7 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "让 terra 修正则" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "让 terra 修正则" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-expert-write" } },
     )
 
@@ -365,7 +448,7 @@ describe("the gate running", () => {
     )
 
     const final = await run.supervisor.invoke(
-      { messages: [new HumanMessage({ content: "改吧" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, deliveredKeys: [] },
+      { messages: [new HumanMessage({ content: "改吧" })], hops: 0, refusals: 0, pending: null, reviewRounds: 0, stall: 0, recheckOutstanding: 0, deliveredKeys: [] },
       { configurable: { thread_id: "gate-ceiling" } },
     )
 
@@ -373,9 +456,13 @@ describe("the gate running", () => {
     expect(final.reviewRounds).toBe(MAX_REVIEW_ROUNDS)
     expect(final.stall).toBe(0)
     expect(final.deliveredKeys).toHaveLength(2)
-    // The scripted fifth turn was never asked for: the ceiling stopped the run rather
-    // than the lead deciding it was done.
-    expect(run.leadModel.calls).toBe(4)
+    // Five author calls, not four: the re-check between the rounds found the quoted line
+    // still exactly where the reviewer said it was, and "still visible" is what buys the
+    // author another turn. The ceiling then stops the loop, so the scripted sixth turn -
+    // a third review - never happens.
+    expect(run.leadModel.calls).toBe(5)
+    expect(final.recheckOutstanding).toBe(1)
+    expect(run.reviewerModel.calls).toBe(4)
     expect(danglingToolMessages(final.messages)).toEqual([])
   })
 })

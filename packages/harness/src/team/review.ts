@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import { checkContainment } from "../permissions/paths"
-import type { CheckedFinding, Finding } from "@orrery/shared"
+import type { CheckedFinding, Finding, ReviewActivityContent, ReviewFinding } from "@orrery/shared"
 import { MAX_FINDINGS_PER_ROUND } from "@orrery/shared"
 
 /**
@@ -122,6 +122,99 @@ export function findingKey(finding: Finding): string {
   // Unit separator, not a space: two findings whose file/claim differ only by spacing
   // must not collapse into one key and thereby count as already delivered.
   return [finding.file, finding.line, finding.claim.trim()].join("\u001F")
+}
+
+/**
+ * Look again, after the author has had its turn, and report what is still visible.
+ *
+ * This is the part of "did the review lead to a change" that can be measured instead of
+ * asked. It deliberately does not produce a verdict about whether the *problem* was fixed:
+ * the only thing a re-read line proves is whether the quoted text is still there. Hence
+ * three buckets, and the middle one is named for what it actually means - the line moved,
+ * so this check can no longer see the problem - rather than for "resolved", which is the
+ * claim nobody is entitled to make from a diff.
+ */
+export function recheckFindings(
+  delivered: readonly CheckedFinding[],
+  options: FindingCheckOptions,
+): ReviewActivityContent {
+  const rows: ReviewFinding[] = delivered.slice(0, MAX_FINDINGS_PER_ROUND).map((entry) => {
+    const finding = entry.finding
+    const containment = checkContainment(finding.file, options.workspaceRoots, options.cwd)
+
+    if (!containment.inside) {
+      return { file: finding.file, line: finding.line, severity: finding.severity, bucket: "unreadable", detail: "解析后已不在工作区内" }
+    }
+
+    const read = readLine(containment.resolved, finding.line)
+    if ("error" in read) {
+      return { file: finding.file, line: finding.line, severity: finding.severity, bucket: "unreadable", detail: read.error }
+    }
+
+    if (finding.line > read.totalLines) {
+      return {
+        file: finding.file,
+        line: finding.line,
+        severity: finding.severity,
+        bucket: "changed",
+        detail: `行号已超出（现在 ${read.totalLines} 行）`,
+      }
+    }
+
+    if (sameLine(read.text, finding.evidence)) {
+      return {
+        file: finding.file,
+        line: finding.line,
+        severity: finding.severity,
+        bucket: "still",
+        // Quote it back: a row that says "still there" without the line asks the reader
+        // to trust the check rather than look at it.
+        detail: `引用仍在：${read.text.replace(/\r$/, "").trim().slice(0, 80)}`,
+      }
+    }
+
+    return {
+      file: finding.file,
+      line: finding.line,
+      severity: finding.severity,
+      bucket: "changed",
+      detail: `该行已变为：${read.text.replace(/\r$/, "").trim().slice(0, 60) || "空行"}`,
+    }
+  })
+
+  const countOf = (bucket: ReviewFinding["bucket"]) => rows.filter((row) => row.bucket === bucket).length
+
+  return {
+    round: 1,
+    checked: rows.length,
+    still: countOf("still"),
+    changed: countOf("changed"),
+    unreadable: countOf("unreadable"),
+    // Still-present first: it is the row a reader has to act on, and a list ordered by
+    // file would bury it among the ones this check can say nothing about.
+    findings: [...rows.filter((row) => row.bucket === "still"), ...rows.filter((row) => row.bucket !== "still")],
+  }
+}
+
+/**
+ * The same list the lead was given, described for it one more time after its own turn.
+ *
+ * Phrased so the model cannot read "changed" as "fixed": the sentence that goes into the
+ * transcript is the difference between what was measured and what is merely no longer
+ * visible to the measurement.
+ */
+export function renderRecheckReport(report: ReviewActivityContent): string {
+  const lines = [
+    "【交付闸门 · 复核】作者改动之后，harness 重新读了这些行。",
+    `仍然成立 ${report.still} 条；引用行已改动（机器无法判断问题是否解决）${report.changed} 条；读不到 ${report.unreadable} 条。`,
+  ]
+
+  for (const row of report.findings.filter((entry) => entry.bucket === "still")) {
+    lines.push(`- 仍然成立：${row.file}:${row.line}（${row.severity}）${row.detail}`)
+  }
+
+
+  return lines.join("\n")
 }
 
 /**

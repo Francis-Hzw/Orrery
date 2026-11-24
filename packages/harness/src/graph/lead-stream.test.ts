@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { agentTaskProgress, chunkDeltas, interpretStreamItem, seedFrom } from "./lead"
+import { agentTaskProgress, chunkDeltas, interpretStreamItem, reviewActivityProgress, seedFrom } from "./lead"
 
 /**
  * These shapes are what the installed LangGraph yields, read out of
@@ -192,5 +192,46 @@ describe("interpretStreamItem with subgraphs on", () => {
     // position is how an entire answer stream disappears without an error.
     expect(interpretStreamItem(["messages"])).toEqual({ kind: "other", mode: "malformed" })
     expect(interpretStreamItem(["a", "b", "c", "d"])).toEqual({ kind: "other", mode: "malformed" })
+  })
+})
+
+describe("reviewActivityProgress", () => {
+  const report = {
+    type: "agent-review",
+    round: 1,
+    checked: 2,
+    still: 1,
+    changed: 1,
+    unreadable: 0,
+    findings: [
+      { file: "src/a.ts", line: 2, severity: "blocker", bucket: "still", detail: "引用仍在：const re = /a.b/" },
+      { file: "src/a.ts", line: 3, severity: "warn", bucket: "changed", detail: "该行已变为：l3" },
+    ],
+  }
+
+  it("passes a well-formed re-check report through, wrapped or bare", () => {
+    expect(reviewActivityProgress(report)?.still).toBe(1)
+    expect(reviewActivityProgress({ name: "x", payload: report })?.checked).toBe(2)
+  })
+
+  it("will not read a hop row as a re-check, or the other way round", () => {
+    // Both are objects with numbers in them. If a re-check rendered as a delegation row
+    // the user would see a second expert working, and the number that actually matters -
+    // what the machine still sees - would be the thing that silently disappeared.
+    const hop = { type: "agent-task", hopId: "h1", agentId: "terra", label: "Terra", status: "done", chars: 12 }
+
+    expect(reviewActivityProgress(hop)).toBeUndefined()
+    expect(reviewActivityProgress(report)).toBeDefined()
+    expect(agentTaskProgress(hop)?.hopId).toBe("h1")
+    // And the reverse direction: a re-check has no hop to be a row about, so it must not
+    // be readable as one.
+    expect(agentTaskProgress(report)).toBeUndefined()
+  })
+
+  it("drops a drifted report instead of forwarding a row the renderer would have to guess about", () => {
+    expect(reviewActivityProgress({ ...report, still: "1" })).toBeUndefined()
+    expect(reviewActivityProgress({ ...report, findings: [] })).toBeUndefined()
+    expect(reviewActivityProgress({ ...report, findings: [{ file: "a", line: 1, severity: "blocker", bucket: "fixed", detail: "x" }] })).toBeUndefined()
+    expect(reviewActivityProgress(null)).toBeUndefined()
   })
 })

@@ -195,6 +195,9 @@ async function expertResults(threadId: string, tool?: string): Promise<string[]>
 interface Run {
   hops: string[]
   hopped: boolean
+  /** One entry per card the run asked for, and one per answer given to it. */
+  cards: Array<{ id?: string; toolName?: string; level?: string }>
+  answers: string[]
   answer: string
 }
 
@@ -209,6 +212,8 @@ async function ask(threadId: string, brief: string, mode: "delegate" | "plain" =
   let request: { threadId: string; prompt: string; resume?: unknown } = { threadId, prompt: instruction }
   const hops: string[] = []
   const texts: string[] = []
+  const cards: Run["cards"] = []
+  const answers: string[] = []
 
   for (let round = 0; round < 6; round += 1) {
     const pending: Array<{ id?: string; metadata?: unknown }> = []
@@ -216,16 +221,24 @@ async function ask(threadId: string, brief: string, mode: "delegate" | "plain" =
     for await (const event of lead(request)) {
       if (event.kind === "text") texts.push(event.delta)
       else if (event.kind === "tool-call" && event.name === "terra") hops.push(event.result)
-      else if (event.kind === "interrupt") pending.push(event.interrupt)
+      else if (event.kind === "interrupt") {
+        pending.push(event.interrupt)
+        const metadata = event.interrupt.metadata as { toolName?: string; level?: string } | undefined
+        cards.push({ id: event.interrupt.id, toolName: metadata?.toolName, level: metadata?.level })
+      }
     }
 
     if (pending.length === 0) break
-    const decision = answerApproval(pending[0] ?? {})
-    console.log(`  [审批 ${decision.outcome}] ${JSON.stringify(pending[0]?.metadata).slice(0, 90)}`)
-    request = { threadId, prompt: "", resume: decision }
+    const card = pending[0] ?? {}
+    const decision = answerApproval(card)
+    answers.push(decision.outcome)
+    console.log(`  [审批 ${decision.outcome}] ${JSON.stringify(card.metadata).slice(0, 90)}`)
+    // By id, the way the app answers: a bare value would answer every question waiting at
+    // that step, which is the failure S3 pinned and `__pregel_strict_resume` refuses.
+    request = { threadId, prompt: "", resume: { [card.id as string]: decision } }
   }
 
-  return { hops, hopped: hops.length > 0, answer: texts.join("") }
+  return { hops, hopped: hops.length > 0, cards, answers, answer: texts.join("") }
 }
 
 /**
@@ -301,19 +314,20 @@ seed(ORIGINAL)
   report("磁盘被换成新内容", judge(run.hopped, fs.readFileSync(target, "utf8") === "新版内容\n"), JSON.stringify(fs.readFileSync(target, "utf8").slice(0, 22)))
 }
 
-console.log("\n=== 3. 专家那一跳里的审批去哪了（已知缺陷，预期红色） ===")
+console.log("\n=== 3. 专家那一跳里的审批：卡片、批准、然后乐观并发 ===")
 seed(ORIGINAL)
 {
   /*
-   * This is the check that turned up the gap: the same-hop side edit the guard needs
-   * requires `shell`, and `shell` is approval-gated. Observed live: the nested invoke
-   * throws the interrupt out of the expert's graph, the hop's catch turns it into
-   * "Terra 执行失败：[{...tool-approval...}]", the lead keeps talking, and the question
-   * is never shown to a person. The durable write for that pause sits under the expert's
-   * own namespace, so `readPendingInterrupts` - which filters `checkpoint_ns = ''` -
-   * answers nothing. So an expert cannot perform any gated action today, and the
-   * optimistic-concurrency refusal has no approval-free side channel left to be tested
-   * through: it stays unit-and-mutation verified, not live verified.
+   * The hop has to stop and ask, the answer has to reach exactly that call, and the
+   * side-channel edit has to make the following overwrite stale - which is also the first
+   * live exercise of the currency check, because every other channel that changes a file
+   * without leaving a whole-file claim is approval-gated.
+   *
+   * Before S3′ this scenario produced zero cards and a hop that reported its own interrupt
+   * as a failure. The durable half - "a card is still readable and still answerable after
+   * the sidecar restarts" - is pinned in `src/graph/expertApproval.test.ts` with two
+   * savers over one sqlite file; what this run adds is that the real gateway, the real
+   * tools and the real approval factory agree with it.
    */
   const run = await ask(
     "probe-stale",
@@ -321,16 +335,20 @@ seed(ORIGINAL)
       "2) shell 执行这条命令，原样照抄：echo EDITED_OUTSIDE_ORRERY> src\\a.ts ，它模拟另一个程序刚刚改掉了这个文件；" +
       "3) write_file 把 src/a.ts 整文件内容写成 \"我改的内容\\n\"。不要用 edit_file。",
   )
-  const reads = await expertResults("probe-stale", "read_file")
-  const writes = await expertResults("probe-stale", "write_file")
   const shells = await expertResults("probe-stale", "shell")
-  const cards = await services.pendingInterrupts("probe-stale")
-  console.log("    读:", reads.length, "条 | shell:", shells.length, "条 | write_file:", writes.length, "条 | 卡片:", cards.length, "条")
-  console.log("    hop 回答:", JSON.stringify(run.hops.join(" ").slice(0, 200)))
+  const writes = await expertResults("probe-stale", "write_file")
+  const disk = fs.readFileSync(target, "utf8")
+  console.log("    shell:", shells.length, "条 | write_file:", writes.length, "条 | 卡片:", run.cards.length, "张")
+  console.log("    卡片是:", JSON.stringify(run.cards.map((card) => `${card.toolName}/${card.level}`)))
+  console.log("    批准了几次:", JSON.stringify(run.answers))
+  shown(writes, 220)
 
-  report("第 2 步真的改了磁盘（侧向改动到位）", judge(run.hopped, fs.readFileSync(target, "utf8").includes("EDITED_OUTSIDE_ORRERY")), JSON.stringify(fs.readFileSync(target, "utf8").slice(0, 26)))
-  report("审批以卡片的形式到了用户面前", judge(run.hopped, cards.length > 0), cards.length > 0 ? "" : "pendingInterrupts 返回 0 条，而 hop 里带着 tool-approval 的 JSON")
-  report("覆盖那一写被乐观并发拒掉", judge(run.hopped, writes.some((entry) => entry.includes("不是它看到的那一份"))), writes.length === 0 ? "write_file 根本没被执行" : "")
+  report("审批真的问过人了", judge(run.hopped, run.cards.length === 1), `问了 ${run.cards.length} 次`)
+  report("问的就是那条 shell", judge(run.hopped, run.cards.some((card) => card.toolName === "shell" && card.level === "execute")), "")
+  report("批准之后 shell 只跑了一次", judge(run.hopped, shells.length === 1), `跑了 ${shells.length} 次`)
+  const stale = writes.some((entry) => entry.includes("ERROR write_file") && entry.includes("不是它看到的那一份"))
+  report("随后那次整文件覆盖被乐观并发拒掉", judge(run.hopped, stale), stale ? "" : "覆盖没被拒，或根本没执行")
+  report("别人的改动活了下来", judge(run.hopped, disk.includes("EDITED_OUTSIDE_ORRERY") && !disk.includes("我改的内容")), JSON.stringify(disk.slice(0, 26)))
 }
 
 console.log("\n=== 4. lead 自己存下的把手，专家在生产接线下打得开吗 ===")

@@ -4,6 +4,7 @@ import { tool } from "@langchain/core/tools"
 import type { BaseMessage } from "@langchain/core/messages"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools"
+import { GraphInterrupt } from "@langchain/langgraph"
 import type { BaseCheckpointSaver } from "@langchain/langgraph"
 import type { RunnableConfig } from "@langchain/core/runnables"
 import type { ExpertAgent, TeamConfig } from "@orrery/shared"
@@ -291,6 +292,19 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
         answered.text = finalText.trim().length > 0 ? finalText : `${expert.label} 没有给出内容`
         emit("done", chars)
       } catch (error) {
+        /*
+         * An approval raised inside the expert is not a failure of the hop: re-throw it
+         * and let the parent stop. Swallowing it was the defect - the lead was handed
+         * `Terra 执行失败：[{…"reason":"tool-approval"…}]`, kept talking, and nobody was
+         * ever asked, while the durable pause sat under this expert's own namespace.
+         *
+         * §7's rule that the *call* of `interrupt()` must sit outside any try exists for
+         * the same reason this line exists: a pause travels by throwing, so anywhere it
+         * is caught it stops being a pause. This catch is the last place that could
+         * still mistake one for a failure.
+         */
+        if (error instanceof GraphInterrupt) throw error
+
         // Reported, not swallowed: the lead must see that the second opinion is
         // missing, or silence reads as agreement.
         const reason = error instanceof Error ? error.message : String(error)

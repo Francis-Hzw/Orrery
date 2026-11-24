@@ -200,6 +200,9 @@ export async function invokeTool(
           reason: decision.reason,
           summary: decision.summary,
           args: call.args,
+          // Carried from the call's own scope, not guessed from context: with a team,
+          // "who wants to do this" is part of what the person is answering.
+          ...(ctx.agentId === undefined ? {} : { agent: ctx.agentId }),
           ...(definition.preview
             ? { preview: await describe(definition, parsed.data as Record<string, unknown>, ctx) }
             : {}),

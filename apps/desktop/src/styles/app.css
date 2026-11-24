@@ -1576,6 +1576,14 @@ body {
   overflow-wrap: anywhere;
 }
 
+.approval-agent {
+  /* Which model is asking, when it is not the lead. Quiet on purpose: it qualifies the
+     request, it is not the request. */
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--ink-muted);
+}
+
 .approval-reason {
   margin: 0;
   font-size: var(--text-meta);

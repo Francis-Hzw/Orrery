@@ -28,6 +28,16 @@ export interface ApprovalRequest {
   preview?: string
   /** Full arguments, shown rather than a digest so approval is never blind. */
   args: Record<string, unknown>
+  /**
+   * Which agent is asking, when the conversation has more than one.
+   *
+   * Absent means the lead - and the card must stay silent rather than print "lead",
+   * because a permission display that asserts who is speaking on the basis of nothing
+   * happening to be set is how an expert's request ends up looking like the user's own
+   * agent asking for it. An expert's write approval is a different question from the
+   * lead's: the person is being asked to let *another model* touch their disk.
+   */
+  agent?: string
 }
 
 export type ApprovalDecision = { outcome: "allow" } | { outcome: "deny"; note?: string }

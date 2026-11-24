@@ -32,10 +32,12 @@ async function call(tools: CallableTool[], name: string, args: Record<string, un
 function contextWith(
   asked: ApprovalRequest[],
   answer: () => "allow" | "deny",
+  who: { agentId?: string } = {},
 ): ToolContext {
   return {
     cwd: workspace,
     policy: defaultPolicy([workspace], tmpRoot),
+    ...(who.agentId === undefined ? {} : { agentId: who.agentId, threadId: `T#${who.agentId}`, conversationId: "T" }),
     requestApproval: (request) => {
       asked.push(request)
       return { outcome: answer() }
@@ -101,6 +103,27 @@ describe("the approval hook", () => {
 
     expect(asked).toHaveLength(0)
     expect(fs.existsSync(path.join(workspace, "inside.ts"))).toBe(true)
+  })
+
+  it("names the agent that is asking, when the conversation has more than one", async () => {
+    const asked: ApprovalRequest[] = []
+    const tools = adaptTools(registry, () => contextWith(asked, () => "allow", { agentId: "terra" }))
+    const target = path.join(outside, "by-expert.ts")
+
+    await call(tools, "write_file", { path: target, content: "x" })
+
+    // "May this write happen" is a different question when the asker is a second model
+    // with a different prompt than when it is the agent the user has been talking to.
+    expect(asked[0]).toMatchObject({ toolName: "write_file", agent: "terra" })
+
+    // And the single-agent case stays silent rather than asserting an identity the
+    // harness never recorded: no `agent` key at all, not "lead".
+    const plain: ApprovalRequest[] = []
+    const leadTools = adaptTools(registry, () => contextWith(plain, () => "deny"))
+    await call(leadTools, "write_file", { path: path.join(outside, "by-lead.ts"), content: "x" })
+
+    expect(plain[0]).not.toHaveProperty("agent")
+    expect("agent" in (plain[0] ?? {})).toBe(false)
   })
 
   it("reports a pending call when nobody can answer, rather than running it", async () => {

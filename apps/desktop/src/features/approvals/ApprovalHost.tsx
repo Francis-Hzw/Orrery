@@ -25,6 +25,15 @@ export function ApprovalHost() {
             </span>
           </header>
 
+          {/*
+            Which model is asking, shown only when it is not the one you have been
+            talking to. The id rather than the panel's label, because this component has
+            no team config in hand and inventing a display name from `terra` is how a UI
+            starts disagreeing with the settings window. Not yet seen in a real window -
+            that is S6c's remaining item.
+          */}
+          {request?.agent ? <p className="approval-agent">来自专家：{request.agent}</p> : null}
+
           <p className="approval-effect">{request?.summary ?? interrupt?.message ?? "（未描述影响）"}</p>
           <p className="approval-reason">{request?.reason ?? "需要人工确认"}</p>
 

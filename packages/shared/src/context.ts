@@ -58,8 +58,33 @@ export interface ContextStats {
    * confusion the rest of this file exists to avoid.
    */
   distillUnreported: number
+  /**
+   * The same bill, split by the view that ordered it - lead first, then each expert by
+   * id. Empty array for a conversation that never distilled, not `undefined`: the panel
+   * renders the length, and an absent field is a shape the wire contract cannot promise.
+   */
+  distillBy: ContextSpendByProducer[]
 }
 
 export interface ContextStatsResponse {
   stats: ContextStats
+}
+
+/**
+ * Whose view spent the distiller's money.
+ *
+ * The totals above cannot answer the only question the bill is for. Both views write into
+ * one conversation-keyed store, so `distillInputTokens` is a mixture - and the knob that
+ * would be turned is per agent (`ORRERY_AGENT_OFFLOAD` moves the expert's view alone). A
+ * cost that cannot be attributed to the thing that caused it is a cost nobody can stop.
+ */
+export interface ContextSpendByProducer {
+  /** `lead`, or an expert id. */
+  producer: string
+  calls: number
+  /** Summed over the calls the provider priced. */
+  inputTokens: number
+  outputTokens: number
+  /** Calls it did not price. Kept out of the sum rather than counted as free. */
+  unreported: number
 }

@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import type { ContextStats } from "@orrery/shared"
+import type { ContextStats, ContextSpendByProducer } from "@orrery/shared"
 
 export type ConclusionKind = "tool-result" | "agent-conclusion" | "moa-reference"
 
@@ -418,7 +418,9 @@ export class ContextStore {
       distillInputTokens: 0,
       distillOutputTokens: 0,
       distillUnreported: 0,
+      distillBy: [],
     }
+    const byProducer = new Map<string, ContextSpendByProducer>()
 
     for (const event of events) {
       switch (event.kind) {
@@ -429,12 +431,31 @@ export class ContextStore {
            * rather than added in as zero, so a reader can tell "cost nothing" from
            * "cannot be priced" - the difference decides whether §9.5's net saving is a
            * number or an anecdote.
+           *
+           * Grouped by producer as well, because the flat total describes a conversation
+           * and the decision is per agent: `ORRERY_AGENT_OFFLOAD` moves the expert's view
+           * only, so a mixed number cannot tell anyone which knob is worth turning.
            */
+          const detail = JSON.parse(event.detail) as {
+            input?: number | null
+            output?: number | null
+            producer?: string
+          }
+          const producer = typeof detail.producer === "string" && detail.producer.length > 0 ? detail.producer : "lead"
+          const spend = byProducer.get(producer) ?? { producer, calls: 0, inputTokens: 0, outputTokens: 0, unreported: 0 }
+
           stats.distillCalls += 1
-          const detail = JSON.parse(event.detail) as { input?: number | null; output?: number | null }
-          if (typeof detail.input === "number") stats.distillInputTokens += detail.input
-          else stats.distillUnreported += 1
-          if (typeof detail.output === "number") stats.distillOutputTokens += detail.output
+          spend.calls += 1
+          if (typeof detail.input === "number") {
+            stats.distillInputTokens += detail.input
+            spend.inputTokens += detail.input
+          } else stats.distillUnreported += 1
+          if (typeof detail.output === "number") {
+            stats.distillOutputTokens += detail.output
+            spend.outputTokens += detail.output
+          }
+          if (typeof detail.input !== "number") spend.unreported += 1
+          byProducer.set(producer, spend)
           break
         }
         case "offload":
@@ -452,6 +473,15 @@ export class ContextStore {
           break
       }
     }
+
+    // Deterministic order, because the panel renders this list and a wire contract test
+    // asserts it: lead first (it is the one the user is talking to), then experts by id.
+    stats.distillBy = [...byProducer.values()].sort((left, right) => {
+      if (left.producer === right.producer) return 0
+      if (left.producer === LEAD_PRODUCER) return -1
+      if (right.producer === LEAD_PRODUCER) return 1
+      return left.producer < right.producer ? -1 : 1
+    })
 
     return stats
   }

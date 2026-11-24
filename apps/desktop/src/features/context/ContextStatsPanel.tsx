@@ -116,12 +116,32 @@ function Stats({ stats }: { stats: ContextStats }) {
          * never folded into the headline above. `少放约 …` is a character heuristic; this is
          * what the calls actually cost, and adding them together would present two
          * currencies as one number.
+         *
+         * Split by agent when a team actually spent on both sides: the total describes a
+         * conversation, but the switch that would change it (`ORRERY_AGENT_OFFLOAD`) moves
+         * one agent's view only, so a mixed number cannot tell anyone what to turn off.
          */
         stats.distillCalls > 0 ? (
-          <p className="note">
-            蒸馏 {stats.distillCalls} 次 · 输入 {stats.distillInputTokens.toLocaleString("zh-CN")} token
-            {stats.distillUnreported > 0 ? `（另有 ${stats.distillUnreported} 次网关未报数）` : ""}
-          </p>
+          <div>
+            <p className="note">
+              蒸馏 {stats.distillCalls} 次 · 输入 {stats.distillInputTokens.toLocaleString("zh-CN")} token
+              {stats.distillUnreported > 0 ? `（另有 ${stats.distillUnreported} 次网关未报数）` : ""}
+            </p>
+            {/*
+              `note` lines rather than a list: the rail is 220px wide, a bare <ul> arrives
+              with the browser's own bullets and padding, and adding a rule for one line of
+              text is how this stylesheet ends up with forty near-identical ones.
+            */}
+            {stats.distillBy.length > 1
+              ? stats.distillBy.map((spend) => (
+                  <p className="note" key={spend.producer}>
+                    {spend.producer === "lead" ? "主系统" : `专家 ${spend.producer}`} {spend.calls} 次 ·{" "}
+                    {spend.inputTokens.toLocaleString("zh-CN")} token
+                    {spend.unreported > 0 ? `（${spend.unreported} 次未报数）` : ""}
+                  </p>
+                ))
+              : null}
+          </div>
         ) : null
       }
     </>

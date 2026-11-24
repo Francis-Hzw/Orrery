@@ -81,7 +81,7 @@ describe("the distiller's own bill", () => {
     const id = seed(thread, "measured.ts")
     const { model } = fakeModel(() => entry, { input_tokens: 4213, output_tokens: 180 })
 
-    expect(await distillEntry(model, store, thread, id, "run-1")).toBe(true)
+    expect(await distillEntry(model, store, thread, id, { runId: "run-1" })).toBe(true)
 
     expect(store.stats(thread)).toMatchObject({
       distillCalls: 1,
@@ -97,7 +97,7 @@ describe("the distiller's own bill", () => {
     const id = seed(thread, "unpriced.ts")
     const { model } = fakeModel(() => entry, null)
 
-    await distillEntry(model, store, thread, id, "run-2")
+    await distillEntry(model, store, thread, id, { runId: "run-2" })
 
     const stats = store.stats(thread)
     expect(stats.distillCalls).toBe(1)
@@ -113,24 +113,74 @@ describe("the distiller's own bill", () => {
     // The entry is not upgraded - the reply was not an entry - but the tokens were spent
     // before that was known, and a ledger that only counted successful upgrades would make
     // a run of useless calls look like a run of free ones.
-    expect(await distillEntry(model, store, thread, id, "run-3")).toBe(false)
+    expect(await distillEntry(model, store, thread, id, { runId: "run-3" })).toBe(false)
 
     const stats = store.stats(thread)
     expect(stats).toMatchObject({ distillCalls: 1, distillInputTokens: 3900, distilled: 0 })
+  })
+
+  it("charges the spend to the view that asked, not to the agent that first cached the body", async () => {
+    /*
+     * The distinction the whole split exists for. The entry was cached by the lead - its
+     * row says so - but the expert's render is the one that noticed it was still
+     * mechanical and ordered the summary. Charge it the other way and `ORRERY_AGENT_OFFLOAD`
+     * could be switched off without the number moving, which is a metric nobody can act on.
+     */
+    const thread = "t-bill-attribution"
+    const id = seed(thread, "shared.ts")
+    const { model } = fakeModel(() => entry, { input_tokens: 1200, output_tokens: 55 })
+
+    await distillEntry(model, store, thread, id, { runId: "run-6", producer: "terra" })
+
+    expect(store.get(thread, id)?.producer).toBe("lead")
+    expect(store.stats(thread).distillBy).toEqual([
+      { producer: "terra", calls: 1, inputTokens: 1200, outputTokens: 55, unreported: 0 },
+    ])
+  })
+
+  it("splits the bill by agent, lead first, when a conversation spent on both sides", async () => {
+    const thread = "t-bill-split"
+    const leadEntry = seed(thread, "one.ts")
+    const expertEntry = seed(thread, "two.ts")
+
+    const lead = fakeModel(() => entry, { input_tokens: 1000, output_tokens: 40 })
+    const expert = fakeModel(() => entry, { input_tokens: 700, output_tokens: 30 })
+    await distillEntry(lead.model, store, thread, leadEntry, { runId: "run-7", producer: "lead" })
+    await distillEntry(expert.model, store, thread, expertEntry, { runId: "run-8", producer: "terra" })
+
+    const stats = store.stats(thread)
+    expect(stats.distillBy.map((spend) => spend.producer)).toEqual(["lead", "terra"])
+    expect(stats.distillBy[1]).toMatchObject({ calls: 1, inputTokens: 700 })
+    // The flat totals still add up to the same money, or the split would be a second
+    // ledger rather than a view of one.
+    expect(stats.distillInputTokens).toBe(1700)
+    expect(stats.distillBy.reduce((sum, spend) => sum + spend.inputTokens, 0)).toBe(stats.distillInputTokens)
+  })
+
+  it("counts an unpriced call in its producer's row, not only in the total", async () => {
+    const thread = "t-bill-split-unpriced"
+    const id = seed(thread, "three.ts")
+    const { model } = fakeModel(() => entry, null)
+
+    await distillEntry(model, store, thread, id, { runId: "run-9", producer: "terra" })
+
+    expect(store.stats(thread).distillBy).toEqual([
+      { producer: "terra", calls: 1, inputTokens: 0, outputTokens: 0, unreported: 1 },
+    ])
   })
 
   it("charges nothing for an entry it did not need to ask about", async () => {
     const thread = "t-bill-none"
     const id = seed(thread, "already.ts")
     const first = fakeModel(() => entry, { input_tokens: 10, output_tokens: 2 })
-    await distillEntry(first.model, store, thread, id, "run-4")
+    await distillEntry(first.model, store, thread, id, { runId: "run-4" })
 
     const stats = store.stats(thread)
     const second = fakeModel(() => {
       throw new Error("不该再发一次")
     }, { input_tokens: 999, output_tokens: 999 })
 
-    expect(await distillEntry(second.model, store, thread, id, "run-5")).toBe(false)
+    expect(await distillEntry(second.model, store, thread, id, { runId: "run-5" })).toBe(false)
     expect(first.calls()).toBe(1)
     // The retry did not call, so the bill did not grow: the count is spends, not attempts.
     expect(store.stats(thread).distillCalls).toBe(stats.distillCalls)

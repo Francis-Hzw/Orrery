@@ -2,6 +2,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { HumanMessage, SystemMessage } from "@langchain/core/messages"
 import { log } from "../logger"
 import { textContent } from "./offload"
+import { LEAD_PRODUCER } from "./store"
 import type { ContextStore } from "./store"
 
 /**
@@ -43,23 +44,25 @@ export interface Distiller {
    * runs before every model call, so a slow provider would otherwise accumulate
    * duplicate requests for the same body.
    *
-   * `runId` exists for the ledger: every call this fires is written to
-   * `context_events` with it, so a conversation can be asked "what did improving the
-   * index cost you" and get a number the provider reported rather than an apology.
+   * `scope` exists because the money has to be attributable. The store is keyed by
+   * conversation, and both the lead's view and an expert's view write their offloads
+   * into that one key - so without the producer on the event, a bill of "2,562 tokens
+   * spent distilling" answers a question nobody can act on: it cannot tell you which of
+   * the two knobs to turn off.
    */
-  enqueue(threadId: string, ids: readonly string[], runId?: string): void
+  enqueue(threadId: string, ids: readonly string[], scope?: { runId?: string; producer?: string }): void
 }
 
 export function createDistiller(deps: { model: BaseChatModel; store: ContextStore }): Distiller {
   const inFlight = new Set<string>()
 
   return {
-    enqueue(threadId, ids, runId) {
+    enqueue(threadId, ids, scope) {
       for (const id of ids) {
         if (inFlight.has(id)) continue
         inFlight.add(id)
 
-        void distillEntry(deps.model, deps.store, threadId, id, runId)
+        void distillEntry(deps.model, deps.store, threadId, id, scope)
           .then((upgraded) => {
             if (upgraded) log.info("context entry distilled", { id })
           })
@@ -86,7 +89,7 @@ export async function distillEntry(
   store: ContextStore,
   threadId: string,
   id: string,
-  runId?: string,
+  scope: { runId?: string; producer?: string } = {},
 ): Promise<boolean> {
   const record = store.get(threadId, id)
   if (!record || record.summaryKind === "distilled") return false
@@ -122,10 +125,18 @@ export async function distillEntry(
   const usage = reply.usage_metadata as { input_tokens?: number; output_tokens?: number } | undefined
   store.record({
     threadId,
-    runId: runId ?? "no-run-id",
+    runId: scope.runId ?? "no-run-id",
     kind: "distill-call",
     detail: {
       id,
+      /*
+       * The view that asked, not the agent that originally cached the body. Those two
+       * coincide most of the time and mean different things: the number is a bill, and a
+       * bill belongs to whoever ordered the work - which here is the render that noticed
+       * the entry was still mechanical. Reading it off the row's `producer` instead would
+       * charge the expert for a summary the lead asked for.
+       */
+      producer: scope.producer ?? LEAD_PRODUCER,
       input: usage?.input_tokens ?? null,
       output: usage?.output_tokens ?? null,
       // The heuristic's own figure, kept next to the measured one so the two currencies

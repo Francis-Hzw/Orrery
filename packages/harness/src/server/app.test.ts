@@ -353,6 +353,7 @@ describe("context stats endpoint", () => {
         distillInputTokens: expect.any(Number),
         distillOutputTokens: expect.any(Number),
         distillUnreported: expect.any(Number),
+        distillBy: expect.any(Array),
       },
     })
   })

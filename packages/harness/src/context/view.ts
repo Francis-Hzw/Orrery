@@ -94,7 +94,13 @@ export function applyContextView(
 
   // The view has no business calling a model, so it names what needs
   // judgement and this - the thing that owns the run - decides to spend it.
-  context.distiller?.enqueue(scope.conversationId, report.distillPending, scope.runId)
+  // Whose view it was travels with the request: the spend is charged to the
+  // agent that ordered it, which is the only version of the number anyone can
+  // act on (turn one knob off, not "the conversation").
+  context.distiller?.enqueue(scope.conversationId, report.distillPending, {
+    runId: scope.runId,
+    producer: scope.agentId ?? LEAD_PRODUCER,
+  })
 
   // Published every render, not only a render that offloaded something:
   // the write guard asks "what was this model shown last time", and an

@@ -221,9 +221,18 @@ async function cdp(method, params = {}) {
   })
 }
 
+let evaluateSeq = 0
 async function evaluate(expression) {
+  // Every expression that goes to the page is kept, so a page-side SyntaxError can be
+  // diffed against what this file *meant* to send - they diverged more than once.
+  evaluateSeq += 1
+  try { fs.writeFileSync(path.join(OUT, `expr-${evaluateSeq}.js`), expression, "utf8") } catch { /* best effort */ }
   const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
-  if (result.exceptionDetails !== undefined) throw new Error(`页面脚本异常: ${JSON.stringify(result.exceptionDetails).slice(0, 200)}`)
+  if (result.exceptionDetails !== undefined) {
+    console.error("EVAL-FAIL expression: " + expression.slice(0, 600))
+    console.error("EVAL-FAIL details: " + JSON.stringify(result.exceptionDetails).slice(0, 900))
+    throw new Error("页面脚本异常（详见上方 EVAL-FAIL）")
+  }
 
   return result.result?.value
 }
@@ -527,13 +536,34 @@ async function main() {
   const replay = await evaluate(`(() => {
     const rows = (sel) => [...document.querySelectorAll(sel)].map((n) => n.innerText.replace(/\\s+/g, " ").slice(0, 120))
 
+    const text = document.body.innerText
+
     return {
       turns: document.querySelectorAll(".conv-row").length,
       board: document.querySelectorAll(".agent-task").length,
       review: document.querySelectorAll(".review-row").length,
       boardRows: rows(".agent-task"),
       reviewRows: rows(".review-row"),
-      tail: document.body.innerText.slice(-200),
+      // The context panel's bill, if this conversation's store has distillation events.
+      // Searched in the page text rather than by class: the line renders as a plain note,
+      // and reading the words is what a person does to verify it. (No backticks may appear
+      // in this comment - this code is inside a template literal.)
+      distillBill: (() => {
+        const at = text.indexOf("蒸馏 ")
+        if (at < 0) return ""
+        const line = text.slice(at, at + 120)
+        // Use fromCharCode(10): a newline escape inside this template would become a
+        // real newline and cut this script in half (third escape bug in this file).
+        const end = line.indexOf(String.fromCharCode(10))
+        return end < 0 ? line : line.slice(0, end)
+      })(),
+      // The per-agent split lines, present only when both sides of a team spent.
+      distillSplit: [text.includes("主系统"), text.includes("专家 terra")],
+      // Whether the context panel itself is on screen at all - the bill cannot render if
+      // the rail is collapsed or the panel never loaded, and that must not read as
+      // "the product does not show it".
+      panelVisible: text.includes("上下文"),
+      tail: text.slice(-200),
     }
   })()`)
   report.found.replay = replay
@@ -541,10 +571,13 @@ async function main() {
   note("回放结果", JSON.stringify({ turns: replay.turns, board: replay.board, review: replay.review }))
   note("回放的看板行", JSON.stringify(replay.boardRows))
   note("回放的复核行", JSON.stringify(replay.reviewRows))
+  note("面板蒸馏账单", replay.distillBill === "" ? `（页面上没有；面板可见=${String(replay.panelVisible)}）` : replay.distillBill)
+  note("面板账单分行", JSON.stringify(replay.distillSplit))
   note("回放判定", JSON.stringify({
     转录读得通: replay.turns > 0,
     板子行回来了: replay.board > 0,
     复核行回来了: replay.review > 0,
+    蒸馏账单在面板上: replay.distillBill !== "",
     // Same text, not just the same count: a row that returns with different numbers is a
     // replay contradicting what the user watched. Only comparable when this invocation
     // actually watched a live run - reporting "false" for a --replay-only pass would be a

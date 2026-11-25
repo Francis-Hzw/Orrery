@@ -2,6 +2,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { HumanMessage, SystemMessage } from "@langchain/core/messages"
 import { log } from "../logger"
 import { textContent } from "./offload"
+import { estimateTokens } from "./tokens"
 import { LEAD_PRODUCER } from "./store"
 import type { ContextStore } from "./store"
 
@@ -38,6 +39,21 @@ const MAX_DISTILL_INPUT_CHARS = 6_000
 /** Marks every call the distiller makes, so none of it can reach the user's stream. */
 export const DISTILLER_TAG = "orrery:distiller"
 
+/**
+ * Defaults are a safety net, sized against the one live measurement (§9.5: a six-file
+ * recon hop with three repeats spent 3 calls / 2,562 input tokens) rather than tuned to an
+ * ideal. An operator who wants a tighter or looser index budget sets the env vars.
+ */
+const DEFAULT_MAX_ENTRIES = 24
+const DEFAULT_MAX_TOKENS = 120_000
+
+export interface DistillerBudget {
+  /** Distiller calls per conversation, attempted ones included - a failed reply is spend too. */
+  maxEntries?: number
+  /** Input tokens per conversation, measured where the provider reported them. */
+  maxTokens?: number
+}
+
 export interface Distiller {
   /**
    * Fire and forget. Entries already being worked on are not queued twice: this
@@ -53,15 +69,61 @@ export interface Distiller {
   enqueue(threadId: string, ids: readonly string[], scope?: { runId?: string; producer?: string }): void
 }
 
-export function createDistiller(deps: { model: BaseChatModel; store: ContextStore }): Distiller {
-  const inFlight = new Set<string>()
+export function createDistiller(deps: {
+  model: BaseChatModel
+  store: ContextStore
+  budget?: DistillerBudget
+}): Distiller {
+  /*
+   * In-process ids already fired this session. The durable half - an entry that was tried
+   * before this process started, or one whose call is still in flight - is answered by the
+   * event's own dedupe key below and by `store.distillAttempted`, so restarting the process
+   * cannot double-spend on the same entry.
+   */
+  const fired = new Set<string>()
+  /** Calls started but not yet recorded - part of the entry cap until the event lands. */
+  let inFlight = 0
+  const key = (threadId: string, id: string): string => `${threadId}\u0000${id}`
+  const maxEntries = deps.budget?.maxEntries ?? DEFAULT_MAX_ENTRIES
+  const maxTokens = deps.budget?.maxTokens ?? DEFAULT_MAX_TOKENS
 
   return {
     enqueue(threadId, ids, scope) {
       for (const id of ids) {
-        if (inFlight.has(id)) continue
-        inFlight.add(id)
+        const runKey = key(threadId, id)
+        if (fired.has(runKey)) continue
+        if (deps.store.distillAttempted(threadId, id)) continue
+        if (deps.store.eventRecorded(threadId, "distill-skip", `skip:${id}`)) continue
 
+        const spent = deps.store.distillSpend(threadId)
+        if (spent.calls + inFlight >= maxEntries) {
+          deps.store.record({
+            threadId,
+            runId: scope?.runId ?? "no-run-id",
+            kind: "distill-skip",
+            detail: { id, producer: scope?.producer ?? LEAD_PRODUCER, reason: "budget" },
+            dedupeKey: `skip:${id}`,
+          })
+          continue
+        }
+        // What this candidate would cost is estimated from its own body, the same way
+        // eligibility was estimated when it was offloaded; everything already spent is
+        // measured, from the events.
+        const candidate = deps.store.get(threadId, id)
+        const candidateTokens = candidate === undefined ? 0 : estimateTokens(candidate.body)
+        if (spent.inputTokens + candidateTokens >= maxTokens) {
+          deps.store.record({
+            threadId,
+            runId: scope?.runId ?? "no-run-id",
+            kind: "distill-skip",
+            detail: { id, producer: scope?.producer ?? LEAD_PRODUCER, reason: "budget" },
+            dedupeKey: `skip:${id}`,
+          })
+          continue
+        }
+
+        fired.add(runKey)
+        inFlight += 1
         void distillEntry(deps.model, deps.store, threadId, id, scope)
           .then((upgraded) => {
             if (upgraded) log.info("context entry distilled", { id })
@@ -74,7 +136,9 @@ export function createDistiller(deps: { model: BaseChatModel; store: ContextStor
               detail: error instanceof Error ? error.message : String(error),
             })
           })
-          .finally(() => inFlight.delete(id))
+          .finally(() => {
+            inFlight = Math.max(0, inFlight - 1)
+          })
       }
     },
   }
@@ -143,6 +207,9 @@ export async function distillEntry(
       // stay visibly different in the row itself.
       inputChars: input.length,
     },
+    // The durable half of "one attempt per entry": a restart between the fire and this
+    // write makes the insert a no-op, and the call is not made or counted twice.
+    dedupeKey: `call:${id}`,
   })
 
   const parsed = parseEntry(textContent(reply.content))

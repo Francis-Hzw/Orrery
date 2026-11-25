@@ -69,6 +69,18 @@ describe("readOffloadConfig", () => {
     expect(readOffloadConfig({ ORRERY_AGENT_OFFLOAD: "0" })).toEqual({ agentOffload: false })
   })
 
+  it("reads the distillation caps, and ignores garbage instead of inventing a limit", () => {
+    expect(readOffloadConfig({ ORRERY_DISTILL_MAX_ENTRIES: "24", ORRERY_DISTILL_MAX_TOKENS: "120000" })).toEqual({
+      distillMaxEntries: 24,
+      distillMaxTokens: 120_000,
+    })
+    // A stray `ORRERY_DISTILL_MAX_ENTRIES=` in a .env must not become "limit of 0", which
+    // would disable the index's quality upgrade entirely and read as a working budget.
+    expect(readOffloadConfig({ ORRERY_DISTILL_MAX_ENTRIES: "" })).toEqual({})
+    expect(readOffloadConfig({ ORRERY_DISTILL_MAX_ENTRIES: "nan" })).toEqual({})
+    expect(readOffloadConfig({ ORRERY_DISTILL_MAX_TOKENS: "-5" })).toEqual({})
+  })
+
   it("ignores garbage instead of turning it into a NaN threshold", () => {
     // A NaN threshold would offload every message or none, silently, for the
     // rest of the session.

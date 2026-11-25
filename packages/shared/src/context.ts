@@ -59,6 +59,13 @@ export interface ContextStats {
    */
   distillUnreported: number
   /**
+   * Entries left mechanical because the conversation had spent its distillation budget
+   * when their turn came. This is the honest half of a cap: without it, "the index
+   * stopped improving" and "the budget ran out" look identical, and an operator tuning
+   * `ORRERY_DISTILL_MAX_ENTRIES` could not tell a working limit from a broken run.
+   */
+  distillSkipped: number
+  /**
    * The same bill, split by the view that ordered it - lead first, then each expert by
    * id. Empty array for a conversation that never distilled, not `undefined`: the panel
    * renders the length, and an absent field is a shape the wire contract cannot promise.

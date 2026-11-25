@@ -8,7 +8,13 @@ export type ConclusionKind = "tool-result" | "agent-conclusion" | "moa-reference
 /** Whether an index entry is a size-and-opening stub or a model wrote it. */
 export type SummaryKind = "mechanical" | "distilled"
 
-export type ContextEventKind = "offload" | "duplicate-observation" | "dereference" | "blind-write" | "distill-call"
+export type ContextEventKind =
+  | "offload"
+  | "duplicate-observation"
+  | "dereference"
+  | "blind-write"
+  | "distill-call"
+  | "distill-skip"
 
 /**
  * An index entry is read on every model call that shows it, so its size is not
@@ -418,6 +424,7 @@ export class ContextStore {
       distillInputTokens: 0,
       distillOutputTokens: 0,
       distillUnreported: 0,
+      distillSkipped: 0,
       distillBy: [],
     }
     const byProducer = new Map<string, ContextSpendByProducer>()
@@ -471,6 +478,9 @@ export class ContextStore {
         case "blind-write":
           stats.blindWrites += 1
           break
+        case "distill-skip":
+          stats.distillSkipped += 1
+          break
       }
     }
 
@@ -484,6 +494,57 @@ export class ContextStore {
     })
 
     return stats
+  }
+
+  /**
+   * What distillation has already spent on this conversation, as the events recorded it.
+   *
+   * The budget check reads this instead of recounting from a column, because the events are
+   * the only record of *attempts* - a call whose reply was prose cost input tokens and is
+   * gone, and a count of successful upgrades would let a run of useless calls pass for a
+   * run of free ones. Unpriced calls contribute their characters, converted the same way
+   * the eligibility estimate is, so the token cap still bites on a provider that reports
+   * no usage; that figure is labelled an estimate everywhere it is shown.
+   */
+  distillSpend(threadId: string): { calls: number; inputTokens: number; unpricedChars: number } {
+    const events = this.db
+      .prepare("select detail from context_events where thread_id = ? and kind = 'distill-call'")
+      .all(threadId) as Array<{ detail: string }>
+
+    let calls = 0
+    let inputTokens = 0
+    let unpricedChars = 0
+
+    for (const event of events) {
+      const detail = JSON.parse(event.detail) as { input?: number | null; inputChars?: number }
+      calls += 1
+      if (typeof detail.input === "number") inputTokens += detail.input
+      else unpricedChars += typeof detail.inputChars === "number" ? detail.inputChars : 0
+    }
+
+    return { calls, inputTokens, unpricedChars }
+  }
+
+  /**
+   * Whether this entry already had a distillation attempted - succeeded, failed, or
+   * skipped by the budget. One attempt per entry is what makes the budget a real cap
+   * instead of a suggestion, and it has to survive a restart: the events table is the
+   * only durable record of what was already tried, and `dedupeKey` is what keeps a
+   * retried insert from counting twice.
+   */
+  distillAttempted(threadId: string, id: string): boolean {
+    const row = this.db
+      .prepare("select 1 from context_events where thread_id = ? and kind = 'distill-call' and detail like ? limit 1")
+      .get(threadId, `%"id":"${escapeLike(id)}"%`)
+    return row !== undefined
+  }
+
+  /** Whether this entry was already skipped for a recorded reason (e.g. budget). */
+  eventRecorded(threadId: string, kind: ContextEventKind, dedupeKey: string): boolean {
+    const row = this.db
+      .prepare("select 1 from context_events where thread_id = ? and kind = ? and dedupe_key = ? limit 1")
+      .get(threadId, kind, dedupeKey)
+    return row !== undefined
   }
 }
 

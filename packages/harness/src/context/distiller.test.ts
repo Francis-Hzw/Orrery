@@ -326,3 +326,106 @@ describe("createDistiller", () => {
     expect(store.get("t-distill-9", id)?.summaryKind).toBe("mechanical")
   })
 })
+
+/**
+ * The budget is the answer to a measured complaint: distillation is one model call per
+ * offloaded entry, so its cost grows with how much the views evict, and nothing used to
+ * stop it. These cases pin the three behaviours that make a cap honest - it stops the
+ * call, it says in the ledger why an entry stayed mechanical, and it does not let one
+ * conversation's spend consume another's.
+ */
+describe("the distillation budget", () => {
+  it("stops calling after the entry cap and records why the entry stayed mechanical", async () => {
+    const first = seed("t-budget-1", "one.ts")
+    const second = seed("t-budget-1", "two.ts")
+    const { model, calls } = fakeModel(() => entry, { input_tokens: 900, output_tokens: 30 })
+    const distiller = createDistiller({ model, store, budget: { maxEntries: 1, maxTokens: 120_000 } })
+
+    distiller.enqueue("t-budget-1", [first, second])
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await tick()
+      const s = store.stats("t-budget-1")
+      if (s.distillCalls >= 1 && s.distillSkipped >= 1) break
+    }
+
+    expect(calls()).toBe(1)
+    expect(store.get("t-budget-1", first)?.summaryKind).toBe("distilled")
+    expect(store.get("t-budget-1", second)?.summaryKind).toBe("mechanical")
+    expect(store.stats("t-budget-1")).toMatchObject({ distillCalls: 1, distillSkipped: 1 })
+  })
+
+  it("does not re-record the skip on every later render", async () => {
+    const id = seed("t-budget-2", "one.ts")
+    const other = seed("t-budget-2", "two.ts")
+    const { model } = fakeModel(() => entry, { input_tokens: 900, output_tokens: 30 })
+    const distiller = createDistiller({ model, store, budget: { maxEntries: 1, maxTokens: 120_000 } })
+
+    for (let render = 0; render < 3; render += 1) distiller.enqueue("t-budget-2", [id, other])
+    for (let attempt = 0; attempt < 20 && store.stats("t-budget-2").distillSkipped < 1; attempt += 1) await tick()
+
+    // The skip is one fact per entry, and the dedupe keys are what keep the events table
+    // from filling with the same sentence once per model call - three renders over two
+    // entries, and the entry that was distilled is never counted as skipped.
+    expect(store.stats("t-budget-2").distillSkipped).toBe(1)
+  })
+
+  it("charges the candidate's own size against the token cap, using the estimate it already has", async () => {
+    const thread = "t-budget-3"
+    // The first body is small enough to fit under the cap; the second is sized so that
+    // its own estimate exceeds what is left - that is the ordering the cap has to catch.
+    const small = store.upsert({
+      threadId: thread,
+      producer: "lead",
+      kind: "tool-result",
+      title: 'read_file path="src/small.ts"',
+      summary: "正文很短",
+      body: "x".repeat(200),
+      tool: "read_file",
+      resourceKey: `file:/small.ts:0-all`,
+      subject: `file:/small.ts`,
+      contentHash: "hash-small",
+      tokensBody: 50,
+    }).id
+    const big = store.upsert({
+      threadId: thread,
+      producer: "lead",
+      kind: "tool-result",
+      title: 'read_file path="src/huge.ts"',
+      summary: "正文约 6000 字符",
+      // Well over the cap below once the estimate is applied, so the second entry cannot
+      // claim the remaining budget.
+      body: "y".repeat(6_000),
+      tool: "read_file",
+      resourceKey: `file:/huge.ts:0-all`,
+      subject: `file:/huge.ts`,
+      contentHash: "hash-huge",
+      tokensBody: 1_500,
+    }).id
+    const { model } = fakeModel(() => entry, { input_tokens: 100, output_tokens: 10 })
+    const distiller = createDistiller({ model, store, budget: { maxEntries: 10, maxTokens: 700 } })
+
+    distiller.enqueue(thread, [small, big])
+    for (let attempt = 0; attempt < 20 && store.stats(thread).distillCalls < 1; attempt += 1) await tick()
+
+    expect(store.stats(thread)).toMatchObject({ distillCalls: 1, distillSkipped: 1 })
+    expect(store.get(thread, big)?.summaryKind).toBe("mechanical")
+  })
+
+  it("keeps the budget per conversation", async () => {
+    const mine = seed("t-budget-4", "mine.ts")
+    const theirs = seed("t-budget-5", "theirs.ts")
+    const { model, calls } = fakeModel(() => entry, { input_tokens: 100, output_tokens: 10 })
+    const distiller = createDistiller({ model, store, budget: { maxEntries: 1, maxTokens: 120_000 } })
+
+    distiller.enqueue("t-budget-4", [mine])
+    for (let attempt = 0; attempt < 20 && store.stats("t-budget-4").distillCalls < 1; attempt += 1) await tick()
+    distiller.enqueue("t-budget-5", [theirs])
+    for (let attempt = 0; attempt < 20 && store.stats("t-budget-5").distillCalls < 1; attempt += 1) await tick()
+
+    // The point of per-conversation scoping: two teams rendering at once must not spend
+    // each other's allowance, or one busy conversation would silently disable another's
+    // index quality.
+    expect(calls()).toBe(2)
+    expect(store.stats("t-budget-5").distilled).toBe(1)
+  })
+})

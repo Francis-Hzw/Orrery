@@ -405,7 +405,19 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
 
     // A model call per index entry is a real spend, so it is the one part of the
     // context manager an operator can turn off without disabling offload itself.
-    const distiller = offload.distillation === false ? undefined : createDistiller({ model, store })
+    const distiller =
+      offload.distillation === false
+        ? undefined
+        : createDistiller({
+            model,
+            store,
+            budget: {
+              // Undefined falls through to the distiller's own defaults, which are sized
+              // as a safety net (§9.5); an operator only sets these to move the line.
+              ...(offload.distillMaxEntries === undefined ? {} : { maxEntries: offload.distillMaxEntries }),
+              ...(offload.distillMaxTokens === undefined ? {} : { maxTokens: offload.distillMaxTokens }),
+            },
+          })
 
     /*
      * Collaboration is off unless `team.json` says otherwise and validates. When it

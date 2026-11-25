@@ -129,6 +129,20 @@ export interface OffloadConfig {
    * and the control that leaves the knob off.
    */
   agentOffload?: boolean
+  /**
+   * Caps on the distiller, per conversation.
+   *
+   * These are the guard that did not exist when §9.5 measured the bill: distillation is
+   * one model call per offloaded entry, so its cost grows linearly with how many entries
+   * the views evict, and the only brake used to be switching the whole feature off.
+   *
+   * Defaults are a safety net, chosen to be far above anything measured (a six-file recon
+   * hop with three repeats spent 3 calls / 2,562 input tokens) - not a tuned ideal. Both
+   * are per conversation; once a conversation has spent its budget, further entries stay
+   * mechanical, which is a valid index and a visible one (the skip is counted).
+   */
+  distillMaxEntries?: number
+  distillMaxTokens?: number
 }
 
 export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): OffloadConfig {
@@ -150,6 +164,15 @@ export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): Offload
 
   const distiller = triState(env.ORRERY_DISTILL)
   if (distiller !== undefined) config.distillation = distiller
+
+  // Caps, not estimates: an operator who sets one is stating how much index quality may
+  // cost, and there is deliberately no "0 = unlimited" escape - unbounded cost is the
+  // defect these exist to close, so the way to disable the feature remains ORRERY_DISTILL=0.
+  const maxEntries = positiveInt(env.ORRERY_DISTILL_MAX_ENTRIES)
+  if (maxEntries !== undefined) config.distillMaxEntries = maxEntries
+
+  const maxTokens = positiveInt(env.ORRERY_DISTILL_MAX_TOKENS)
+  if (maxTokens !== undefined) config.distillMaxTokens = maxTokens
 
   return config
 }

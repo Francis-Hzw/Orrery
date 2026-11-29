@@ -6,7 +6,7 @@ import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/
 import type { BaseMessage } from "@langchain/core/messages"
 import type { ChatGeneration, ChatResult } from "@langchain/core/outputs"
 import { BaseChatModel } from "@langchain/core/language_models/chat_models"
-import { MemorySaver } from "@langchain/langgraph"
+import { MemorySaver, type BaseCheckpointSaver } from "@langchain/langgraph"
 import { defaultTeam, type TeamConfig } from "@orrery/shared"
 import { adaptTools } from "../tools/adapter"
 import { ToolRegistry } from "../tools/registry"
@@ -15,7 +15,9 @@ import { createRespondFindingsTool } from "../tools/verdicts"
 import { readFileTool, writeFileTool } from "../tools/fs"
 import { defaultPolicy } from "../permissions/defaults"
 import { scopeIdentity } from "./bootstrap"
-import { reviewActivityProgress } from "./lead"
+import { agentTaskProgress, reviewActivityProgress } from "./lead"
+import { NodeSqliteSaver } from "../persistence/checkpointer"
+import { historyMessages } from "../server/history"
 import { MAX_REVIEW_ROUNDS, REVIEW_STALL_LIMIT, routeAfterLead, routeAfterReview } from "./supervisor"
 import { buildTeamRuntime } from "../team/runtime"
 
@@ -44,7 +46,7 @@ class ScriptedModel extends BaseChatModel {
 
   private index = 0
 
-  constructor(private readonly turns: AIMessage[]) {
+  constructor(private readonly turns: Array<AIMessage | Error>) {
     super({})
   }
 
@@ -68,6 +70,7 @@ class ScriptedModel extends BaseChatModel {
     )
     const turn = this.turns[this.index] ?? new AIMessage({ content: "TURN-EXHAUSTED" })
     this.index += 1
+    if (turn instanceof Error) throw turn
 
     return { generations: [{ text: "", message: turn, type: "ChatGeneration" } as ChatGeneration] }
   }
@@ -118,7 +121,12 @@ interface Built {
   writerModel: ScriptedModel
 }
 
-function gate(leadTurns: AIMessage[], reviewerTurns: AIMessage[], writerTurns: AIMessage[] = [new AIMessage({ content: "我没动文件" })]): Built {
+function gate(
+  leadTurns: AIMessage[],
+  reviewerTurns: Array<AIMessage | Error>,
+  writerTurns: AIMessage[] = [new AIMessage({ content: "我没动文件" })],
+  checkpointer: BaseCheckpointSaver = new MemorySaver(),
+): Built {
   const ledger = new FindingsLedger()
   const registry = new ToolRegistry([readFileTool, writeFileTool, createReportFindingsTool(ledger)])
   const leadModel = new ScriptedModel(leadTurns)
@@ -156,7 +164,7 @@ function gate(leadTurns: AIMessage[], reviewerTurns: AIMessage[], writerTurns: A
     // One model per agent id: the reviewer is the only one enabled by default, so the
     // writer is wired only in the cases that enable it.
     modelFor: (agentId) => (agentId === "terra" ? writerModel : reviewerModel),
-    checkpointer: new MemorySaver(),
+    checkpointer,
   })
 
   return { ledger, supervisor: built.supervisor, leadModel, reviewerModel, writerModel }
@@ -238,6 +246,64 @@ describe("the routing decision", () => {
 })
 
 describe("the gate running", () => {
+  it.each([
+    { scenario: "no findings", findings: [] },
+    { scenario: "only unverified findings", findings: [invented] },
+    { scenario: "reviewer failure", findings: [] },
+  ])("replays a reviewer with $scenario after closing and reopening SQLite", async ({ scenario, findings }) => {
+    seedTarget()
+    const tag = scenario.replace(/ /g, "-")
+    const failed = scenario === "reviewer failure"
+    const database = path.join(root, `review-${tag}.sqlite`)
+    const config = { configurable: { thread_id: `gate-empty-${tag}` } }
+    const saver = NodeSqliteSaver.fromFilePath(database)
+    const run = gate(
+      [writeCall("l1 头部说明\nconst re = /a\\b/\nl3 尾部说明\n"), new AIMessage({ content: "改好了" })],
+      failed ? [new Error("reviewer unavailable")] : [findingCall(findings), new AIMessage({ content: scenario })],
+      undefined,
+      saver,
+    )
+    const live: NonNullable<ReturnType<typeof agentTaskProgress>>[] = []
+    try {
+      const stream = await run.supervisor.stream(
+        { messages: [new HumanMessage({ content: "修一下" })] },
+        { ...config, streamMode: ["custom"] },
+      )
+      for await (const item of stream as AsyncIterable<unknown>) {
+        const row = agentTaskProgress(Array.isArray(item) ? item[1] : item)
+        if (row !== undefined && row.status !== "running") live.push(row)
+      }
+      expect(live).toHaveLength(1)
+      expect(live[0]).toMatchObject({ hopId: "review-1", agentId: "saturn", status: failed ? "failed" : "done" })
+      if (failed) expect(live[0]?.error).toContain("reviewer unavailable")
+      const state = await run.supervisor.getState(config)
+      expect(state.values).toMatchObject({ reviewRounds: 1, stall: 1, deliveredKeys: [] })
+      expect(danglingToolMessages(state.values.messages)).toEqual([])
+      expect(run.leadModel.calls).toBe(2)
+      expect(run.reviewerModel.calls).toBe(failed ? 1 : 2)
+    } finally {
+      saver.close()
+    }
+
+    // A new connection and the real replay mapper: an in-memory record cannot satisfy this.
+    const reopened = NodeSqliteSaver.fromFilePath(database)
+    try {
+      const stored = await reopened.readMessageLog(config.configurable.thread_id)
+      const replay = historyMessages(stored)
+      const rows = replay.filter((message) => message.role === "activity")
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toEqual({
+        id: "hop-review-1", role: "activity", activityType: "orrery.agent.task", content: live[0],
+      })
+      expect(new Set(replay.map((message) => message.id)).size).toBe(replay.length)
+      expect(historyMessages(await reopened.readMessageLog(config.configurable.thread_id))).toEqual(replay)
+      expect(replay.filter((message) => message.role === "assistant").at(-1)).toMatchObject({ content: "改好了" })
+      expect(JSON.stringify(replay)).not.toContain(invented.claim)
+    } finally {
+      reopened.close()
+    }
+  })
+
   it("shows the lead the confirmed finding, and never the invented one", async () => {
     seedTarget()
     const run = gate(
@@ -459,6 +525,10 @@ describe("the gate running", () => {
     expect(final.recheckNagged).toBe(0)
     expect(run.leadModel.calls).toBe(6)
     expect(run.reviewerModel.calls).toBe(4)
+    const receipts = final.messages.filter((message: BaseMessage) => message.additional_kwargs.orreryHop !== undefined)
+    expect(receipts.map((message: BaseMessage) => message.additional_kwargs.orreryHop)).toMatchObject([
+      { hopId: "review-1", status: "done" }, { hopId: "review-2", status: "done" },
+    ])
   })
 
   it("does not spend a review on a turn that touched no file", async () => {

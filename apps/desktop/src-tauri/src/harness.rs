@@ -1,7 +1,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 use crate::boot::BootInfo;
+use crate::process_tree::ProcessTree;
 use crate::settings::Settings;
 
 /// The one line the sidecar prints when its listener is up. Keep in sync with
@@ -49,7 +50,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Sidecar {
     pub info: BootInfo,
-    pub child: Child,
+    pub child: ProcessTree,
 }
 
 /// Starts the bundled harness and waits for it to say where it landed.
@@ -62,7 +63,15 @@ pub struct Sidecar {
 /// The settings are read here, on every attempt, rather than handed in: the
 /// panel writes them at runtime, and a supervisor holding a copy would restart a
 /// configuration the user has already changed.
-pub fn start(resources: &Path, app_data: &Path, log_path: &Path) -> Result<Sidecar, String> {
+fn start(
+    resources: &Path,
+    app_data: &Path,
+    log_path: &Path,
+    stopping: &AtomicBool,
+) -> Result<Sidecar, String> {
+    if stopping.load(Ordering::SeqCst) {
+        return Err("sidecar startup cancelled".to_string());
+    }
     let settings = Settings::load(app_data)?;
     let resources = windows_usable(resources.to_path_buf());
     let exe = resources.join("orrery-harness.exe");
@@ -83,7 +92,11 @@ pub fn start(resources: &Path, app_data: &Path, log_path: &Path) -> Result<Sidec
     // asked for.
     log_line(
         &log,
-        &format!("sidecar paths: exe={} script={}", exe.display(), script.display()),
+        &format!(
+            "sidecar paths: exe={} script={}",
+            exe.display(),
+            script.display()
+        ),
     );
 
     let mut command = Command::new(&exe);
@@ -112,20 +125,24 @@ pub fn start(resources: &Path, app_data: &Path, log_path: &Path) -> Result<Sidec
         .env("ORRERY_PORT", "0")
         .env("ORRERY_DATA_DIR", &settings.data_dir)
         .env("ORRERY_WORKSPACE", &settings.workspace)
-        .env("ORRERY_ALLOWED_ORIGINS", "tauri://localhost,http://tauri.localhost")
+        .env(
+            "ORRERY_ALLOWED_ORIGINS",
+            "tauri://localhost,http://tauri.localhost",
+        )
         // The child does not inherit the parent's environment, so the setting
         // that keeps a local-first app from phoning home has to be said here.
         .env("COPILOTKIT_TELEMETRY_DISABLED", "1");
 
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("{}: {error}", exe.display()))?;
+    let mut child =
+        ProcessTree::spawn(&mut command).map_err(|error| format!("{}: {error}", exe.display()))?;
 
     let stdout = child
+        .child
         .stdout
         .take()
         .ok_or_else(|| "the sidecar's stdout was not piped".to_string())?;
     let stderr = child
+        .child
         .stderr
         .take()
         .ok_or_else(|| "the sidecar's stderr was not piped".to_string())?;
@@ -139,32 +156,58 @@ pub fn start(resources: &Path, app_data: &Path, log_path: &Path) -> Result<Sidec
     read_stdout(stdout, Arc::clone(&log), sender);
     read_stderr(stderr, Arc::clone(&log));
 
-    let info = match receiver.recv_timeout(HANDSHAKE_TIMEOUT) {
+    let info = match wait_for_boot(&receiver, stopping, HANDSHAKE_TIMEOUT) {
         Ok(info) => info,
-        Err(RecvTimeoutError::Timeout) => {
-            let _ = child.kill();
+        Err(BootWaitError::Cancelled) => return Err("sidecar startup cancelled".to_string()),
+        Err(BootWaitError::TimedOut) => {
             return Err(format!(
                 "the sidecar did not report its port within {}s. Last lines: {}",
                 HANDSHAKE_TIMEOUT.as_secs(),
                 log_path.display()
             ));
         }
-        Err(RecvTimeoutError::Disconnected) => {
-            // The reader reached the end of stdout without ever finding the
-            // line, which means the process died on the way up.
-            let status = child.wait().ok();
+        Err(BootWaitError::Closed) => {
+            // EOF is not proof of exit: a child can close stdout and stay alive.
+            // Never block on wait() here; dropping the attempt stops its whole job.
+            let status = child.try_wait().ok().flatten();
             return Err(format!(
-                "the sidecar exited before it was ready ({}). Last lines: {}",
+                "the sidecar closed stdout before it was ready ({}). Last lines: {}",
                 status
                     .and_then(|value| value.code())
                     .map(|code| code.to_string())
-                    .unwrap_or_else(|| "signal".to_string()),
+                    .unwrap_or_else(|| "no exit status".to_string()),
                 log_path.display()
             ));
         }
     };
 
     Ok(Sidecar { info, child })
+}
+
+#[derive(Debug)]
+enum BootWaitError {
+    Cancelled,
+    TimedOut,
+    Closed,
+}
+
+fn wait_for_boot(
+    receiver: &mpsc::Receiver<BootInfo>,
+    stopping: &AtomicBool,
+    timeout: Duration,
+) -> Result<BootInfo, BootWaitError> {
+    let started = Instant::now();
+    loop {
+        if stopping.load(Ordering::SeqCst) {
+            return Err(BootWaitError::Cancelled);
+        }
+        match receiver.recv_timeout(POLL.min(timeout.saturating_sub(started.elapsed()))) {
+            Ok(info) => return Ok(info),
+            Err(RecvTimeoutError::Timeout) if started.elapsed() < timeout => continue,
+            Err(RecvTimeoutError::Timeout) => return Err(BootWaitError::TimedOut),
+            Err(RecvTimeoutError::Disconnected) => return Err(BootWaitError::Closed),
+        }
+    }
 }
 
 fn read_stdout(
@@ -189,7 +232,7 @@ fn read_stdout(
                     }
                     Err(error) => log_line(&log, &format!("unusable handshake line: {error}")),
                 }
-                continue
+                continue;
             }
 
             log_line(&log, &line);
@@ -248,7 +291,10 @@ fn windows_usable(path: PathBuf) -> PathBuf {
         // A verbatim UNC path still needs its server and share in front of it,
         // or the stripped form names a local file called "server".
         Some(rest) => format!(r"\\{rest}"),
-        None => text.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(text.into_owned()),
+        None => text
+            .strip_prefix(r"\\?\")
+            .map(str::to_string)
+            .unwrap_or(text.into_owned()),
     };
 
     PathBuf::from(stripped)
@@ -262,9 +308,10 @@ struct HandshakeLine {
 
 /// Stops the sidecar. Called on the way out so no `orrery-harness.exe` keeps a
 /// database open, a port bound, or a shell tree alive after the window is gone.
-pub fn shutdown(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
+fn shutdown(child: &mut ProcessTree, log_path: &Path) {
+    if let Err(error) = child.stop() {
+        note(log_path, &format!("sidecar cleanup failed: {error}"));
+    }
 }
 
 /// Keeps a sidecar alive for as long as the application is open.
@@ -274,8 +321,9 @@ pub fn shutdown(child: &mut Child) {
 /// user can do is work out that the process behind it is gone.
 pub struct Supervisor {
     stopping: Arc<AtomicBool>,
-    stopped: Arc<AtomicBool>,
     restart_requested: Arc<AtomicBool>,
+    worker: Mutex<Option<thread::JoinHandle<()>>>,
+    log_path: PathBuf,
 }
 
 /// How long between two looks at the child. Long enough that a live sidecar
@@ -285,7 +333,11 @@ const POLL: Duration = Duration::from_millis(100);
 /// Waits between the first, second and third restart. A machine that is out of
 /// disk or a bundle that cannot start will fail fast and forever, so the retries
 /// are finite and the third one says so in the log.
-const BACKOFF: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(9)];
+const BACKOFF: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(9),
+];
 
 /// A sidecar that stayed up this long earns a fresh budget, so one crash after
 /// three hours of work does not spend the retries a crash loop would need.
@@ -301,23 +353,39 @@ impl Supervisor {
         app_data: PathBuf,
         log_path: PathBuf,
     ) -> Result<(Self, BootInfo), String> {
-        let Sidecar { info, child } = start(&resources, &app_data, &log_path)?;
-
         let stopping = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::new(AtomicBool::new(false));
         let restart_requested = Arc::new(AtomicBool::new(false));
+        let Sidecar { info, child } = start(&resources, &app_data, &log_path, &stopping)?;
+        let worker_log = log_path.clone();
 
-        thread::spawn({
-            let (stopping, stopped, restart_requested, app) = (
+        let worker = thread::spawn({
+            let (stopping, restart_requested, app) = (
                 Arc::clone(&stopping),
-                Arc::clone(&stopped),
                 Arc::clone(&restart_requested),
                 app.clone(),
             );
-            move || watch(child, resources, app_data, log_path, stopping, stopped, restart_requested, app)
+            move || {
+                watch(
+                    child,
+                    resources,
+                    app_data,
+                    worker_log,
+                    stopping,
+                    restart_requested,
+                    app,
+                )
+            }
         });
 
-        Ok((Self { stopping, stopped, restart_requested }, info))
+        Ok((
+            Self {
+                stopping,
+                restart_requested,
+                worker: Mutex::new(Some(worker)),
+                log_path,
+            },
+            info,
+        ))
     }
 
     /// Brings the sidecar back with whatever is on disk now.
@@ -340,23 +408,35 @@ impl Supervisor {
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
 
-        for _ in 0..100 {
-            if self.stopped.load(Ordering::SeqCst) {
-                return;
+        // Hold the lock across join so concurrent stop calls all wait for cleanup.
+        let mut worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(worker) = worker.take() {
+            if worker.join().is_err() {
+                note(
+                    &self.log_path,
+                    "sidecar supervisor panicked during shutdown",
+                );
             }
-            thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+impl Drop for Supervisor {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn watch(
-    mut child: Child,
+    mut child: ProcessTree,
     resources: PathBuf,
     app_data: PathBuf,
     log_path: PathBuf,
     stopping: Arc<AtomicBool>,
-    stopped: Arc<AtomicBool>,
     restart_requested: Arc<AtomicBool>,
     app: AppHandle,
 ) {
@@ -365,13 +445,22 @@ fn watch(
     loop {
         let started = Instant::now();
 
-        let (intentional, mut reason) = match wait_for_exit(&mut child, &stopping, &stopped, &restart_requested) {
+        let waited = wait_for_exit(&mut child, &stopping, &restart_requested);
+        // Also reap descendants when Node died on its own before starting a replacement.
+        shutdown(&mut child, &log_path);
+        let (intentional, mut reason) = match waited {
             Waited::Closing => return,
             // Asked for, so not a failure: it happens immediately and does not
             // spend the crash budget. If the new configuration then fails to come
             // up, the attempts after it are crashes like any other and back off.
             Waited::Restarting => (true, "the settings changed".to_string()),
-            Waited::Exited(status) => (false, format!("the sidecar exited ({})", describe(&status))),
+            Waited::Exited(status) => {
+                (false, format!("the sidecar exited ({})", describe(&status)))
+            }
+            Waited::Failed(error) => {
+                note(&log_path, &format!("cannot inspect sidecar: {error}"));
+                return;
+            }
         };
 
         let mut immediate = intentional;
@@ -388,8 +477,10 @@ fn watch(
                 match BACKOFF.get(failures).copied() {
                     Some(delay) => delay,
                     None => {
-                        note(&log_path, &format!("{reason}; giving up after {failures} restart attempts"));
-                        stopped.store(true, Ordering::SeqCst);
+                        note(
+                            &log_path,
+                            &format!("{reason}; giving up after {failures} restart attempts"),
+                        );
                         return;
                     }
                 }
@@ -398,17 +489,25 @@ fn watch(
             if delay.is_zero() {
                 note(&log_path, &format!("{reason}; restarting now"));
             } else {
-                note(&log_path, &format!("{reason}; restarting in {}s", delay.as_secs()));
-                thread::sleep(delay);
+                note(
+                    &log_path,
+                    &format!("{reason}; restarting in {}s", delay.as_secs()),
+                );
+                if !wait_or_stop(&stopping, delay) {
+                    return;
+                }
             }
 
             if stopping.load(Ordering::SeqCst) {
-                stopped.store(true, Ordering::SeqCst);
                 return;
             }
 
-            match start(&resources, &app_data, &log_path) {
+            match start(&resources, &app_data, &log_path, &stopping) {
                 Ok(Sidecar { info, child: next }) => {
+                    if stopping.load(Ordering::SeqCst) {
+                        // Dropping next reaps a handshake that raced with stop.
+                        return;
+                    }
                     // The new endpoint and token have to be readable before the
                     // page reloads, or the reload asks the old port for the new
                     // conversation and the restart looks like the crash.
@@ -441,12 +540,12 @@ enum Waited {
     Restarting,
     /// The application is closing, and nothing follows.
     Closing,
+    Failed(std::io::Error),
 }
 
 fn wait_for_exit(
-    child: &mut Child,
+    child: &mut ProcessTree,
     stopping: &AtomicBool,
-    stopped: &AtomicBool,
     restart_requested: &AtomicBool,
 ) -> Waited {
     loop {
@@ -454,24 +553,30 @@ fn wait_for_exit(
             Ok(Some(status)) => return Waited::Exited(status),
             Ok(None) => {
                 if stopping.load(Ordering::SeqCst) {
-                    shutdown(child);
-                    stopped.store(true, Ordering::SeqCst);
                     return Waited::Closing;
                 }
                 if restart_requested.swap(false, Ordering::SeqCst) {
-                    shutdown(child);
                     return Waited::Restarting;
                 }
                 thread::sleep(POLL);
             }
             // Nothing can be learned about a process this handle cannot query.
             // Continuing to restart would be guessing, so the app stops with it.
-            Err(_) => {
-                stopped.store(true, Ordering::SeqCst);
-                return Waited::Closing;
-            }
+            Err(error) => return Waited::Failed(error),
         }
     }
+}
+
+/// Backoff must yield promptly to shutdown, even during the longest restart delay.
+fn wait_or_stop(stopping: &AtomicBool, delay: Duration) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < delay {
+        if stopping.load(Ordering::SeqCst) {
+            return false;
+        }
+        thread::sleep(POLL.min(delay.saturating_sub(started.elapsed())));
+    }
+    !stopping.load(Ordering::SeqCst)
 }
 
 fn describe(status: &ExitStatus) -> String {
@@ -500,5 +605,111 @@ fn reload(app: &AppHandle) {
 fn note(log_path: &Path, message: &str) {
     if let Ok(log) = open_log(log_path) {
         log_line(&log, &format!("[shell] {message}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handshake_returns_the_reported_endpoint() {
+        let (sender, receiver) = mpsc::channel();
+        sender
+            .send(BootInfo {
+                url: "http://127.0.0.1:12345".into(),
+                token: "fixture".into(),
+            })
+            .unwrap();
+        let info = wait_for_boot(&receiver, &AtomicBool::new(false), HANDSHAKE_TIMEOUT).unwrap();
+        assert_eq!(info.url, "http://127.0.0.1:12345");
+        assert_eq!(info.token, "fixture");
+    }
+
+    #[test]
+    fn handshake_eof_and_timeout_are_distinct() {
+        let (sender, receiver) = mpsc::channel();
+        assert!(matches!(
+            wait_for_boot(
+                &receiver,
+                &AtomicBool::new(false),
+                Duration::from_millis(10)
+            ),
+            Err(BootWaitError::TimedOut)
+        ));
+        drop(sender);
+        assert!(matches!(
+            wait_for_boot(&receiver, &AtomicBool::new(false), HANDSHAKE_TIMEOUT),
+            Err(BootWaitError::Closed)
+        ));
+    }
+
+    #[test]
+    fn stopping_interrupts_a_pending_handshake() {
+        let (_sender, receiver) = mpsc::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopping);
+        let worker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            stop.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        assert!(matches!(
+            wait_for_boot(&receiver, &stopping, Duration::from_millis(500)),
+            Err(BootWaitError::Cancelled)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn stopping_interrupts_the_longest_restart_backoff() {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopping);
+        let worker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            stop.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        assert!(!wait_or_stop(&stopping, BACKOFF[2]));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        worker.join().unwrap();
+    }
+
+    fn supervisor_fixture() -> (Supervisor, Arc<AtomicBool>) {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopping);
+        let done = Arc::clone(&cleaned);
+        let worker = thread::spawn(move || {
+            assert!(!wait_or_stop(&stop, Duration::from_secs(30)));
+            // Model cleanup that is still in progress after a stop was requested.
+            thread::sleep(Duration::from_millis(30));
+            done.store(true, Ordering::SeqCst);
+        });
+        (
+            Supervisor {
+                stopping,
+                restart_requested: Arc::new(AtomicBool::new(false)),
+                worker: Mutex::new(Some(worker)),
+                log_path: PathBuf::new(),
+            },
+            cleaned,
+        )
+    }
+
+    #[test]
+    fn stop_waits_for_cleanup_and_is_idempotent() {
+        let (supervisor, cleaned) = supervisor_fixture();
+        supervisor.stop();
+        assert!(cleaned.load(Ordering::SeqCst));
+        supervisor.stop();
+    }
+
+    #[test]
+    fn dropping_supervisor_waits_for_cleanup() {
+        let (supervisor, cleaned) = supervisor_fixture();
+        drop(supervisor);
+        assert!(cleaned.load(Ordering::SeqCst));
     }
 }

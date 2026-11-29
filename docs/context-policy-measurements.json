@@ -1,0 +1,4423 @@
+{
+  "units": "estimated message payload tokens; no model calls, no provider usage",
+  "corpus": [
+    {
+      "file": "packages/shared/src/errors.ts",
+      "tokens": 166
+    },
+    {
+      "file": "packages/shared/src/moa.ts",
+      "tokens": 474
+    },
+    {
+      "file": "packages/harness/src/permissions/argv.ts",
+      "tokens": 558
+    },
+    {
+      "file": "packages/harness/src/permissions/defaults.ts",
+      "tokens": 581
+    },
+    {
+      "file": "packages/shared/src/permissions.ts",
+      "tokens": 633
+    },
+    {
+      "file": "packages/shared/src/providers.ts",
+      "tokens": 977
+    },
+    {
+      "file": "packages/harness/src/permissions/paths.ts",
+      "tokens": 1119
+    },
+    {
+      "file": "packages/harness/src/context/coverage.ts",
+      "tokens": 854
+    },
+    {
+      "file": "packages/shared/src/review.ts",
+      "tokens": 2381
+    },
+    {
+      "file": "packages/harness/src/tools/fs.ts",
+      "tokens": 4095
+    },
+    {
+      "file": "packages/harness/src/context/offload.ts",
+      "tokens": 7944
+    },
+    {
+      "file": "packages/harness/src/team/runtime.ts",
+      "tokens": 7482
+    }
+  ],
+  "rows": [
+    {
+      "scenario": "short",
+      "policy": "old-1500-3",
+      "rawTotal": 3583,
+      "viewTotal": 3583,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 3,
+        "raw": 1781,
+        "view": 1781,
+        "replaced": 0,
+        "whole": 2
+      },
+      "stored": 0,
+      "duplicates": 1,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 600,
+          "view": 600,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1202,
+          "view": 1202,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1781,
+          "view": 1781,
+          "replaced": 0,
+          "whole": 2
+        }
+      ]
+    },
+    {
+      "scenario": "short",
+      "policy": "candidate-512-3",
+      "rawTotal": 3583,
+      "viewTotal": 3583,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 3,
+        "raw": 1781,
+        "view": 1781,
+        "replaced": 0,
+        "whole": 2
+      },
+      "stored": 0,
+      "duplicates": 1,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 600,
+          "view": 600,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1202,
+          "view": 1202,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1781,
+          "view": 1781,
+          "replaced": 0,
+          "whole": 2
+        }
+      ]
+    },
+    {
+      "scenario": "short",
+      "policy": "candidate-512-1",
+      "rawTotal": 3583,
+      "viewTotal": 3118,
+      "savedTotal": 465,
+      "savedPercent": 12.98,
+      "final": {
+        "results": 3,
+        "raw": 1781,
+        "view": 1316,
+        "replaced": 1,
+        "whole": 2
+      },
+      "stored": 1,
+      "duplicates": 1,
+      "distillCandidates": 1,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 600,
+          "view": 600,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1202,
+          "view": 1202,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1781,
+          "view": 1316,
+          "replaced": 1,
+          "whole": 2
+        }
+      ]
+    },
+    {
+      "scenario": "short",
+      "policy": "aggressive-150-0",
+      "rawTotal": 3583,
+      "viewTotal": 3118,
+      "savedTotal": 465,
+      "savedPercent": 12.98,
+      "final": {
+        "results": 3,
+        "raw": 1781,
+        "view": 1316,
+        "replaced": 1,
+        "whole": 2
+      },
+      "stored": 1,
+      "duplicates": 1,
+      "distillCandidates": 1,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 600,
+          "view": 600,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1202,
+          "view": 1202,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1781,
+          "view": 1316,
+          "replaced": 1,
+          "whole": 2
+        }
+      ]
+    },
+    {
+      "scenario": "short",
+      "policy": "unprotected-512-3",
+      "rawTotal": 3583,
+      "viewTotal": 3583,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 3,
+        "raw": 1781,
+        "view": 1781,
+        "replaced": 0,
+        "whole": 2
+      },
+      "stored": 0,
+      "duplicates": 1,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 600,
+          "view": 600,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1202,
+          "view": 1202,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1781,
+          "view": 1781,
+          "replaced": 0,
+          "whole": 2
+        }
+      ]
+    },
+    {
+      "scenario": "short",
+      "policy": "expert-verbatim",
+      "rawTotal": 3583,
+      "viewTotal": 3583,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 3,
+        "raw": 1781,
+        "view": 1781,
+        "replaced": 0,
+        "whole": 2
+      },
+      "stored": 0,
+      "duplicates": 1,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 600,
+          "view": 600,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1202,
+          "view": 1202,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1781,
+          "view": 1781,
+          "replaced": 0,
+          "whole": 2
+        }
+      ]
+    },
+    {
+      "scenario": "short",
+      "policy": "production-default",
+      "rawTotal": 3583,
+      "viewTotal": 3583,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 3,
+        "raw": 1781,
+        "view": 1781,
+        "replaced": 0,
+        "whole": 2
+      },
+      "stored": 0,
+      "duplicates": 1,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 600,
+          "view": 600,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1202,
+          "view": 1202,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1781,
+          "view": 1781,
+          "replaced": 0,
+          "whole": 2
+        }
+      ]
+    },
+    {
+      "scenario": "medium-repeats",
+      "policy": "old-1500-3",
+      "rawTotal": 30651,
+      "viewTotal": 30651,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 9,
+        "raw": 6584,
+        "view": 6584,
+        "replaced": 0,
+        "whole": 6
+      },
+      "stored": 0,
+      "duplicates": 3,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 516,
+          "view": 516,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1095,
+          "view": 1095,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1697,
+          "view": 1697,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 2351,
+          "view": 2351,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 3349,
+          "view": 3349,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 4489,
+          "view": 4489,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4984,
+          "view": 4984,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 8,
+          "raw": 5586,
+          "view": 5586,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 9,
+          "raw": 6584,
+          "view": 6584,
+          "replaced": 0,
+          "whole": 6
+        }
+      ]
+    },
+    {
+      "scenario": "medium-repeats",
+      "policy": "candidate-512-3",
+      "rawTotal": 30651,
+      "viewTotal": 28801,
+      "savedTotal": 1850,
+      "savedPercent": 6.04,
+      "final": {
+        "results": 9,
+        "raw": 6584,
+        "view": 5217,
+        "replaced": 2,
+        "whole": 6
+      },
+      "stored": 2,
+      "duplicates": 3,
+      "distillCandidates": 2,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 516,
+          "view": 516,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1095,
+          "view": 1095,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1697,
+          "view": 1697,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 2351,
+          "view": 2351,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 3349,
+          "view": 3349,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 4489,
+          "view": 4489,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4984,
+          "view": 4984,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 8,
+          "raw": 5586,
+          "view": 5103,
+          "replaced": 1,
+          "whole": 6
+        },
+        {
+          "results": 9,
+          "raw": 6584,
+          "view": 5217,
+          "replaced": 2,
+          "whole": 6
+        }
+      ]
+    },
+    {
+      "scenario": "medium-repeats",
+      "policy": "candidate-512-1",
+      "rawTotal": 30651,
+      "viewTotal": 28801,
+      "savedTotal": 1850,
+      "savedPercent": 6.04,
+      "final": {
+        "results": 9,
+        "raw": 6584,
+        "view": 5217,
+        "replaced": 2,
+        "whole": 6
+      },
+      "stored": 2,
+      "duplicates": 3,
+      "distillCandidates": 2,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 516,
+          "view": 516,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1095,
+          "view": 1095,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1697,
+          "view": 1697,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 2351,
+          "view": 2351,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 3349,
+          "view": 3349,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 4489,
+          "view": 4489,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4984,
+          "view": 4984,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 8,
+          "raw": 5586,
+          "view": 5103,
+          "replaced": 1,
+          "whole": 6
+        },
+        {
+          "results": 9,
+          "raw": 6584,
+          "view": 5217,
+          "replaced": 2,
+          "whole": 6
+        }
+      ]
+    },
+    {
+      "scenario": "medium-repeats",
+      "policy": "aggressive-150-0",
+      "rawTotal": 30651,
+      "viewTotal": 27673,
+      "savedTotal": 2978,
+      "savedPercent": 9.72,
+      "final": {
+        "results": 9,
+        "raw": 6584,
+        "view": 4841,
+        "replaced": 3,
+        "whole": 6
+      },
+      "stored": 3,
+      "duplicates": 3,
+      "distillCandidates": 3,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 516,
+          "view": 516,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1095,
+          "view": 1095,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1697,
+          "view": 1697,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 2351,
+          "view": 2351,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 3349,
+          "view": 3349,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 4489,
+          "view": 4489,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4984,
+          "view": 4608,
+          "replaced": 1,
+          "whole": 6
+        },
+        {
+          "results": 8,
+          "raw": 5586,
+          "view": 4727,
+          "replaced": 2,
+          "whole": 6
+        },
+        {
+          "results": 9,
+          "raw": 6584,
+          "view": 4841,
+          "replaced": 3,
+          "whole": 6
+        }
+      ]
+    },
+    {
+      "scenario": "medium-repeats",
+      "policy": "unprotected-512-3",
+      "rawTotal": 30651,
+      "viewTotal": 21554,
+      "savedTotal": 9097,
+      "savedPercent": 29.68,
+      "final": {
+        "results": 9,
+        "raw": 6584,
+        "view": 3084,
+        "replaced": 5,
+        "whole": 3
+      },
+      "stored": 5,
+      "duplicates": 3,
+      "distillCandidates": 5,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 516,
+          "view": 516,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1095,
+          "view": 1095,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1697,
+          "view": 1697,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 2351,
+          "view": 2351,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 3349,
+          "view": 2848,
+          "replaced": 1,
+          "whole": 4
+        },
+        {
+          "results": 6,
+          "raw": 4489,
+          "view": 3469,
+          "replaced": 2,
+          "whole": 4
+        },
+        {
+          "results": 7,
+          "raw": 4984,
+          "view": 3388,
+          "replaced": 3,
+          "whole": 3
+        },
+        {
+          "results": 8,
+          "raw": 5586,
+          "view": 3106,
+          "replaced": 4,
+          "whole": 3
+        },
+        {
+          "results": 9,
+          "raw": 6584,
+          "view": 3084,
+          "replaced": 5,
+          "whole": 3
+        }
+      ]
+    },
+    {
+      "scenario": "medium-repeats",
+      "policy": "expert-verbatim",
+      "rawTotal": 30651,
+      "viewTotal": 30651,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 9,
+        "raw": 6584,
+        "view": 6584,
+        "replaced": 0,
+        "whole": 6
+      },
+      "stored": 0,
+      "duplicates": 3,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 516,
+          "view": 516,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1095,
+          "view": 1095,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1697,
+          "view": 1697,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 2351,
+          "view": 2351,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 3349,
+          "view": 3349,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 4489,
+          "view": 4489,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4984,
+          "view": 4984,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 8,
+          "raw": 5586,
+          "view": 5586,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 9,
+          "raw": 6584,
+          "view": 6584,
+          "replaced": 0,
+          "whole": 6
+        }
+      ]
+    },
+    {
+      "scenario": "medium-repeats",
+      "policy": "production-default",
+      "rawTotal": 30651,
+      "viewTotal": 28801,
+      "savedTotal": 1850,
+      "savedPercent": 6.04,
+      "final": {
+        "results": 9,
+        "raw": 6584,
+        "view": 5217,
+        "replaced": 2,
+        "whole": 6
+      },
+      "stored": 2,
+      "duplicates": 3,
+      "distillCandidates": 2,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 516,
+          "view": 516,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 1095,
+          "view": 1095,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1697,
+          "view": 1697,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 2351,
+          "view": 2351,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 3349,
+          "view": 3349,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 4489,
+          "view": 4489,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4984,
+          "view": 4984,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 8,
+          "raw": 5586,
+          "view": 5103,
+          "replaced": 1,
+          "whole": 6
+        },
+        {
+          "results": 9,
+          "raw": 6584,
+          "view": 5217,
+          "replaced": 2,
+          "whole": 6
+        }
+      ]
+    },
+    {
+      "scenario": "unique-files",
+      "policy": "old-1500-3",
+      "rawTotal": 87974,
+      "viewTotal": 87974,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 12,
+        "raw": 27539,
+        "view": 27539,
+        "replaced": 0,
+        "whole": 12
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "unique-files",
+      "policy": "candidate-512-3",
+      "rawTotal": 87974,
+      "viewTotal": 87974,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 12,
+        "raw": 27539,
+        "view": 27539,
+        "replaced": 0,
+        "whole": 12
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "unique-files",
+      "policy": "candidate-512-1",
+      "rawTotal": 87974,
+      "viewTotal": 87974,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 12,
+        "raw": 27539,
+        "view": 27539,
+        "replaced": 0,
+        "whole": 12
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "unique-files",
+      "policy": "aggressive-150-0",
+      "rawTotal": 87974,
+      "viewTotal": 87974,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 12,
+        "raw": 27539,
+        "view": 27539,
+        "replaced": 0,
+        "whole": 12
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "unique-files",
+      "policy": "unprotected-512-3",
+      "rawTotal": 87974,
+      "viewTotal": 67712,
+      "savedTotal": 20262,
+      "savedPercent": 23.03,
+      "final": {
+        "results": 12,
+        "raw": 27539,
+        "view": 20851,
+        "replaced": 7,
+        "whole": 5
+      },
+      "stored": 7,
+      "duplicates": 0,
+      "distillCandidates": 7,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3035,
+          "replaced": 1,
+          "whole": 5
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 3656,
+          "replaced": 2,
+          "whole": 5
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 3955,
+          "replaced": 3,
+          "whole": 5
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 5437,
+          "replaced": 4,
+          "whole": 5
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 8497,
+          "replaced": 5,
+          "whole": 5
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 15666,
+          "replaced": 6,
+          "whole": 5
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 20851,
+          "replaced": 7,
+          "whole": 5
+        }
+      ]
+    },
+    {
+      "scenario": "unique-files",
+      "policy": "expert-verbatim",
+      "rawTotal": 87974,
+      "viewTotal": 87974,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 12,
+        "raw": 27539,
+        "view": 27539,
+        "replaced": 0,
+        "whole": 12
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "unique-files",
+      "policy": "production-default",
+      "rawTotal": 87974,
+      "viewTotal": 87974,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 12,
+        "raw": 27539,
+        "view": 27539,
+        "replaced": 0,
+        "whole": 12
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "long-repeats",
+      "policy": "old-1500-3",
+      "rawTotal": 1254570,
+      "viewTotal": 908492,
+      "savedTotal": 346078,
+      "savedPercent": 27.59,
+      "final": {
+        "results": 36,
+        "raw": 82575,
+        "view": 39613,
+        "replaced": 8,
+        "whole": 12
+      },
+      "stored": 4,
+      "duplicates": 24,
+      "distillCandidates": 4,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 13,
+          "raw": 27726,
+          "view": 27726,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 14,
+          "raw": 28221,
+          "view": 28221,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 15,
+          "raw": 28800,
+          "view": 28800,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 16,
+          "raw": 29402,
+          "view": 29402,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 17,
+          "raw": 30056,
+          "view": 30056,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 18,
+          "raw": 31054,
+          "view": 31054,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 19,
+          "raw": 32194,
+          "view": 32194,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 20,
+          "raw": 33069,
+          "view": 33069,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 21,
+          "raw": 35471,
+          "view": 33188,
+          "replaced": 1,
+          "whole": 12
+        },
+        {
+          "results": 22,
+          "raw": 39587,
+          "view": 33310,
+          "replaced": 2,
+          "whole": 12
+        },
+        {
+          "results": 23,
+          "raw": 47553,
+          "view": 33441,
+          "replaced": 3,
+          "whole": 12
+        },
+        {
+          "results": 24,
+          "raw": 55057,
+          "view": 33576,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 25,
+          "raw": 55244,
+          "view": 33763,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 26,
+          "raw": 55739,
+          "view": 34258,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 27,
+          "raw": 56318,
+          "view": 34837,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 28,
+          "raw": 56920,
+          "view": 35439,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 29,
+          "raw": 57574,
+          "view": 36093,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 30,
+          "raw": 58572,
+          "view": 37091,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 31,
+          "raw": 59712,
+          "view": 38231,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 32,
+          "raw": 60587,
+          "view": 39106,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 33,
+          "raw": 62989,
+          "view": 39225,
+          "replaced": 5,
+          "whole": 12
+        },
+        {
+          "results": 34,
+          "raw": 67105,
+          "view": 39347,
+          "replaced": 6,
+          "whole": 12
+        },
+        {
+          "results": 35,
+          "raw": 75071,
+          "view": 39478,
+          "replaced": 7,
+          "whole": 12
+        },
+        {
+          "results": 36,
+          "raw": 82575,
+          "view": 39613,
+          "replaced": 8,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "long-repeats",
+      "policy": "candidate-512-3",
+      "rawTotal": 1254570,
+      "viewTotal": 799796,
+      "savedTotal": 454774,
+      "savedPercent": 36.25,
+      "final": {
+        "results": 36,
+        "raw": 82575,
+        "view": 31307,
+        "replaced": 20,
+        "whole": 12
+      },
+      "stored": 10,
+      "duplicates": 24,
+      "distillCandidates": 10,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 13,
+          "raw": 27726,
+          "view": 27726,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 14,
+          "raw": 28221,
+          "view": 28221,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 15,
+          "raw": 28800,
+          "view": 28335,
+          "replaced": 1,
+          "whole": 12
+        },
+        {
+          "results": 16,
+          "raw": 29402,
+          "view": 28454,
+          "replaced": 2,
+          "whole": 12
+        },
+        {
+          "results": 17,
+          "raw": 30056,
+          "view": 28568,
+          "replaced": 3,
+          "whole": 12
+        },
+        {
+          "results": 18,
+          "raw": 31054,
+          "view": 28682,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 19,
+          "raw": 32194,
+          "view": 28802,
+          "replaced": 5,
+          "whole": 12
+        },
+        {
+          "results": 20,
+          "raw": 33069,
+          "view": 28916,
+          "replaced": 6,
+          "whole": 12
+        },
+        {
+          "results": 21,
+          "raw": 35471,
+          "view": 29035,
+          "replaced": 7,
+          "whole": 12
+        },
+        {
+          "results": 22,
+          "raw": 39587,
+          "view": 29157,
+          "replaced": 8,
+          "whole": 12
+        },
+        {
+          "results": 23,
+          "raw": 47553,
+          "view": 29288,
+          "replaced": 9,
+          "whole": 12
+        },
+        {
+          "results": 24,
+          "raw": 55057,
+          "view": 29423,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 25,
+          "raw": 55244,
+          "view": 29610,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 26,
+          "raw": 55739,
+          "view": 30105,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 27,
+          "raw": 56318,
+          "view": 30219,
+          "replaced": 11,
+          "whole": 12
+        },
+        {
+          "results": 28,
+          "raw": 56920,
+          "view": 30338,
+          "replaced": 12,
+          "whole": 12
+        },
+        {
+          "results": 29,
+          "raw": 57574,
+          "view": 30452,
+          "replaced": 13,
+          "whole": 12
+        },
+        {
+          "results": 30,
+          "raw": 58572,
+          "view": 30566,
+          "replaced": 14,
+          "whole": 12
+        },
+        {
+          "results": 31,
+          "raw": 59712,
+          "view": 30686,
+          "replaced": 15,
+          "whole": 12
+        },
+        {
+          "results": 32,
+          "raw": 60587,
+          "view": 30800,
+          "replaced": 16,
+          "whole": 12
+        },
+        {
+          "results": 33,
+          "raw": 62989,
+          "view": 30919,
+          "replaced": 17,
+          "whole": 12
+        },
+        {
+          "results": 34,
+          "raw": 67105,
+          "view": 31041,
+          "replaced": 18,
+          "whole": 12
+        },
+        {
+          "results": 35,
+          "raw": 75071,
+          "view": 31172,
+          "replaced": 19,
+          "whole": 12
+        },
+        {
+          "results": 36,
+          "raw": 82575,
+          "view": 31307,
+          "replaced": 20,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "long-repeats",
+      "policy": "candidate-512-1",
+      "rawTotal": 1254570,
+      "viewTotal": 799796,
+      "savedTotal": 454774,
+      "savedPercent": 36.25,
+      "final": {
+        "results": 36,
+        "raw": 82575,
+        "view": 31307,
+        "replaced": 20,
+        "whole": 12
+      },
+      "stored": 10,
+      "duplicates": 24,
+      "distillCandidates": 10,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 13,
+          "raw": 27726,
+          "view": 27726,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 14,
+          "raw": 28221,
+          "view": 28221,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 15,
+          "raw": 28800,
+          "view": 28335,
+          "replaced": 1,
+          "whole": 12
+        },
+        {
+          "results": 16,
+          "raw": 29402,
+          "view": 28454,
+          "replaced": 2,
+          "whole": 12
+        },
+        {
+          "results": 17,
+          "raw": 30056,
+          "view": 28568,
+          "replaced": 3,
+          "whole": 12
+        },
+        {
+          "results": 18,
+          "raw": 31054,
+          "view": 28682,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 19,
+          "raw": 32194,
+          "view": 28802,
+          "replaced": 5,
+          "whole": 12
+        },
+        {
+          "results": 20,
+          "raw": 33069,
+          "view": 28916,
+          "replaced": 6,
+          "whole": 12
+        },
+        {
+          "results": 21,
+          "raw": 35471,
+          "view": 29035,
+          "replaced": 7,
+          "whole": 12
+        },
+        {
+          "results": 22,
+          "raw": 39587,
+          "view": 29157,
+          "replaced": 8,
+          "whole": 12
+        },
+        {
+          "results": 23,
+          "raw": 47553,
+          "view": 29288,
+          "replaced": 9,
+          "whole": 12
+        },
+        {
+          "results": 24,
+          "raw": 55057,
+          "view": 29423,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 25,
+          "raw": 55244,
+          "view": 29610,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 26,
+          "raw": 55739,
+          "view": 30105,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 27,
+          "raw": 56318,
+          "view": 30219,
+          "replaced": 11,
+          "whole": 12
+        },
+        {
+          "results": 28,
+          "raw": 56920,
+          "view": 30338,
+          "replaced": 12,
+          "whole": 12
+        },
+        {
+          "results": 29,
+          "raw": 57574,
+          "view": 30452,
+          "replaced": 13,
+          "whole": 12
+        },
+        {
+          "results": 30,
+          "raw": 58572,
+          "view": 30566,
+          "replaced": 14,
+          "whole": 12
+        },
+        {
+          "results": 31,
+          "raw": 59712,
+          "view": 30686,
+          "replaced": 15,
+          "whole": 12
+        },
+        {
+          "results": 32,
+          "raw": 60587,
+          "view": 30800,
+          "replaced": 16,
+          "whole": 12
+        },
+        {
+          "results": 33,
+          "raw": 62989,
+          "view": 30919,
+          "replaced": 17,
+          "whole": 12
+        },
+        {
+          "results": 34,
+          "raw": 67105,
+          "view": 31041,
+          "replaced": 18,
+          "whole": 12
+        },
+        {
+          "results": 35,
+          "raw": 75071,
+          "view": 31172,
+          "replaced": 19,
+          "whole": 12
+        },
+        {
+          "results": 36,
+          "raw": 82575,
+          "view": 31307,
+          "replaced": 20,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "long-repeats",
+      "policy": "aggressive-150-0",
+      "rawTotal": 1254570,
+      "viewTotal": 784348,
+      "savedTotal": 470222,
+      "savedPercent": 37.48,
+      "final": {
+        "results": 36,
+        "raw": 82575,
+        "view": 30407,
+        "replaced": 24,
+        "whole": 12
+      },
+      "stored": 12,
+      "duplicates": 24,
+      "distillCandidates": 12,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 13,
+          "raw": 27726,
+          "view": 27652,
+          "replaced": 1,
+          "whole": 12
+        },
+        {
+          "results": 14,
+          "raw": 28221,
+          "view": 27771,
+          "replaced": 2,
+          "whole": 12
+        },
+        {
+          "results": 15,
+          "raw": 28800,
+          "view": 27885,
+          "replaced": 3,
+          "whole": 12
+        },
+        {
+          "results": 16,
+          "raw": 29402,
+          "view": 28004,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 17,
+          "raw": 30056,
+          "view": 28118,
+          "replaced": 5,
+          "whole": 12
+        },
+        {
+          "results": 18,
+          "raw": 31054,
+          "view": 28232,
+          "replaced": 6,
+          "whole": 12
+        },
+        {
+          "results": 19,
+          "raw": 32194,
+          "view": 28352,
+          "replaced": 7,
+          "whole": 12
+        },
+        {
+          "results": 20,
+          "raw": 33069,
+          "view": 28466,
+          "replaced": 8,
+          "whole": 12
+        },
+        {
+          "results": 21,
+          "raw": 35471,
+          "view": 28585,
+          "replaced": 9,
+          "whole": 12
+        },
+        {
+          "results": 22,
+          "raw": 39587,
+          "view": 28707,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 23,
+          "raw": 47553,
+          "view": 28838,
+          "replaced": 11,
+          "whole": 12
+        },
+        {
+          "results": 24,
+          "raw": 55057,
+          "view": 28973,
+          "replaced": 12,
+          "whole": 12
+        },
+        {
+          "results": 25,
+          "raw": 55244,
+          "view": 29086,
+          "replaced": 13,
+          "whole": 12
+        },
+        {
+          "results": 26,
+          "raw": 55739,
+          "view": 29205,
+          "replaced": 14,
+          "whole": 12
+        },
+        {
+          "results": 27,
+          "raw": 56318,
+          "view": 29319,
+          "replaced": 15,
+          "whole": 12
+        },
+        {
+          "results": 28,
+          "raw": 56920,
+          "view": 29438,
+          "replaced": 16,
+          "whole": 12
+        },
+        {
+          "results": 29,
+          "raw": 57574,
+          "view": 29552,
+          "replaced": 17,
+          "whole": 12
+        },
+        {
+          "results": 30,
+          "raw": 58572,
+          "view": 29666,
+          "replaced": 18,
+          "whole": 12
+        },
+        {
+          "results": 31,
+          "raw": 59712,
+          "view": 29786,
+          "replaced": 19,
+          "whole": 12
+        },
+        {
+          "results": 32,
+          "raw": 60587,
+          "view": 29900,
+          "replaced": 20,
+          "whole": 12
+        },
+        {
+          "results": 33,
+          "raw": 62989,
+          "view": 30019,
+          "replaced": 21,
+          "whole": 12
+        },
+        {
+          "results": 34,
+          "raw": 67105,
+          "view": 30141,
+          "replaced": 22,
+          "whole": 12
+        },
+        {
+          "results": 35,
+          "raw": 75071,
+          "view": 30272,
+          "replaced": 23,
+          "whole": 12
+        },
+        {
+          "results": 36,
+          "raw": 82575,
+          "view": 30407,
+          "replaced": 24,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "long-repeats",
+      "policy": "unprotected-512-3",
+      "rawTotal": 1254570,
+      "viewTotal": 306413,
+      "savedTotal": 948157,
+      "savedPercent": 75.58,
+      "final": {
+        "results": 36,
+        "raw": 82575,
+        "view": 24115,
+        "replaced": 27,
+        "whole": 5
+      },
+      "stored": 10,
+      "duplicates": 24,
+      "distillCandidates": 10,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3035,
+          "replaced": 1,
+          "whole": 5
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 3656,
+          "replaced": 2,
+          "whole": 5
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 3955,
+          "replaced": 3,
+          "whole": 5
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 5437,
+          "replaced": 4,
+          "whole": 5
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 8497,
+          "replaced": 5,
+          "whole": 5
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 15666,
+          "replaced": 6,
+          "whole": 5
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 20851,
+          "replaced": 7,
+          "whole": 5
+        },
+        {
+          "results": 13,
+          "raw": 27726,
+          "view": 17008,
+          "replaced": 8,
+          "whole": 4
+        },
+        {
+          "results": 14,
+          "raw": 28221,
+          "view": 9632,
+          "replaced": 9,
+          "whole": 3
+        },
+        {
+          "results": 15,
+          "raw": 28800,
+          "view": 2843,
+          "replaced": 10,
+          "whole": 3
+        },
+        {
+          "results": 16,
+          "raw": 29402,
+          "view": 3481,
+          "replaced": 10,
+          "whole": 4
+        },
+        {
+          "results": 17,
+          "raw": 30056,
+          "view": 4171,
+          "replaced": 10,
+          "whole": 5
+        },
+        {
+          "results": 18,
+          "raw": 31054,
+          "view": 4668,
+          "replaced": 11,
+          "whole": 5
+        },
+        {
+          "results": 19,
+          "raw": 32194,
+          "view": 5289,
+          "replaced": 12,
+          "whole": 5
+        },
+        {
+          "results": 20,
+          "raw": 33069,
+          "view": 5588,
+          "replaced": 13,
+          "whole": 5
+        },
+        {
+          "results": 21,
+          "raw": 35471,
+          "view": 7070,
+          "replaced": 14,
+          "whole": 5
+        },
+        {
+          "results": 22,
+          "raw": 39587,
+          "view": 10130,
+          "replaced": 15,
+          "whole": 5
+        },
+        {
+          "results": 23,
+          "raw": 47553,
+          "view": 17299,
+          "replaced": 16,
+          "whole": 5
+        },
+        {
+          "results": 24,
+          "raw": 55057,
+          "view": 22483,
+          "replaced": 17,
+          "whole": 5
+        },
+        {
+          "results": 25,
+          "raw": 55244,
+          "view": 18604,
+          "replaced": 18,
+          "whole": 4
+        },
+        {
+          "results": 26,
+          "raw": 55739,
+          "view": 11192,
+          "replaced": 19,
+          "whole": 3
+        },
+        {
+          "results": 27,
+          "raw": 56318,
+          "view": 4404,
+          "replaced": 20,
+          "whole": 3
+        },
+        {
+          "results": 28,
+          "raw": 56920,
+          "view": 5078,
+          "replaced": 20,
+          "whole": 4
+        },
+        {
+          "results": 29,
+          "raw": 57574,
+          "view": 5804,
+          "replaced": 20,
+          "whole": 5
+        },
+        {
+          "results": 30,
+          "raw": 58572,
+          "view": 6301,
+          "replaced": 21,
+          "whole": 5
+        },
+        {
+          "results": 31,
+          "raw": 59712,
+          "view": 6922,
+          "replaced": 22,
+          "whole": 5
+        },
+        {
+          "results": 32,
+          "raw": 60587,
+          "view": 7221,
+          "replaced": 23,
+          "whole": 5
+        },
+        {
+          "results": 33,
+          "raw": 62989,
+          "view": 8703,
+          "replaced": 24,
+          "whole": 5
+        },
+        {
+          "results": 34,
+          "raw": 67105,
+          "view": 11763,
+          "replaced": 25,
+          "whole": 5
+        },
+        {
+          "results": 35,
+          "raw": 75071,
+          "view": 18932,
+          "replaced": 26,
+          "whole": 5
+        },
+        {
+          "results": 36,
+          "raw": 82575,
+          "view": 24115,
+          "replaced": 27,
+          "whole": 5
+        }
+      ]
+    },
+    {
+      "scenario": "long-repeats",
+      "policy": "expert-verbatim",
+      "rawTotal": 1254570,
+      "viewTotal": 1254570,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 36,
+        "raw": 82575,
+        "view": 82575,
+        "replaced": 0,
+        "whole": 12
+      },
+      "stored": 0,
+      "duplicates": 24,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 13,
+          "raw": 27726,
+          "view": 27726,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 14,
+          "raw": 28221,
+          "view": 28221,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 15,
+          "raw": 28800,
+          "view": 28800,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 16,
+          "raw": 29402,
+          "view": 29402,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 17,
+          "raw": 30056,
+          "view": 30056,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 18,
+          "raw": 31054,
+          "view": 31054,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 19,
+          "raw": 32194,
+          "view": 32194,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 20,
+          "raw": 33069,
+          "view": 33069,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 21,
+          "raw": 35471,
+          "view": 35471,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 22,
+          "raw": 39587,
+          "view": 39587,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 23,
+          "raw": 47553,
+          "view": 47553,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 24,
+          "raw": 55057,
+          "view": 55057,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 25,
+          "raw": 55244,
+          "view": 55244,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 26,
+          "raw": 55739,
+          "view": 55739,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 27,
+          "raw": 56318,
+          "view": 56318,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 28,
+          "raw": 56920,
+          "view": 56920,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 29,
+          "raw": 57574,
+          "view": 57574,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 30,
+          "raw": 58572,
+          "view": 58572,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 31,
+          "raw": 59712,
+          "view": 59712,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 32,
+          "raw": 60587,
+          "view": 60587,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 33,
+          "raw": 62989,
+          "view": 62989,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 34,
+          "raw": 67105,
+          "view": 67105,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 35,
+          "raw": 75071,
+          "view": 75071,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 36,
+          "raw": 82575,
+          "view": 82575,
+          "replaced": 0,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "long-repeats",
+      "policy": "production-default",
+      "rawTotal": 1254570,
+      "viewTotal": 799796,
+      "savedTotal": 454774,
+      "savedPercent": 36.25,
+      "final": {
+        "results": 36,
+        "raw": 82575,
+        "view": 31307,
+        "replaced": 20,
+        "whole": 12
+      },
+      "stored": 10,
+      "duplicates": 24,
+      "distillCandidates": 10,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 208,
+          "view": 208,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 703,
+          "view": 703,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 3,
+          "raw": 1282,
+          "view": 1282,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 4,
+          "raw": 1884,
+          "view": 1884,
+          "replaced": 0,
+          "whole": 4
+        },
+        {
+          "results": 5,
+          "raw": 2538,
+          "view": 2538,
+          "replaced": 0,
+          "whole": 5
+        },
+        {
+          "results": 6,
+          "raw": 3536,
+          "view": 3536,
+          "replaced": 0,
+          "whole": 6
+        },
+        {
+          "results": 7,
+          "raw": 4676,
+          "view": 4676,
+          "replaced": 0,
+          "whole": 7
+        },
+        {
+          "results": 8,
+          "raw": 5551,
+          "view": 5551,
+          "replaced": 0,
+          "whole": 8
+        },
+        {
+          "results": 9,
+          "raw": 7953,
+          "view": 7953,
+          "replaced": 0,
+          "whole": 9
+        },
+        {
+          "results": 10,
+          "raw": 12069,
+          "view": 12069,
+          "replaced": 0,
+          "whole": 10
+        },
+        {
+          "results": 11,
+          "raw": 20035,
+          "view": 20035,
+          "replaced": 0,
+          "whole": 11
+        },
+        {
+          "results": 12,
+          "raw": 27539,
+          "view": 27539,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 13,
+          "raw": 27726,
+          "view": 27726,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 14,
+          "raw": 28221,
+          "view": 28221,
+          "replaced": 0,
+          "whole": 12
+        },
+        {
+          "results": 15,
+          "raw": 28800,
+          "view": 28335,
+          "replaced": 1,
+          "whole": 12
+        },
+        {
+          "results": 16,
+          "raw": 29402,
+          "view": 28454,
+          "replaced": 2,
+          "whole": 12
+        },
+        {
+          "results": 17,
+          "raw": 30056,
+          "view": 28568,
+          "replaced": 3,
+          "whole": 12
+        },
+        {
+          "results": 18,
+          "raw": 31054,
+          "view": 28682,
+          "replaced": 4,
+          "whole": 12
+        },
+        {
+          "results": 19,
+          "raw": 32194,
+          "view": 28802,
+          "replaced": 5,
+          "whole": 12
+        },
+        {
+          "results": 20,
+          "raw": 33069,
+          "view": 28916,
+          "replaced": 6,
+          "whole": 12
+        },
+        {
+          "results": 21,
+          "raw": 35471,
+          "view": 29035,
+          "replaced": 7,
+          "whole": 12
+        },
+        {
+          "results": 22,
+          "raw": 39587,
+          "view": 29157,
+          "replaced": 8,
+          "whole": 12
+        },
+        {
+          "results": 23,
+          "raw": 47553,
+          "view": 29288,
+          "replaced": 9,
+          "whole": 12
+        },
+        {
+          "results": 24,
+          "raw": 55057,
+          "view": 29423,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 25,
+          "raw": 55244,
+          "view": 29610,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 26,
+          "raw": 55739,
+          "view": 30105,
+          "replaced": 10,
+          "whole": 12
+        },
+        {
+          "results": 27,
+          "raw": 56318,
+          "view": 30219,
+          "replaced": 11,
+          "whole": 12
+        },
+        {
+          "results": 28,
+          "raw": 56920,
+          "view": 30338,
+          "replaced": 12,
+          "whole": 12
+        },
+        {
+          "results": 29,
+          "raw": 57574,
+          "view": 30452,
+          "replaced": 13,
+          "whole": 12
+        },
+        {
+          "results": 30,
+          "raw": 58572,
+          "view": 30566,
+          "replaced": 14,
+          "whole": 12
+        },
+        {
+          "results": 31,
+          "raw": 59712,
+          "view": 30686,
+          "replaced": 15,
+          "whole": 12
+        },
+        {
+          "results": 32,
+          "raw": 60587,
+          "view": 30800,
+          "replaced": 16,
+          "whole": 12
+        },
+        {
+          "results": 33,
+          "raw": 62989,
+          "view": 30919,
+          "replaced": 17,
+          "whole": 12
+        },
+        {
+          "results": 34,
+          "raw": 67105,
+          "view": 31041,
+          "replaced": 18,
+          "whole": 12
+        },
+        {
+          "results": 35,
+          "raw": 75071,
+          "view": 31172,
+          "replaced": 19,
+          "whole": 12
+        },
+        {
+          "results": 36,
+          "raw": 82575,
+          "view": 31307,
+          "replaced": 20,
+          "whole": 12
+        }
+      ]
+    },
+    {
+      "scenario": "large-shell",
+      "policy": "old-1500-3",
+      "rawTotal": 107835,
+      "viewTotal": 77529,
+      "savedTotal": 30306,
+      "savedPercent": 28.1,
+      "final": {
+        "results": 6,
+        "raw": 30795,
+        "view": 15642,
+        "replaced": 3,
+        "whole": 0
+      },
+      "stored": 3,
+      "duplicates": 0,
+      "distillCandidates": 3,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 5150,
+          "view": 5150,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 2,
+          "raw": 10279,
+          "view": 10279,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 15408,
+          "view": 15408,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 4,
+          "raw": 20537,
+          "view": 15486,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 5,
+          "raw": 25666,
+          "view": 15564,
+          "replaced": 2,
+          "whole": 0
+        },
+        {
+          "results": 6,
+          "raw": 30795,
+          "view": 15642,
+          "replaced": 3,
+          "whole": 0
+        }
+      ]
+    },
+    {
+      "scenario": "large-shell",
+      "policy": "candidate-512-3",
+      "rawTotal": 107835,
+      "viewTotal": 77529,
+      "savedTotal": 30306,
+      "savedPercent": 28.1,
+      "final": {
+        "results": 6,
+        "raw": 30795,
+        "view": 15642,
+        "replaced": 3,
+        "whole": 0
+      },
+      "stored": 3,
+      "duplicates": 0,
+      "distillCandidates": 3,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 5150,
+          "view": 5150,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 2,
+          "raw": 10279,
+          "view": 10279,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 15408,
+          "view": 15408,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 4,
+          "raw": 20537,
+          "view": 15486,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 5,
+          "raw": 25666,
+          "view": 15564,
+          "replaced": 2,
+          "whole": 0
+        },
+        {
+          "results": 6,
+          "raw": 30795,
+          "view": 15642,
+          "replaced": 3,
+          "whole": 0
+        }
+      ]
+    },
+    {
+      "scenario": "large-shell",
+      "policy": "candidate-512-1",
+      "rawTotal": 107835,
+      "viewTotal": 32070,
+      "savedTotal": 75765,
+      "savedPercent": 70.26,
+      "final": {
+        "results": 6,
+        "raw": 30795,
+        "view": 5540,
+        "replaced": 5,
+        "whole": 0
+      },
+      "stored": 5,
+      "duplicates": 0,
+      "distillCandidates": 5,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 5150,
+          "view": 5150,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 2,
+          "raw": 10279,
+          "view": 5228,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 15408,
+          "view": 5306,
+          "replaced": 2,
+          "whole": 0
+        },
+        {
+          "results": 4,
+          "raw": 20537,
+          "view": 5384,
+          "replaced": 3,
+          "whole": 0
+        },
+        {
+          "results": 5,
+          "raw": 25666,
+          "view": 5462,
+          "replaced": 4,
+          "whole": 0
+        },
+        {
+          "results": 6,
+          "raw": 30795,
+          "view": 5540,
+          "replaced": 5,
+          "whole": 0
+        }
+      ]
+    },
+    {
+      "scenario": "large-shell",
+      "policy": "aggressive-150-0",
+      "rawTotal": 107835,
+      "viewTotal": 32070,
+      "savedTotal": 75765,
+      "savedPercent": 70.26,
+      "final": {
+        "results": 6,
+        "raw": 30795,
+        "view": 5540,
+        "replaced": 5,
+        "whole": 0
+      },
+      "stored": 5,
+      "duplicates": 0,
+      "distillCandidates": 5,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 5150,
+          "view": 5150,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 2,
+          "raw": 10279,
+          "view": 5228,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 15408,
+          "view": 5306,
+          "replaced": 2,
+          "whole": 0
+        },
+        {
+          "results": 4,
+          "raw": 20537,
+          "view": 5384,
+          "replaced": 3,
+          "whole": 0
+        },
+        {
+          "results": 5,
+          "raw": 25666,
+          "view": 5462,
+          "replaced": 4,
+          "whole": 0
+        },
+        {
+          "results": 6,
+          "raw": 30795,
+          "view": 5540,
+          "replaced": 5,
+          "whole": 0
+        }
+      ]
+    },
+    {
+      "scenario": "large-shell",
+      "policy": "unprotected-512-3",
+      "rawTotal": 107835,
+      "viewTotal": 77529,
+      "savedTotal": 30306,
+      "savedPercent": 28.1,
+      "final": {
+        "results": 6,
+        "raw": 30795,
+        "view": 15642,
+        "replaced": 3,
+        "whole": 0
+      },
+      "stored": 3,
+      "duplicates": 0,
+      "distillCandidates": 3,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 5150,
+          "view": 5150,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 2,
+          "raw": 10279,
+          "view": 10279,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 15408,
+          "view": 15408,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 4,
+          "raw": 20537,
+          "view": 15486,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 5,
+          "raw": 25666,
+          "view": 15564,
+          "replaced": 2,
+          "whole": 0
+        },
+        {
+          "results": 6,
+          "raw": 30795,
+          "view": 15642,
+          "replaced": 3,
+          "whole": 0
+        }
+      ]
+    },
+    {
+      "scenario": "large-shell",
+      "policy": "expert-verbatim",
+      "rawTotal": 107835,
+      "viewTotal": 107835,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 6,
+        "raw": 30795,
+        "view": 30795,
+        "replaced": 0,
+        "whole": 0
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 5150,
+          "view": 5150,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 2,
+          "raw": 10279,
+          "view": 10279,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 15408,
+          "view": 15408,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 4,
+          "raw": 20537,
+          "view": 20537,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 5,
+          "raw": 25666,
+          "view": 25666,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 6,
+          "raw": 30795,
+          "view": 30795,
+          "replaced": 0,
+          "whole": 0
+        }
+      ]
+    },
+    {
+      "scenario": "large-shell",
+      "policy": "production-default",
+      "rawTotal": 107835,
+      "viewTotal": 77529,
+      "savedTotal": 30306,
+      "savedPercent": 28.1,
+      "final": {
+        "results": 6,
+        "raw": 30795,
+        "view": 15642,
+        "replaced": 3,
+        "whole": 0
+      },
+      "stored": 3,
+      "duplicates": 0,
+      "distillCandidates": 3,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 5150,
+          "view": 5150,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 2,
+          "raw": 10279,
+          "view": 10279,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 15408,
+          "view": 15408,
+          "replaced": 0,
+          "whole": 0
+        },
+        {
+          "results": 4,
+          "raw": 20537,
+          "view": 15486,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 5,
+          "raw": 25666,
+          "view": 15564,
+          "replaced": 2,
+          "whole": 0
+        },
+        {
+          "results": 6,
+          "raw": 30795,
+          "view": 15642,
+          "replaced": 3,
+          "whole": 0
+        }
+      ]
+    },
+    {
+      "scenario": "whole-then-window",
+      "policy": "old-1500-3",
+      "rawTotal": 31570,
+      "viewTotal": 19480,
+      "savedTotal": 12090,
+      "savedPercent": 38.3,
+      "final": {
+        "results": 6,
+        "raw": 7034,
+        "view": 3004,
+        "replaced": 1,
+        "whole": 4
+      },
+      "stored": 1,
+      "duplicates": 0,
+      "distillCandidates": 1,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 4137,
+          "view": 4137,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 4201,
+          "view": 4201,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 3,
+          "raw": 4780,
+          "view": 4780,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 4,
+          "raw": 5382,
+          "view": 1352,
+          "replaced": 1,
+          "whole": 2
+        },
+        {
+          "results": 5,
+          "raw": 6036,
+          "view": 2006,
+          "replaced": 1,
+          "whole": 3
+        },
+        {
+          "results": 6,
+          "raw": 7034,
+          "view": 3004,
+          "replaced": 1,
+          "whole": 4
+        }
+      ]
+    },
+    {
+      "scenario": "whole-then-window",
+      "policy": "candidate-512-3",
+      "rawTotal": 31570,
+      "viewTotal": 19480,
+      "savedTotal": 12090,
+      "savedPercent": 38.3,
+      "final": {
+        "results": 6,
+        "raw": 7034,
+        "view": 3004,
+        "replaced": 1,
+        "whole": 4
+      },
+      "stored": 1,
+      "duplicates": 0,
+      "distillCandidates": 1,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 4137,
+          "view": 4137,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 4201,
+          "view": 4201,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 3,
+          "raw": 4780,
+          "view": 4780,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 4,
+          "raw": 5382,
+          "view": 1352,
+          "replaced": 1,
+          "whole": 2
+        },
+        {
+          "results": 5,
+          "raw": 6036,
+          "view": 2006,
+          "replaced": 1,
+          "whole": 3
+        },
+        {
+          "results": 6,
+          "raw": 7034,
+          "view": 3004,
+          "replaced": 1,
+          "whole": 4
+        }
+      ]
+    },
+    {
+      "scenario": "whole-then-window",
+      "policy": "candidate-512-1",
+      "rawTotal": 31570,
+      "viewTotal": 11420,
+      "savedTotal": 20150,
+      "savedPercent": 63.83,
+      "final": {
+        "results": 6,
+        "raw": 7034,
+        "view": 3004,
+        "replaced": 1,
+        "whole": 4
+      },
+      "stored": 2,
+      "duplicates": 0,
+      "distillCandidates": 1,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 4137,
+          "view": 4137,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 4201,
+          "view": 171,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 4780,
+          "view": 750,
+          "replaced": 1,
+          "whole": 1
+        },
+        {
+          "results": 4,
+          "raw": 5382,
+          "view": 1352,
+          "replaced": 1,
+          "whole": 2
+        },
+        {
+          "results": 5,
+          "raw": 6036,
+          "view": 2006,
+          "replaced": 1,
+          "whole": 3
+        },
+        {
+          "results": 6,
+          "raw": 7034,
+          "view": 3004,
+          "replaced": 1,
+          "whole": 4
+        }
+      ]
+    },
+    {
+      "scenario": "whole-then-window",
+      "policy": "aggressive-150-0",
+      "rawTotal": 31570,
+      "viewTotal": 11420,
+      "savedTotal": 20150,
+      "savedPercent": 63.83,
+      "final": {
+        "results": 6,
+        "raw": 7034,
+        "view": 3004,
+        "replaced": 1,
+        "whole": 4
+      },
+      "stored": 2,
+      "duplicates": 0,
+      "distillCandidates": 1,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 4137,
+          "view": 4137,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 4201,
+          "view": 171,
+          "replaced": 1,
+          "whole": 0
+        },
+        {
+          "results": 3,
+          "raw": 4780,
+          "view": 750,
+          "replaced": 1,
+          "whole": 1
+        },
+        {
+          "results": 4,
+          "raw": 5382,
+          "view": 1352,
+          "replaced": 1,
+          "whole": 2
+        },
+        {
+          "results": 5,
+          "raw": 6036,
+          "view": 2006,
+          "replaced": 1,
+          "whole": 3
+        },
+        {
+          "results": 6,
+          "raw": 7034,
+          "view": 3004,
+          "replaced": 1,
+          "whole": 4
+        }
+      ]
+    },
+    {
+      "scenario": "whole-then-window",
+      "policy": "unprotected-512-3",
+      "rawTotal": 31570,
+      "viewTotal": 18979,
+      "savedTotal": 12591,
+      "savedPercent": 39.88,
+      "final": {
+        "results": 6,
+        "raw": 7034,
+        "view": 2503,
+        "replaced": 2,
+        "whole": 3
+      },
+      "stored": 2,
+      "duplicates": 0,
+      "distillCandidates": 2,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 4137,
+          "view": 4137,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 4201,
+          "view": 4201,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 3,
+          "raw": 4780,
+          "view": 4780,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 4,
+          "raw": 5382,
+          "view": 1352,
+          "replaced": 1,
+          "whole": 2
+        },
+        {
+          "results": 5,
+          "raw": 6036,
+          "view": 2006,
+          "replaced": 1,
+          "whole": 3
+        },
+        {
+          "results": 6,
+          "raw": 7034,
+          "view": 2503,
+          "replaced": 2,
+          "whole": 3
+        }
+      ]
+    },
+    {
+      "scenario": "whole-then-window",
+      "policy": "expert-verbatim",
+      "rawTotal": 31570,
+      "viewTotal": 31570,
+      "savedTotal": 0,
+      "savedPercent": 0,
+      "final": {
+        "results": 6,
+        "raw": 7034,
+        "view": 7034,
+        "replaced": 0,
+        "whole": 4
+      },
+      "stored": 0,
+      "duplicates": 0,
+      "distillCandidates": 0,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 4137,
+          "view": 4137,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 4201,
+          "view": 4201,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 3,
+          "raw": 4780,
+          "view": 4780,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 4,
+          "raw": 5382,
+          "view": 5382,
+          "replaced": 0,
+          "whole": 2
+        },
+        {
+          "results": 5,
+          "raw": 6036,
+          "view": 6036,
+          "replaced": 0,
+          "whole": 3
+        },
+        {
+          "results": 6,
+          "raw": 7034,
+          "view": 7034,
+          "replaced": 0,
+          "whole": 4
+        }
+      ]
+    },
+    {
+      "scenario": "whole-then-window",
+      "policy": "production-default",
+      "rawTotal": 31570,
+      "viewTotal": 19480,
+      "savedTotal": 12090,
+      "savedPercent": 38.3,
+      "final": {
+        "results": 6,
+        "raw": 7034,
+        "view": 3004,
+        "replaced": 1,
+        "whole": 4
+      },
+      "stored": 1,
+      "duplicates": 0,
+      "distillCandidates": 1,
+      "curve": [
+        {
+          "results": 1,
+          "raw": 4137,
+          "view": 4137,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 2,
+          "raw": 4201,
+          "view": 4201,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 3,
+          "raw": 4780,
+          "view": 4780,
+          "replaced": 0,
+          "whole": 1
+        },
+        {
+          "results": 4,
+          "raw": 5382,
+          "view": 1352,
+          "replaced": 1,
+          "whole": 2
+        },
+        {
+          "results": 5,
+          "raw": 6036,
+          "view": 2006,
+          "replaced": 1,
+          "whole": 3
+        },
+        {
+          "results": 6,
+          "raw": 7034,
+          "view": 3004,
+          "replaced": 1,
+          "whole": 4
+        }
+      ]
+    }
+  ]
+}

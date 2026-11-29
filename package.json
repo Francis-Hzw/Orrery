@@ -14,7 +14,10 @@
     "build": "pnpm -r build",
     "stage": "node scripts/stage-harness.mjs",
     "package": "pnpm -r build && node scripts/stage-harness.mjs && pnpm --filter @orrery/desktop exec tauri build",
-    "test": "pnpm -r test",
+    "test": "pnpm test:scripts && pnpm -r test",
+    "test:scripts": "node --test scripts/process-tree.test.mjs",
+    "test:desktop": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --locked",
+    "measure:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/measure-context.mts",
     "typecheck": "pnpm -r typecheck"
   }
 }

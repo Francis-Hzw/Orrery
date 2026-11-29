@@ -4,7 +4,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
-import { renderForModel, textContent } from "./offload"
+import { DEFAULT_THRESHOLD, renderForModel, textContent } from "./offload"
 import { contentHash } from "./tokens"
 import { fileSubject } from "./coverage"
 import { ContextStore } from "./store"
@@ -57,6 +57,30 @@ afterAll(() => {
 })
 
 describe("renderForModel", () => {
+  it("uses the measured 512-token default while preserving the three-result live window", () => {
+    expect(DEFAULT_THRESHOLD).toBe(512)
+    const body = "x".repeat(2_100) // 525 estimated tokens: eligible at 512, below the former 1,500.
+    const messages = [
+      ...turn("shell", { command: "step-1" }, body),
+      ...turn("shell", { command: "step-2" }, body),
+      ...turn("shell", { command: "step-3" }, body),
+      ...turn("shell", { command: "step-4" }, body),
+    ]
+    const checkpoint = JSON.stringify(messages)
+    const report = renderForModel(messages, store, {
+      threadId: "thread-default-policy", runId: "run-default-policy", cwd,
+    })
+
+    expect(report.replaced).toBe(1)
+    expect(report.tokensSaved).toBe(525)
+    expect(contentAt(report.messages, 1)).toContain("[offloaded #")
+    expect(contentAt(report.messages, 3)).toBe(body)
+    expect(contentAt(report.messages, 5)).toBe(body)
+    expect(contentAt(report.messages, 7)).toBe(body)
+    expect(JSON.stringify(messages)).toBe(checkpoint)
+    expect(report.blindWrites).toBe(0)
+  })
+
   it("leaves small results alone", () => {
     const messages = [new HumanMessage("go"), ...turn("read_file", { path: "src/a.ts" }, SMALL)]
     const report = render(messages)

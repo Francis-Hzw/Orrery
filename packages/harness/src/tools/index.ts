@@ -5,6 +5,7 @@ import { createReportFindingsTool, type FindingsLedger } from "./findings"
 import { createRespondFindingsTool } from "./verdicts"
 import { ToolRegistry } from "./registry"
 import { shellTool } from "./shell"
+import { listDirectoryTool, globTool, searchTextTool } from "./discovery"
 import type { ContextStore } from "../context/store"
 import type { MoaPanel } from "../moa/panel"
 
@@ -12,6 +13,7 @@ export * from "./registry"
 export * from "./adapter"
 export { PermissionViolation, guardPath, editFileTool, readFileTool, writeFileTool } from "./fs"
 export { shellTool } from "./shell"
+export { listDirectoryTool, globTool, searchTextTool } from "./discovery"
 export { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 export { createConsultPanelTool } from "./moa"
 export * from "./findings"
@@ -30,7 +32,7 @@ export function defaultToolRegistry(options: {
   findings?: FindingsLedger
 } = {}): ToolRegistry {
   const { store, panel, findings } = options
-  const tools = [readFileTool, writeFileTool, editFileTool, shellTool]
+  const tools = [readFileTool, writeFileTool, editFileTool, shellTool, listDirectoryTool, globTool, searchTextTool]
   if (store) tools.push(createReadConclusionTool(store), createSearchConclusionsTool(store))
   if (panel) tools.push(createConsultPanelTool(panel))
   // Registered only when there is a ledger to receive them: a tool whose findings go

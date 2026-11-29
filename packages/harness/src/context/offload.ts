@@ -88,7 +88,11 @@ export interface OffloadReport {
   coverage: Map<string, FileCoverage>
 }
 
-const DEFAULT_THRESHOLD = 1_500
+// The offline replay against the checked-in source corpus found that 1,500 left
+// recurring 512–1,499-token reads in the prompt, while 512 kept one-shot reads
+// protected and reduced repeated-read context. This is still our estimate, not
+// a provider token count.
+const DEFAULT_THRESHOLD = 512
 const DEFAULT_LIVE_WINDOW = 3
 
 /**
@@ -481,6 +485,14 @@ function fileCoverage(observations: Observation[], replaced: Map<number, string>
   const coverage = new Map<string, FileCoverage>()
 
   for (const observation of observations) {
+    // A search shows fragments from several files, never a whole-file snapshot.
+    // Keep even an evicted hit's subject, with no live window, so a handle cannot
+    // turn a known partial read into the guard's deliberate "unknown after restart" case.
+    for (const hit of searchWindows(observation)) {
+      const entry = coverage.get(hit.subject) ?? { whole: false, windows: [] }
+      if (!replaced.has(observation.index) && !entry.windows.includes(hit.window)) entry.windows.push(hit.window)
+      coverage.set(hit.subject, entry)
+    }
     if (!observation.subject.startsWith("file:")) continue
 
     const settled = observation.tool === "write_file" || observation.tool === "edit_file" ? settledHash(observation) : undefined
@@ -521,6 +533,24 @@ function fileCoverage(observations: Observation[], replaced: Map<number, string>
   }
 
   return coverage
+}
+
+function searchWindows(observation: Observation): Array<{ subject: string; window: string }> {
+  if (observation.tool !== "search_text" && observation.tool !== "read_conclusion") return []
+  const outer = parseObject(observation.body)
+  const result = observation.tool === "search_text"
+    ? outer
+    : outer?.producedBy === "search_text" ? parseObject(typeof outer.body === "string" ? outer.body : undefined) : null
+  if (result === null || typeof result.basePath !== "string" || !Array.isArray(result.matches)) return []
+  const hits: Array<{ subject: string; window: string }> = []
+  for (const item of result.matches) {
+    if (item === null || typeof item !== "object") continue
+    const hit = item as Record<string, unknown>
+    if (typeof hit.path !== "string" || typeof hit.line !== "number" || !Number.isInteger(hit.line) || hit.line < 1) continue
+    const location = checkContainment(hit.path, [result.basePath], result.basePath)
+    if (location.inside) hits.push({ subject: fileSubject(location.resolved), window: `${hit.line}-${hit.line}` })
+  }
+  return hits
 }
 
 interface ReadEnvelope {

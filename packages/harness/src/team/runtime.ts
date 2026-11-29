@@ -459,7 +459,7 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                  */
                 /*
                  * The reviewer's own board record is taken off the hop's result before that
-                 * result is dropped, and travels on the findings message instead. Without
+                 * result is dropped, and travels on the review receipt instead. Without
                  * this the live run paints a Saturn row that no reopened conversation can
                  * show - a replay contradicting what the user watched, which is the exact
                  * class of gap this whole change exists to close. Read off the runner's own
@@ -489,18 +489,13 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
                   newFindings: fresh.length,
                   dropped: reported.dropped,
                   overflow: reported.overflow,
-                  ...(fresh.length === 0
-                    ? {}
-                    : {
-                        message: new SystemMessage({
-                          content: renderFindingsForLead(fresh, reported.dropped, reported.overflow),
-                          // A round that produced nothing has no message to carry the row,
-                          // so that one reviewer row genuinely does not come back on replay
-                          // - stated rather than left to be discovered.
-                          additional_kwargs:
-                            reviewerRecord === undefined ? {} : { [HOP_RECORD_KWARG]: reviewerRecord },
-                        }),
-                      }),
+                  // Even a round with no new findings ran a reviewer. Keep its receipt
+                  // without inventing a tool call or buying the lead another turn:
+                  // the supervisor still routes on newFindings, not message presence.
+                  message: new SystemMessage({
+                    content: renderFindingsForLead(fresh, reported.dropped, reported.overflow),
+                    additional_kwargs: reviewerRecord === undefined ? {} : { [HOP_RECORD_KWARG]: reviewerRecord },
+                  }),
                   deliveredKeys: fresh.map((entry) => findingKey(entry.finding)),
                 }
               },

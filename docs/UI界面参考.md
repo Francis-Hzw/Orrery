@@ -146,7 +146,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 
 - **协议有字段 ≠ 渲染层认**。任何"能不能显示"的结论必须 grep 消费方产物，最后开浏览器看那一行有没有变。
 - **activity 载荷与持久消息是两半，schema 只跑在 activity 这一半**。闸门给模型的是一段 `SystemMessage` 文本（没人解析它），给界面的是一条 chunk（要过 `reviewActivityContentSchema` 的 refine）。**chunk 被拒时界面上什么都不出现，也不报错**——而转录、探针、单测可以全绿，因为它们读的都是消息。改计数/字段时，测试必须解析**生产者的输出**：`team/review.test.ts` 那条直接对 `recheckFindings` 的返回值跑 schema（三种计数变异各让它变红），`graph/reviewGate.test.ts` 那条保证**真图 stream 出来的 chunk** 过得了 `reviewActivityProgress`（它管的是"这一半有没有走到解析"，不再靠手写 fixture 自证）。
-- **三行都从记录里重建**：座位行来自 `consult_panel` 的工具结果，板子行来自 hop 结束时贴在 `ToolMessage` 上的记录，复核行来自贴在复核 `SystemMessage` 上的记录（`server/history.ts` 的 `recordRows`，键名是 `orreryHop` / `orreryReview`）。**为什么是消息上的 kwargs 而不是结果正文**：正文是给 lead 读的自有工具输出，为了一个渲染器把它包成 JSON 就是让模型替界面解读数据；而 kwargs 对模型不可见、随检查点一起持久（这条持久性有测试打在真正写字节的那一层：`persistence/checkpointer.test.ts`）。**一个已知例外**：审查者那一跳的结果按设计是被丢弃的（它闭合的是 lead 没发出的调用，悬空 ToolMessage 是会报错的形状），所以它的行靠搭"发现清单"那条消息的便车回来——**那一轮如果什么都没交付就没有这条消息**，那一行也就不回来。
+- **三行都从记录里重建**：座位行来自 `consult_panel` 的工具结果，板子行来自 hop 结束时贴在 `ToolMessage` 上的记录，复核行来自贴在复核 `SystemMessage` 上的记录（`server/history.ts` 的 `recordRows`，键名是 `orreryHop` / `orreryReview`）。**为什么是消息上的 kwargs 而不是结果正文**：正文是给 lead 读的自有工具输出，为了一个渲染器把它包成 JSON 就是让模型替界面解读数据；而 kwargs 对模型不可见、随检查点一起持久（这条持久性有测试打在真正写字节的那一层：`persistence/checkpointer.test.ts`）。**无新发现也有回执**（2026-11-29）：审查者原有的 ToolMessage 仍被丢弃，但每轮都会持久化 SystemMessage 回执，其 kwargs 保存同一个 `orreryHop` 终态记录。没有新发现、发现未通过核验或审查失败时也能回放；不增加作者回合。关闭并重新打开 SQLite 的测试已覆盖，新增路径尚未做打包窗口截图验证。
 - **闸门在界面上的可见面就是复核行**。`【交付闸门】` / `【交付闸门 · 复核】` 那两段是 SystemMessage，**写给模型而不是写给人的**。打包窗口实测：`body.innerText` 里搜不到复核段那句计数（`采纳 N 条 · 驳回 N 条`），而同一段在 sidecar 的 sqlite 转录里读得到；`交付闸门` 四个字倒是能搜到，命中的是复核行的标题。**所以判"闸门跑没跑"读转录，判"人看没看见"读 `.review-row`**，两者不能互相替代——也别为了可见性把系统消息塞进气泡。
 
 ### 5.3 历史会话的回放来自 `connect`，不是本地缓存
@@ -326,7 +326,7 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 | 改了 `body` 字体但转录没变 | 转录在 `[data-copilotkit]` 下，它读 `--cpk-font-sans`（§3）。另外 CopilotKit 还会从远端拉 Plus Jakarta Sans——桌面应用离线时那请求必然失败，赋了这个变量就不依赖它 |
 | 字体"用了"但其实是回退 | 别信 CSS 写没写，量：`performance.getEntriesByType("resource")` 里要有那个 `.otf`，且同一段文字在目标字体与 `system-ui`/等宽下测出**不同宽度** |
 | 用宽度验证 CJK 字体是否生效 | **无效**：汉字全角，回退与真字体都是 1em。改用像素墨量（画 canvas 数非透明像素）+ 一个私有区码位作"必然无字形"基线，见 §3 |
-| 重开旧会话后板子行/复核行没了 | 先查记录在不在：hop 的 `ToolMessage.additional_kwargs.orreryHop`、复核 `SystemMessage` 的 `orreryReview`（§5.2）。**都带得回来，除了一轮没交付任何东西的审查行**（那条没有可搭便车的消息）。别在前端"缓存一下再补" |
+| 重开旧会话后板子行/复核行没了 | 先查记录在不在：hop 的 `ToolMessage.additional_kwargs.orreryHop`、复核 `SystemMessage` 的 `orreryReview`（§5.2）。**审查者每轮都有 SystemMessage 回执**，即使没有新发现，`additional_kwargs.orreryHop` 也应存在并可回放。别在前端"缓存一下再补" |
 | 界面行与直播时看到的数字不一样 | 记录与 chunk 出自两处推导。今天它们是同一个对象（`emit` 写 chunk 时顺手写记录），改这里必须保持"只有一个答案"（`runtime.test.ts` 与 `reviewGate.test.ts` 各断一条相等） |
 | 闸门明明跑了（转录里有复核段），界面上一个复核行都没有 | activity chunk 过不了 `reviewActivityContentSchema` 的 refine（计数与清单不一致就整条丢，且不报错）。查生产者：`team/review.ts` 的 `recheckFindings`。这条真中过一次——单测与探针全绿，因为它们读的都是消息那一半（§5.2） |
 | 审批卡在开发模式下永远不出现 | `canConfigure() = inTauri()`，不是 bug（§5.13、§8 第 2 条）。要用打包版 + CDP 才算验过 |

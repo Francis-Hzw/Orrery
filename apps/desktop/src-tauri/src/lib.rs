@@ -1,5 +1,6 @@
 mod boot;
 mod harness;
+mod process_tree;
 mod settings;
 
 use std::collections::BTreeMap;
@@ -94,6 +95,13 @@ pub fn run() {
             std::fs::create_dir_all(&app_data)
                 .map_err(|error| format!("{}: {error}", app_data.display()))?;
 
+            process_tree::contain_desktop().map_err(|error| {
+                report(
+                    &app_data,
+                    &format!("cannot contain desktop processes: {error}"),
+                )
+            })?;
+
             let resources = match app
                 .path()
                 .resolve("harness", BaseDirectory::Resource)
@@ -126,13 +134,19 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot_info, get_settings, set_settings, restart_harness
+            boot_info,
+            get_settings,
+            set_settings,
+            restart_harness
         ])
         .build(tauri::generate_context!())
         .expect("Orrery failed to start");
 
     app.run(|app_handle, event| {
-        if let tauri::RunEvent::ExitRequested { .. } = event {
+        if matches!(
+            event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
             if let Some(supervisor) = app_handle.try_state::<Supervisor>() {
                 supervisor.stop();
             }

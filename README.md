@@ -1,0 +1,34 @@
+# Orrery
+
+Orrery 是面向编码任务的 Windows 桌面智能体运行台。React/Tauri 界面通过本机 HTTP/SSE 连接 Node sidecar；sidecar 负责 LangGraph 执行、工具、权限审批、SQLite 会话记录和模型接入。
+
+## 快速开始
+
+需要 Node.js 24（最低 `22.12`）和根 `package.json` 指定的 pnpm。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+这会启动 harness 与 Vite 前端；开发端口和环境设置见[开发与交接手册](docs/开发与交接.md)。运行测试和构建不需要模型 API key；需要真实模型时，再按 `.env.example` 配置本机凭据。不要提交 `.env`。
+
+## 文档入口
+
+- [开发与交接手册](docs/开发与交接.md)：环境、常用命令、代码入口、验证顺序和已知边界。
+- [项目详细说明](docs/项目详细说明.md)：架构、数据流、权限、Agent、上下文与设计依据。
+- [关键流程自动回归](docs/自动回归测试.md)：CI、测试覆盖与离线验证范围。
+- [桌面进程清理](docs/桌面进程清理.md)：Windows Job Object、sidecar 生命周期及原生测试。
+- [文件检索工具](docs/文件检索工具.md)：`list_directory`、`glob`、`search_text` 的行为和限制。
+- [界面参考](docs/UI界面参考.md)：前端文件地图、组件契约与 UI 验收。
+- [上下文策略测量](docs/context-policy-measurements.json)：可复跑脚本生成的离线测量明细；指标是估算值，不是 provider usage。
+
+## 常用检查
+
+```powershell
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+Windows 桌面原生进程测试需要先构建并暂存 sidecar：`pnpm build`、`pnpm stage`、`pnpm test:desktop`。CI 在 Windows runner 上按完整顺序执行，细节见交接手册。

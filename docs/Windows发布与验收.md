@@ -1,0 +1,63 @@
+# Windows 发布与验收
+
+更新日期：2026-12-03，版本 0.1.0，目标 Windows x64。
+
+## 构建
+
+需要已安装的 Node.js 24、项目锁定依赖、Rust/MSVC 和 Windows 打包工具。首次 Tauri 构建可能下载 WiX/NSIS；已有缓存时不会由发布脚本主动下载依赖。
+
+在仓库根目录运行：
+
+```powershell
+pnpm package
+```
+
+Corepack 无法联网但依赖已经安装时，也可直接运行 `node scripts/package-windows.mjs`。该入口依次检查版本和 Runtime 配置，执行类型检查、重建 Harness/前端、暂存 sidecar、构建 MSI/NSIS、生成 ZIP，再检查三个包并写入发布清单。
+
+输出目录：`apps/desktop/src-tauri/target/release/bundle/`。
+
+| 文件 | 用途 |
+| --- | --- |
+| `msi/Orrery_0.1.0_x64_en-US.msi` | MSI 安装包 |
+| `nsis/Orrery_0.1.0_x64-setup.exe` | NSIS 安装包 |
+| `Orrery_0.1.0_windows_x64_portable_no-webview2.zip` | 完整解压后启动的便携包 |
+| `release-manifest.json` | 版本、构建时间、源码提交、工作树状态、大小和 SHA256 |
+| `smoke-results.json` | 单独运行启动验收后生成，绑定实际包的 SHA256 |
+
+所有包均不包含 WebView2 Runtime，也不会下载或安装 Runtime。系统需要预先安装它。旧版本文件不会被脚本自动删除；交付时以清单中的三个文件为准。
+
+## 自动校验范围
+
+- ZIP：检查主程序和根目录 `harness/` 的非空文件、EXE 头、Harness JavaScript 语法；用 Windows Expand-Archive 真正解压，逐文件对比 SHA256。
+- MSI：读取 Windows Installer 的 File/Binary 表，检查必需文件并拒绝 Runtime 安装器。
+- NSIS：校验同次编译的 installer.nsi 中 Runtime 安装模式和安装器路径为空，并包含 Harness 资源。
+- 回归测试：覆盖便携资源放错目录、Windows banner 引号丢失和混入 Runtime 安装器。
+
+## 从实际发布包启动验收
+
+需要系统 WebView2 Runtime 和 7-Zip。默认查找 `%ProgramFiles%\7-Zip\7z.exe`，自定义安装位置时设置：
+
+```powershell
+$env:ORRERY_7ZIP = 'D:\tools\7-Zip\7z.exe'
+pnpm package:verify
+```
+
+也可直接运行 `node scripts/smoke-packages.mjs`。脚本使用全新的 `bundle/.smoke-*/` 目录提取三个实际包；MSI 的内部 File ID 会按 File/Component/Directory 表还原为安装布局。不会运行安装器，也不会改动现有安装注册记录、设置或会话。每次启动均使用独立应用数据和 WebView 数据目录，不加载已保存的模型凭据，不调用模型。
+
+验收包括：三种包均创建窗口且触发页面加载完成、收到 Harness 握手、健康接口的版本/状态正确、日志不泄露握手 token、正常退出返回 0、sidecar 退出且监听端口可重新绑定。额外验证强制结束便携主进程后的清理，以及缺失 Harness 时记录中文错误并返回 1。提取后的两项 sidecar 资源必须在三个包中完全一致；Tauri 会按安装包类型标记桌面 EXE，因此不要求三个 EXE 的哈希相同。
+
+原生程序的 `--smoke-test <绝对数据目录>` 仅用于显式验收：写入不含 token 的就绪报告、使用独立 WebView 数据、收到 stop 文件后退出；60 秒未收到停止信号时自动以失败状态退出。普通双击启动不启用此模式。诊断目录会保留以便排查，确认其中程序已退出后可手动清理。
+
+页面加载完成不等同于逐项界面操作验收。以上也不验证安装注册、快捷方式、升级、卸载或跨机器兼容性。
+
+## 启动错误与后续人工验收
+
+普通启动失败会使用原生中文消息框，显示原因、修复建议、启动日志和 Harness 日志位置。默认日志目录为 `%APPDATA%\app.orrery.desktop\logs`。默认启动日志无法写入时回退到 `%TEMP%\Orrery-startup-<PID>.log`；两个位置均失败时，提示会明确说明日志写入失败。
+
+缺少 Runtime 的提示通过原生检测结果的回归覆盖，没有卸载本机 Runtime 来测试。发布前仍需在干净 Windows 虚拟机验证：无 Runtime 时出现可理解的提示；安装 Runtime 后三个包正常启动；MSI/NSIS 首装、覆盖升级、快捷方式、卸载和会话保留符合预期。签名和 SmartScreen 行为也应在分发前单独验证。
+
+## 本地验证记录
+
+2026-12-03：脚本回归 5 项通过；Rust 回归 15 项通过、1 个子进程 fixture 按设计忽略；Harness 回归 699 项通过。0.0.0 候选包的三种载荷启动、强制退出清理与缺失资源检查均通过。最终 0.1.0 包以其 `smoke-results.json` 为准。
+
+部分文件重命名、Git 初始化和 taskkill 测试在 Codex 隔离环境中会被权限限制拦截；本次完整 JS 回归在系统环境复测通过。没有执行远程 CI、真实模型调用或覆盖现有安装。

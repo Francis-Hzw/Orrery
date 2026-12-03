@@ -7,6 +7,7 @@ import type {
   ApprovalRequest,
   CheckpointState,
   CheckpointSummary,
+  ContextModelUsage,
   ContextStats,
   ThreadSummary,
 } from "@orrery/shared"
@@ -168,6 +169,8 @@ export interface HarnessServices {
    * as "this conversation wasted nothing", which is a different claim.
    */
   contextStats: ((threadId: string) => ContextStats) | null
+  /** Provider-reported usage from checkpoints, unavailable without durable storage. */
+  modelUsage: ((threadId: string) => Promise<ContextModelUsage>) | null
 }
 
 /**
@@ -277,6 +280,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         }
       : null
   const contextStats = store ? (threadId: string): ContextStats => store.stats(threadId) : null
+  const modelUsage = saver ? (threadId: string): Promise<ContextModelUsage> => saver.modelUsage(threadId) : null
 
   let modelConfig: ModelConfig
   try {
@@ -294,6 +298,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         pendingInterrupts,
         removeThread,
         contextStats,
+        modelUsage,
       }
     }
 
@@ -311,6 +316,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         pendingInterrupts,
         removeThread,
         contextStats,
+        modelUsage,
       }
     }
 
@@ -330,6 +336,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         pendingInterrupts,
         removeThread,
         contextStats,
+        modelUsage,
       }
     }
 
@@ -344,6 +351,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       pendingInterrupts,
       removeThread,
       contextStats,
+      modelUsage,
     }
   }
 
@@ -362,6 +370,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       pendingInterrupts,
       removeThread,
       contextStats,
+      modelUsage,
     }
   }
 
@@ -494,6 +503,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       pendingInterrupts,
       removeThread,
       contextStats,
+      modelUsage,
     }
   } catch (error) {
     if (error instanceof ModelCannotDriveTools) {
@@ -510,6 +520,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         pendingInterrupts,
         removeThread,
         contextStats,
+        modelUsage,
       }
     }
 
@@ -528,6 +539,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         pendingInterrupts,
         removeThread,
         contextStats,
+        modelUsage,
       }
     }
 
@@ -542,6 +554,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       pendingInterrupts,
       removeThread,
       contextStats,
+      modelUsage,
     }
   }
 }

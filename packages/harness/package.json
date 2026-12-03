@@ -1,11 +1,11 @@
 {
   "name": "@orrery/harness",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/server.mjs --banner:js=\"import {createRequire} from 'node:module'; const require = createRequire(import.meta.url);\"",
+    "build": "node build.mjs && node --check dist/server.mjs",
     "start": "node dist/server.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"

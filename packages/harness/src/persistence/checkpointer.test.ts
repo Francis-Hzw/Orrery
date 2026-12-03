@@ -96,6 +96,47 @@ describe("NodeSqliteSaver", () => {
     saver.close()
   })
 
+  it("measures model usage once from each latest lead and expert snapshot", async () => {
+    const saver = NodeSqliteSaver.fromFilePath(path.join(tmpRoot, "model-usage.sqlite"))
+    const assistant = (id: string, input: number, output: number) =>
+      new AIMessage({ id, content: "答复", usage_metadata: { input_tokens: input, output_tokens: output, total_tokens: input + output } })
+    const snapshot = (id: string, messages: unknown[]) => ({
+      ...emptyCheckpoint(),
+      id,
+      channel_values: { messages },
+    })
+
+    await saver.put(config("t-usage"), snapshot("0100", [assistant("stale", 900, 90)]), meta(1), {})
+    await saver.put(
+      config("t-usage"),
+      snapshot("0101", [assistant("lead-1", 10, 2), assistant("lead-2", 5, 3), assistant("lead-2", 5, 3), new AIMessage({ id: "unknown", content: "旧记录" })]),
+      meta(2),
+      {},
+    )
+    await saver.put(config("t-usage#terra"), snapshot("0200", [assistant("expert-1", 20, 4)]), meta(1), {})
+    await saver.put(config("t-usage-extra"), snapshot("0300", [assistant("unrelated", 800, 80)]), meta(1), {})
+
+    await expect(saver.modelUsage("t-usage")).resolves.toEqual({
+      calls: 4,
+      inputTokens: 35,
+      outputTokens: 9,
+      unreported: 1,
+      byProducer: [
+        { producer: "lead", calls: 3, inputTokens: 15, outputTokens: 5, unreported: 1 },
+        { producer: "terra", calls: 1, inputTokens: 20, outputTokens: 4, unreported: 0 },
+      ],
+    })
+    await expect(saver.modelUsage("t-empty")).resolves.toEqual({
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      unreported: 0,
+      byProducer: [],
+    })
+
+    saver.close()
+  })
+
   it("survives a checkpoint whose state carries no message list", async () => {
     // Another graph, or a state written before messages existed. The sidebar
     // must not be the thing that discovers the shape is different.

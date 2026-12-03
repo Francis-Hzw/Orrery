@@ -75,6 +75,30 @@ export interface ContextStats {
 
 export interface ContextStatsResponse {
   stats: ContextStats
+  /** Provider-reported model usage from this conversation's durable checkpoints. */
+  modelUsage: ContextModelUsage | null
+}
+
+/** Usage found on assistant messages in the newest checkpoint for each agent thread. */
+export interface ContextModelUsage {
+  /** Assistant model replies found in the saved conversation state. */
+  calls: number
+  /** Sum of provider-reported input tokens; unreported calls are excluded. */
+  inputTokens: number
+  /** Sum of provider-reported output tokens; unreported calls are excluded. */
+  outputTokens: number
+  /** Replies whose provider did not include usable token counts. */
+  unreported: number
+  byProducer: ContextModelUsageByProducer[]
+}
+
+export interface ContextModelUsageByProducer {
+  /** lead, or an expert id. */
+  producer: string
+  calls: number
+  inputTokens: number
+  outputTokens: number
+  unreported: number
 }
 
 /**

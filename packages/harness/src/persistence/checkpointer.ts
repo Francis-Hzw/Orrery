@@ -6,6 +6,8 @@ import type {
   CheckpointMessagePreview,
   CheckpointState,
   CheckpointSummary,
+  ContextModelUsage,
+  ContextModelUsageByProducer,
   ThreadSummary,
 } from "@orrery/shared"
 import {
@@ -72,6 +74,7 @@ interface StoredMessageLike {
   status?: string
   tool_call_id?: string
   tool_calls?: Array<{ id?: string; name?: string; args?: unknown }>
+  usage_metadata?: { input_tokens?: unknown; output_tokens?: unknown }
   additional_kwargs?: {
     reasoning_content?: unknown
     /** The board row's durable copy, written by the hop runner. See `HOP_RECORD_KWARG`. */
@@ -554,6 +557,69 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
   }
 
   /**
+   * Provider-reported token use across the saved conversation. Checkpoints are
+   * full state snapshots, so read only the newest root snapshot for the lead
+   * and each expert thread; summing every row would count earlier snapshots
+   * repeatedly. Expert threads use the conversation id followed by # and agent id.
+   */
+  async modelUsage(threadId: string): Promise<ContextModelUsage> {
+    const rows = this.db
+      .prepare(
+        "select c.thread_id, c.type, c.checkpoint " +
+          "from checkpoints c " +
+          "where c.checkpoint_ns = '' " +
+          "and (c.thread_id = ? or substr(c.thread_id, 1, length(?) + 1) = ? || '#') " +
+          "and c.checkpoint_id = (" +
+          "select max(latest.checkpoint_id) from checkpoints latest " +
+          "where latest.thread_id = c.thread_id and latest.checkpoint_ns = c.checkpoint_ns) " +
+          "order by c.thread_id",
+      )
+      .all(threadId, threadId, threadId) as unknown as Array<{ thread_id: string; type: string; checkpoint: Uint8Array }>
+
+    const producers = new Map<string, ContextModelUsageByProducer>()
+
+    for (const row of rows) {
+      const checkpoint = (await this.serde.loadsTyped(row.type, row.checkpoint)) as Checkpoint
+      const messages = readMessages(checkpoint)
+      const producer = row.thread_id === threadId ? "lead" : row.thread_id.slice(threadId.length + 1)
+      const spend = producers.get(producer) ?? { producer, calls: 0, inputTokens: 0, outputTokens: 0, unreported: 0 }
+      const seenIds = new Set<string>()
+
+      for (const message of messages) {
+        if (messageType(message) !== "ai") continue
+
+        const id = typeof message.id === "string" ? message.id : ""
+        if (id.length > 0 && seenIds.has(id)) continue
+        if (id.length > 0) seenIds.add(id)
+
+        spend.calls += 1
+        const input = tokenCount(message.usage_metadata?.input_tokens)
+        const output = tokenCount(message.usage_metadata?.output_tokens)
+        if (input === undefined && output === undefined) {
+          spend.unreported += 1
+        } else {
+          spend.inputTokens += input ?? 0
+          spend.outputTokens += output ?? 0
+        }
+      }
+
+      if (spend.calls > 0) producers.set(producer, spend)
+    }
+
+    const byProducer = [...producers.values()].sort((left, right) =>
+      left.producer === "lead" ? -1 : right.producer === "lead" ? 1 : left.producer.localeCompare(right.producer),
+    )
+
+    return {
+      calls: byProducer.reduce((sum, producer) => sum + producer.calls, 0),
+      inputTokens: byProducer.reduce((sum, producer) => sum + producer.inputTokens, 0),
+      outputTokens: byProducer.reduce((sum, producer) => sum + producer.outputTokens, 0),
+      unreported: byProducer.reduce((sum, producer) => sum + producer.unreported, 0),
+      byProducer,
+    }
+  }
+
+  /**
    * The question a paused conversation is still waiting for, read from the
    * newest checkpoint's pending writes.
    *
@@ -714,4 +780,9 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
 
     return tuple
   }
+}
+
+/** Token counts are measurements only when the provider supplied nonnegative integers. */
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }

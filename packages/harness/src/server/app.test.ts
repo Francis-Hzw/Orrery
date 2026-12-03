@@ -7,6 +7,7 @@ import { createApp } from "./app"
 import { ContextStore } from "../context/store"
 import { NodeSqliteSaver } from "../persistence/checkpointer"
 import { ERROR_CODES } from "@orrery/shared"
+import packageInfo from "../../package.json" with { type: "json" }
 import type { HarnessConfig } from "../config"
 
 /**
@@ -69,6 +70,7 @@ describe("health", () => {
     await expect(response.json()).resolves.toMatchObject({
       status: "ok",
       service: "orrery-harness",
+      version: packageInfo.version,
       protocol: 1,
     })
   })
@@ -354,6 +356,13 @@ describe("context stats endpoint", () => {
         distillOutputTokens: expect.any(Number),
         distillUnreported: expect.any(Number),
         distillBy: expect.any(Array),
+      },
+      modelUsage: {
+        calls: expect.any(Number),
+        inputTokens: expect.any(Number),
+        outputTokens: expect.any(Number),
+        unreported: expect.any(Number),
+        byProducer: expect.any(Array),
       },
     })
   })

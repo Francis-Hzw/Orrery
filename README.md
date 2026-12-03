@@ -32,3 +32,11 @@ pnpm build
 ```
 
 Windows 桌面原生进程测试需要先构建并暂存 sidecar：`pnpm build`、`pnpm stage`、`pnpm test:desktop`。CI 在 Windows runner 上按完整顺序执行，细节见交接手册。
+
+## Windows 发布
+
+当前版本为 **0.1.0**。`pnpm package` 一次生成 MSI、NSIS 和便携 ZIP；三个包均不包含 WebView2 Runtime，也不会下载或安装它。运行前需在系统中安装 WebView2 Runtime。
+
+发布文件位于 `apps/desktop/src-tauri/target/release/bundle/`。便携版需完整解压并保留主程序旁的 `harness/` 文件夹。启动失败会显示中文提示，默认日志目录为 `%APPDATA%\app.orrery.desktop\logs`；该目录不可写时，提示会给出临时日志位置。
+
+安装包校验、独立数据目录启动验收、SHA256 清单与尚需人工验证的范围见[Windows 发布与验收](docs/Windows发布与验收.md)，版本变更见[发布说明](CHANGELOG.md)。

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import type { ContextStats } from "@orrery/shared"
+import type { ContextStats, ContextStatsResponse } from "@orrery/shared"
 import { fetchContextStats } from "../../lib/threads"
 import { Disclosure } from "../shell/Disclosure"
 import type { BootInfo } from "../../lib/boot"
@@ -7,20 +7,9 @@ import type { BootInfo } from "../../lib/boot"
 type State =
   | { kind: "loading" }
   | { kind: "error"; message: string }
-  | { kind: "ready"; stats: ContextStats }
+  | { kind: "ready"; report: ContextStatsResponse }
 
-/**
- * What the external context manager did for the conversation on screen.
- *
- * The panel exists because the trade is otherwise invisible: the whole point of
- * moving bulk out of the window is that nothing appears to happen. The saving
- * and the cost are kept as separate rows rather than netted into one figure,
- * because a manager that moved four thousand tokens out and then fetched three
- * thousand back has not saved four thousand - and only the second row says so.
- *
- * The copy is short on purpose. This column is 220px wide; a sentence with a
- * subordinate clause becomes twelve ragged lines and stops being a status.
- */
+/** Conversation-level usage and context-manager dashboard for the right rail. */
 export function ContextStatsPanel({
   boot,
   threadId,
@@ -36,14 +25,12 @@ export function ContextStatsPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    // Keep the last real numbers on screen while a refresh is in flight, so an
-    // automatic re-read does not look like the panel emptying itself.
     setState((current) =>
-      current.kind === "ready" && current.stats.threadId === threadId ? current : { kind: "loading" },
+      current.kind === "ready" && current.report.stats.threadId === threadId ? current : { kind: "loading" },
     )
 
     fetchContextStats(boot, threadId, controller.signal).then(
-      (stats) => setState({ kind: "ready", stats }),
+      (report) => setState({ kind: "ready", report }),
       (reason: unknown) => {
         if (controller.signal.aborted) return
         setState({ kind: "error", message: reason instanceof Error ? reason.message : String(reason) })
@@ -54,96 +41,101 @@ export function ContextStatsPanel({
   }, [boot, threadId, runNonce, reload])
 
   return (
-    <Disclosure title="上下文" onRefresh={() => setReload((value) => value + 1)} open>
+    <Disclosure title="上下文仪表盘" onRefresh={() => setReload((value) => value + 1)} open>
       {state.kind === "loading" ? <p className="empty">读取中…</p> : null}
-
       {state.kind === "error" ? <p className="warn">{state.message}</p> : null}
-
-      {state.kind === "ready" ? <Stats stats={state.stats} /> : null}
+      {state.kind === "ready" ? <Dashboard stats={state.report.stats} modelUsage={state.report.modelUsage} /> : null}
     </Disclosure>
   )
 }
 
-function Stats({ stats }: { stats: ContextStats }) {
-  const untouched =
-    stats.offloaded === 0 && stats.stored === 0 && stats.duplicateObservations === 0 && stats.dereferences === 0
-
-  if (untouched) {
-    // No sentence here on purpose. A row of zeros is the fact; why it is zero -
-    // nothing large enough, or everything large still the newest view of its
-    // file and kept verbatim by protection - is not something this panel can
-    // tell apart, and an explanation of a cause it cannot see is worse than the
-    // bare number.
-    return (
-      <p className="stat-headline">
-        少放 <strong>0</strong> token
-      </p>
-    )
-  }
-
+function Dashboard({
+  stats,
+  modelUsage,
+}: {
+  stats: ContextStats
+  modelUsage: ContextStatsResponse["modelUsage"]
+}) {
   return (
     <>
-      <p className="stat-headline">
-        少放约 <strong>{stats.tokensSaved.toLocaleString("zh-CN")}</strong> token
-      </p>
-      <p className="note">按字符估算</p>
-
-      <dl className="kv">
-        <dt>搬出正文</dt>
-        <dd className="kv-num">{stats.offloaded.toLocaleString("zh-CN")}</dd>
-
-        <dt>索引条目</dt>
-        <dd className="kv-num">{stats.stored.toLocaleString("zh-CN")}</dd>
-
-        <dt>重复读取</dt>
-        <dd className="kv-num">{stats.duplicateObservations.toLocaleString("zh-CN")}</dd>
-
-        {/* The cost side, never netted into the headline. */}
-        <dt>取回原文</dt>
-        <dd className="kv-num">{stats.dereferences.toLocaleString("zh-CN")}</dd>
-
-        <dt>模型摘要</dt>
-        <dd className="kv-num">{stats.distilled.toLocaleString("zh-CN")}</dd>
-
-        <dt>盲写</dt>
-        <dd className={stats.blindWrites > 0 ? "kv-num is-warn" : "kv-num"}>{stats.blindWrites.toLocaleString("zh-CN")}</dd>
-      </dl>
-
-      {
-        /*
-         * The distiller's bill - the only figure on this panel the provider reported
-         * instead of the harness estimating, which is why it sits on its own line and is
-         * never folded into the headline above. `少放约 …` is a character heuristic; this is
-         * what the calls actually cost, and adding them together would present two
-         * currencies as one number.
-         *
-         * Split by agent when a team actually spent on both sides: the total describes a
-         * conversation, but the switch that would change it (`ORRERY_AGENT_OFFLOAD`) moves
-         * one agent's view only, so a mixed number cannot tell anyone what to turn off.
-         */
-        stats.distillCalls > 0 ? (
-          <div>
-            <p className="note">
-              蒸馏 {stats.distillCalls} 次 · 输入 {stats.distillInputTokens.toLocaleString("zh-CN")} token
-              {stats.distillUnreported > 0 ? `（另有 ${stats.distillUnreported} 次网关未报数）` : ""}
+      <section className="dashboard-section" aria-label="模型用量">
+        <h3 className="dashboard-heading">模型用量</h3>
+        {modelUsage === null ? (
+          <p className="note">持久化用量记录暂不可用</p>
+        ) : modelUsage.calls === 0 ? (
+          <p className="note">尚无模型回复记录</p>
+        ) : (
+          <>
+            <p className="dashboard-total">
+              <strong>{(modelUsage.inputTokens + modelUsage.outputTokens).toLocaleString("zh-CN")}</strong>
+              <span>已报告 token</span>
             </p>
-            {/*
-              `note` lines rather than a list: the rail is 220px wide, a bare <ul> arrives
-              with the browser's own bullets and padding, and adding a rule for one line of
-              text is how this stylesheet ends up with forty near-identical ones.
-            */}
+            <dl className="kv">
+              <dt>输入 token</dt>
+              <dd className="kv-num">{modelUsage.inputTokens.toLocaleString("zh-CN")}</dd>
+              <dt>输出 token</dt>
+              <dd className="kv-num">{modelUsage.outputTokens.toLocaleString("zh-CN")}</dd>
+              <dt>模型回复</dt>
+              <dd className="kv-num">{modelUsage.calls.toLocaleString("zh-CN")}</dd>
+              <dt>未报告用量</dt>
+              <dd className={modelUsage.unreported > 0 ? "kv-num is-warn" : "kv-num"}>
+                {modelUsage.unreported.toLocaleString("zh-CN")}
+              </dd>
+            </dl>
+            {modelUsage.byProducer.length > 1 ? (
+              <div className="dashboard-breakdown">
+                {modelUsage.byProducer.map((spend) => (
+                  <p className="note" key={spend.producer}>
+                    {spend.producer === "lead" ? "主系统" : "专家 " + spend.producer} · 输入 {spend.inputTokens.toLocaleString("zh-CN")} / 输出 {spend.outputTokens.toLocaleString("zh-CN")}
+                    {spend.unreported > 0 ? " · " + spend.unreported + " 次未报" : ""}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      <section className="dashboard-section" aria-label="上下文管理">
+        <h3 className="dashboard-heading">上下文管理</h3>
+        <p className="dashboard-total">
+          <strong>{stats.tokensSaved.toLocaleString("zh-CN")}</strong>
+          <span>估算搬出 token</span>
+        </p>
+        <p className="note">按字符估算；与模型实报用量分开展示</p>
+        <dl className="kv">
+          <dt>搬出正文</dt>
+          <dd className="kv-num">{stats.offloaded.toLocaleString("zh-CN")}</dd>
+          <dt>索引条目</dt>
+          <dd className="kv-num">{stats.stored.toLocaleString("zh-CN")}</dd>
+          <dt>重复读取</dt>
+          <dd className="kv-num">{stats.duplicateObservations.toLocaleString("zh-CN")}</dd>
+          <dt>取回原文</dt>
+          <dd className="kv-num">{stats.dereferences.toLocaleString("zh-CN")}</dd>
+          <dt>模型摘要</dt>
+          <dd className="kv-num">{stats.distilled.toLocaleString("zh-CN")}</dd>
+          <dt>盲写</dt>
+          <dd className={stats.blindWrites > 0 ? "kv-num is-warn" : "kv-num"}>
+            {stats.blindWrites.toLocaleString("zh-CN")}
+          </dd>
+        </dl>
+        {stats.distillCalls > 0 ? (
+          <div className="dashboard-breakdown">
+            <p className="note">
+              蒸馏 {stats.distillCalls} 次 · 输入 {stats.distillInputTokens.toLocaleString("zh-CN")} / 输出 {stats.distillOutputTokens.toLocaleString("zh-CN")} token
+              {stats.distillUnreported > 0 ? " · " + stats.distillUnreported + " 次未报用量" : ""}
+            </p>
             {stats.distillBy.length > 1
               ? stats.distillBy.map((spend) => (
                   <p className="note" key={spend.producer}>
-                    {spend.producer === "lead" ? "主系统" : `专家 ${spend.producer}`} {spend.calls} 次 ·{" "}
-                    {spend.inputTokens.toLocaleString("zh-CN")} token
-                    {spend.unreported > 0 ? `（${spend.unreported} 次未报数）` : ""}
+                    {spend.producer === "lead" ? "主系统" : "专家 " + spend.producer} 蒸馏 · 输入 {spend.inputTokens.toLocaleString("zh-CN")}
+                    {spend.unreported > 0 ? " · " + spend.unreported + " 次未报" : ""}
                   </p>
                 ))
               : null}
           </div>
-        ) : null
-      }
+        ) : null}
+      </section>
     </>
   )
 }

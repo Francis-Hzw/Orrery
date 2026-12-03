@@ -1,7 +1,7 @@
 {
   "name": "orrery",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Desktop agent harness: Tauri + React + CopilotKit frontend, LangGraph.js runtime sidecar.",
   "packageManager": "pnpm@12.14.0",
   "engines": {
@@ -13,9 +13,12 @@
     "dev:desktop": "pnpm --filter @orrery/desktop dev",
     "build": "pnpm -r build",
     "stage": "node scripts/stage-harness.mjs",
-    "package": "pnpm -r build && node scripts/stage-harness.mjs && pnpm --filter @orrery/desktop exec tauri build",
+    "package": "node scripts/package-windows.mjs",
+    "package:verify": "node scripts/smoke-packages.mjs",
+    "package:portable": "node scripts/package-portable.mjs",
+    "package:portable:no-webview2": "node scripts/package-portable.mjs --without-webview2",
     "test": "pnpm test:scripts && pnpm -r test",
-    "test:scripts": "node --test scripts/process-tree.test.mjs",
+    "test:scripts": "node --test scripts/process-tree.test.mjs scripts/release.test.mjs",
     "test:desktop": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --locked",
     "measure:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/measure-context.mts",
     "typecheck": "pnpm -r typecheck"

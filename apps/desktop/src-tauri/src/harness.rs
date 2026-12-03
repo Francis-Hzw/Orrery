@@ -135,6 +135,7 @@ fn start(
 
     let mut child =
         ProcessTree::spawn(&mut command).map_err(|error| format!("{}: {error}", exe.display()))?;
+    log_line(&log, &format!("sidecar pid={}", child.child.id()));
 
     let stdout = child
         .child

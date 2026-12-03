@@ -2,10 +2,9 @@ mod boot;
 mod harness;
 mod process_tree;
 mod settings;
+mod startup;
 
 use std::collections::BTreeMap;
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -77,7 +76,16 @@ fn restart_harness(supervisor: State<'_, Supervisor>) -> Result<(), String> {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let fallback = std::env::temp_dir().join("Orrery");
+    let smoke = match startup::smoke_directory(std::env::args_os()) {
+        Ok(directory) => directory,
+        Err(reason) => {
+            startup::failure(&fallback, &reason, false);
+            std::process::exit(1);
+        }
+    };
+    let setup_smoke = smoke.clone();
+    let built = tauri::Builder::default()
         // The folder picker is the only native dialog this app has, and it is
         // here because "point the agent at a project" is not a question anyone
         // should answer by typing an absolute path from memory.
@@ -86,51 +94,28 @@ pub fn run() {
         // the sidecar has reported its port. A window that opens first renders
         // against an endpoint that does not exist yet, and the user watches it
         // fail to connect for a second before the app is ready.
-        .setup(|app| {
-            let app_data = app
-                .path()
-                .app_data_dir()
-                .map_err(|error| format!("no application data directory: {error}"))?;
-
-            std::fs::create_dir_all(&app_data)
-                .map_err(|error| format!("{}: {error}", app_data.display()))?;
-
-            process_tree::contain_desktop().map_err(|error| {
-                report(
-                    &app_data,
-                    &format!("cannot contain desktop processes: {error}"),
-                )
-            })?;
-
-            let resources = match app
-                .path()
-                .resolve("harness", BaseDirectory::Resource)
-                .map_err(|error| format!("cannot locate the bundled harness: {error}"))
-            {
-                Ok(resolved) => resolved,
-                Err(reason) => return Err(report(&app_data, &reason).into()),
+        .setup(move |app| {
+            let app_data = setup_smoke.clone().map(Ok).unwrap_or_else(|| {
+                app.path()
+                    .app_data_dir()
+                    .map_err(|error| format!("无法定位应用数据目录：{error}"))
+            });
+            let (data, result) = match app_data {
+                Ok(data) => {
+                    let result = setup_app(app, &data, setup_smoke.is_some());
+                    (data, result)
+                }
+                Err(reason) => (std::env::temp_dir().join("Orrery"), Err(reason)),
             };
-
-            let (supervisor, info) = match Supervisor::launch(
-                &app.handle().clone(),
-                resources,
-                app_data.clone(),
-                harness::log_path(&app_data),
-            ) {
-                Ok(booted) => booted,
-                Err(reason) => return Err(report(&app_data, &reason).into()),
-            };
-
-            app.manage(AppData(app_data));
-            app.manage(Mutex::new(info));
-            app.manage(supervisor);
-
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title("Orrery")
-                .inner_size(1280.0, 840.0)
-                .min_inner_size(900.0, 600.0)
-                .build()?;
-
+            if let Err(reason) = result {
+                if let Some(supervisor) = app.try_state::<Supervisor>() {
+                    supervisor.stop();
+                }
+                startup::failure(&data, &reason, setup_smoke.is_some());
+                // Returning a setup error makes Tauri panic during Ready. Handle
+                // it here so GUI builds display the reason and run exit cleanup.
+                app.handle().exit(1);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -139,8 +124,19 @@ pub fn run() {
             set_settings,
             restart_harness
         ])
-        .build(tauri::generate_context!())
-        .expect("Orrery failed to start");
+        .build(tauri::generate_context!());
+
+    let app = match built {
+        Ok(app) => app,
+        Err(error) => {
+            startup::failure(
+                smoke.as_deref().unwrap_or(&fallback),
+                &format!("无法初始化桌面应用：{error}"),
+                smoke.is_some(),
+            );
+            std::process::exit(1);
+        }
+    };
 
     app.run(|app_handle, event| {
         if matches!(
@@ -154,19 +150,64 @@ pub fn run() {
     });
 }
 
-/// A startup failure in a `windows_subsystem = "windows"` build is silent: there
-/// is no console to put a message in. It goes into the same log the sidecar
-/// writes, and the message names that file.
-fn report(app_data: &Path, reason: &str) -> String {
-    let path = app_data.join("logs").join("startup.log");
-
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+/// Initialize the runtime and sidecar before exposing the main window.
+fn setup_app(app: &mut tauri::App, data: &Path, smoke: bool) -> Result<(), String> {
+    startup::writable(data)?;
+    let runtime = startup::runtime(tauri::webview_version().map_err(|error| error.to_string()))?;
+    process_tree::contain_desktop()
+        .map_err(|error| format!("无法建立桌面进程清理机制：{error}"))?;
+    let resources = app
+        .path()
+        .resolve("harness", BaseDirectory::Resource)
+        .map_err(|error| format!("无法定位 harness 资源目录：{error}"))?;
+    startup::payload(&resources)?;
+    let (supervisor, info) = Supervisor::launch(
+        app.handle(),
+        resources,
+        data.to_path_buf(),
+        harness::log_path(data),
+    )
+    .map_err(|error| {
+        format!("后台服务启动失败。请检查 sidecar.log 或重新安装应用。详细原因：{error}")
+    })?;
+    let url = info.url.clone();
+    app.manage(AppData(data.to_path_buf()));
+    app.manage(Mutex::new(info));
+    app.manage(supervisor);
+    let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .title("Orrery")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(900.0, 600.0);
+    if smoke {
+        let loaded = data.join("smoke-page-loaded");
+        window = window
+            .data_directory(data.join("webview"))
+            .on_page_load(move |_, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    let _ = std::fs::write(&loaded, "loaded");
+                }
+            });
     }
-
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "{reason}");
+    window.build().map_err(|error| {
+        format!("无法创建主窗口。请尝试修复 WebView2 Runtime。详细原因：{error}")
+    })?;
+    if smoke {
+        let ready = serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "url": url, "windowCreated": true, "webview2": runtime});
+        std::fs::write(data.join("smoke-ready.json"), ready.to_string())
+            .map_err(|error| error.to_string())?;
+        let data = data.to_path_buf();
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            while !data.join("smoke-stop").is_file() {
+                if started.elapsed() > std::time::Duration::from_secs(60) {
+                    handle.exit(2);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            handle.exit(0);
+        });
     }
-
-    format!("{reason} (also written to {})", path.display())
+    Ok(())
 }

@@ -3,7 +3,6 @@ import type {
   CheckpointListResponse,
   CheckpointState,
   CheckpointStateResponse,
-  ContextStats,
   ContextStatsResponse,
   ResumePointResponse,
   ThreadDeleteResponse,
@@ -71,7 +70,7 @@ export async function fetchContextStats(
   boot: BootInfo,
   threadId: string,
   signal?: AbortSignal,
-): Promise<ContextStats> {
+): Promise<ContextStatsResponse> {
   const response = await fetch(`${boot.url}${API_BASE_PATH}/threads/${encodeURIComponent(threadId)}/context`, {
     headers: { Authorization: `Bearer ${boot.token}` },
     ...(signal ? { signal } : {}),
@@ -82,7 +81,7 @@ export async function fetchContextStats(
   if (!response.ok) throw new Error(body?.error ?? `上下文统计读取失败：HTTP ${response.status}`)
   if (body === undefined) throw new Error(`上下文统计没有返回内容：HTTP ${response.status}`)
 
-  return body.stats
+  return body
 }
 
 /** The steps of one thread. Cheap on the side: metadata only, no message blobs. */

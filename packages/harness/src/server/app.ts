@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { CopilotRuntime } from "@copilotkit/runtime/v2"
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono"
 import { Hono } from "hono"
+import packageInfo from "../../package.json" with { type: "json" }
 import { cors } from "hono/cors"
 import type { Next } from "hono"
 import type { Context } from "hono"
@@ -82,6 +83,7 @@ export function createApp(config: HarnessConfig): Hono {
     pendingInterrupts,
     removeThread,
     contextStats,
+    modelUsage,
     durable,
     checkpoints,
   } = tryCreateHarness(config)
@@ -128,7 +130,7 @@ export function createApp(config: HarnessConfig): Hono {
     c.json({
       status: "ok",
       service: SERVICE_NAME,
-      version: "0.0.0",
+      version: packageInfo.version,
       protocol: PROTOCOL_VERSION,
     }),
   )
@@ -242,7 +244,7 @@ export function createApp(config: HarnessConfig): Hono {
    * every number in here is a claim about one conversation, and a global total
    * would let a long session hide what the one on screen cost.
    */
-  app.get(`${API_BASE_PATH}/threads/:threadId/context`, (c) => {
+  app.get(`${API_BASE_PATH}/threads/:threadId/context`, async (c) => {
     const threadId = c.req.param("threadId")
     if (!isIdentifier(threadId)) return c.json({ error: "thread id is not well formed" }, 400)
 
@@ -250,7 +252,10 @@ export function createApp(config: HarnessConfig): Hono {
       return c.json({ error: "the context store is unavailable, so there is nothing to report" }, 503)
     }
 
-    return c.json({ stats: contextStats(threadId) })
+    return c.json({
+      stats: contextStats(threadId),
+      modelUsage: modelUsage === null ? null : await modelUsage(threadId),
+    })
   })
 
   /*

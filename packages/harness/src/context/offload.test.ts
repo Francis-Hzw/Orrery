@@ -340,13 +340,17 @@ describe("renderForModel", () => {
       tokensBody: 10,
     })
 
-    const report = render([...turn("read_conclusion", { id: stored.id }, BIG)], {
+    const messages = [...turn("read_conclusion", { id: stored.id }, BIG)]
+    const report = render(messages, {
       protectNewestPerSubject: false,
       liveWindow: 0,
     })
 
     expect(report.replaced).toBe(0)
     expect(contentAt(report.messages, 1)).toBe(BIG)
+    const pressured = render(messages, { protectNewestPerSubject: false, liveWindow: 0, maxViewTokens: 1 })
+    expect(pressured.replaced).toBe(0)
+    expect(contentAt(pressured.messages, 1)).toBe(BIG)
   })
 
   it("keeps every dereferenced file live, not just the most recent one", () => {

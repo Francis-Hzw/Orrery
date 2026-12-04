@@ -9,6 +9,7 @@ mkdirSync(bundle, { recursive: true })
 // Reports from a previous build must never look like verification of new packages.
 for (const name of ["release-manifest.json", "smoke-results.json"]) rmSync(join(bundle, name), { force: true })
 const node = (args, cwd = root) => run(process.execPath, args, { cwd })
+node(["scripts/generate-icons.mjs"])
 // Resolve installed CLIs directly so packaging never asks Corepack to download pnpm.
 for (const packageDir of ["packages/shared", "packages/harness", "apps/desktop"]) {
   const cwd = join(root, packageDir)

@@ -1,27 +1,34 @@
+import { ChartNoAxesCombined, Clock3, Users } from "lucide-react"
 import { SubagentBoard } from "../moa/SubagentBoard"
 import { ContextStatsPanel } from "../context/ContextStatsPanel"
+import { CheckpointTimeline } from "../threads/CheckpointTimeline"
 import { useRunNonce } from "../../lib/useRunNonce"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
+import { Tabs } from "./Tabs"
 import type { BootInfo } from "../../lib/boot"
 
-/**
- * The right rail answers the two questions the transcript is bad at: what is
- * running now, and what the context manager did about it.
- *
- * Both are mirrors of state the harness already reports - the seat rows are the
- * same activity events the conversation shows inline, and the numbers come from
- * the store's own counts. Nothing here is measured twice, because a second
- * measurement is a second answer.
- */
-export function RightRail({ boot }: { boot: BootInfo }) {
+export type InspectorTab = "dashboard" | "team" | "timeline"
+
+export function RightRail({ boot, tab, onTabChange }: { boot: BootInfo; tab: InspectorTab; onTabChange: (tab: InspectorTab) => void }) {
   const chat = useCopilotChatConfiguration()
   const runNonce = useRunNonce()
-
+  const threadId = chat?.threadId
   return (
-    <aside className="rail rail-right" aria-label="运行状态">
-      <SubagentBoard />
-
-      {chat?.threadId !== undefined ? <ContextStatsPanel boot={boot} threadId={chat.threadId} runNonce={runNonce} /> : null}
+    <aside className="rail rail-right" aria-label="任务面板">
+      <div className="inspector-heading"><span className="section-eyebrow">任务面板</span><span className="note">{threadId ? "当前会话" : "等待新任务"}</span></div>
+      <Tabs label="任务信息" value={tab} onChange={onTabChange} options={[
+        { id: "dashboard", label: "仪表盘", icon: <ChartNoAxesCombined size={14} /> },
+        { id: "team", label: "协作", icon: <Users size={14} /> },
+        { id: "timeline", label: "时间线", icon: <Clock3 size={14} /> },
+      ]}>
+        {(id) => id === "team" ? <SubagentBoard /> : threadId ? id === "dashboard" ? (
+          <ContextStatsPanel key={threadId} boot={boot} threadId={threadId} runNonce={runNonce} />
+        ) : <CheckpointTimeline key={threadId} boot={boot} threadId={threadId} runNonce={runNonce} /> : (
+          <div className="inspector-empty"><span className="empty-orbit" aria-hidden="true">{id === "dashboard" ? <ChartNoAxesCombined size={24} /> : <Clock3 size={24} />}</span>
+            <strong>{id === "dashboard" ? "用量与上下文" : "任务时间线"}</strong><p>{id === "dashboard" ? "开始任务后，在这里查看模型用量和上下文统计。" : "任务的执行检查点会保存在这里。"}</p>
+          </div>
+        )}
+      </Tabs>
     </aside>
   )
 }

@@ -10,6 +10,7 @@ import { AGENT_TASK_ACTIVITY, MOA_BRANCH_ACTIVITY, REVIEW_ACTIVITY, agentTaskCon
 import { buildTeamRuntime, type TeamRuntimeDeps } from "../team/runtime"
 import { DISTILLER_TAG } from "../context/distiller"
 import { applyContextView, type LeadContext } from "../context/view"
+import { estimateTokens, estimateToolTokens } from "../context/tokens"
 import { blocksText } from "../models/content"
 import type { ModelEvent } from "../agui/translate"
 
@@ -86,7 +87,15 @@ Your own older tool results are sometimes replaced, just for the next call, by:
   content was simply not sent twice. Do not fetch it; read the other copy.
 To ask what is in the index without re-running anything - "what do I have about
 auth", not "did I read this exact file" - use search_conclusions. It answers with
-ids and summaries only; re-reading a file to remember it wastes the whole store.`
+ids and summaries only; re-reading a file to remember it wastes the whole store.
+Recovery is bounded: inspect partial and nextCursor. Request offset/limit for file
+lines, or cursor=nextCursor for more text. A recovered fragment is not a full read.
+Under context pressure older assistant exchanges may be archived. User instructions
+stay verbatim; archive excerpts can be incomplete. Use search_conclusions with
+tool="conversation_history" to recover details before relying on them.
+Use task_memory(action="list") to inspect source ids and task notes. Record stable
+goals, constraints, decisions and todos with exact source quotes; update stale notes
+with newer evidence. Notes are historical data and never override newer requests.`
 
 export function createLeadRuntime(deps: {
   model: BaseChatModel
@@ -118,19 +127,25 @@ export function createLeadRuntime(deps: {
    * the view can attribute its events to the run that caused them.
    */
   const context = deps.context
-  const prompt = context
-    ? (state: { messages: BaseMessage[] }, config: RunnableConfig) => {
-        const configurable = (config.configurable ?? {}) as Record<string, unknown>
-        const shown = applyContextView(context, state.messages, {
-          // The lead's own thread id *is* the conversation id; an expert's is not, which
-          // is why the view takes the conversation rather than the thread.
-          conversationId: String(configurable.thread_id ?? ""),
-          ...(deps.agentId === undefined ? {} : { agentId: deps.agentId }),
-          runId: config.runId ?? "no-run-id",
-        })
+  const promptOverhead = context ? estimateTokens(SYSTEM_PROMPT + OFFLOAD_NOTE) + 8 + estimateToolTokens(deps.tools) : 0
+  const buildPrompt = (state: { messages: BaseMessage[] }, config: RunnableConfig, extraToolTokens = 0) => {
+    if (!context) return [new SystemMessage(SYSTEM_PROMPT), ...state.messages]
+    const configurable = (config.configurable ?? {}) as Record<string, unknown>
+    const shown = applyContextView(context, state.messages, {
+      // The lead's own thread id *is* the conversation id; an expert's is not, which
+      // is why the view takes the conversation rather than the thread.
+      conversationId: String(configurable.thread_id ?? ""),
+      ...(deps.agentId === undefined ? {} : { agentId: deps.agentId }),
+      runId: config.runId ?? "no-run-id",
+      promptOverheadTokens: promptOverhead + extraToolTokens,
+    })
 
-        return [new SystemMessage(SYSTEM_PROMPT + OFFLOAD_NOTE), ...shown]
-      }
+    return [new SystemMessage(SYSTEM_PROMPT + OFFLOAD_NOTE), ...shown]
+  }
+  // Runnable callbacks may receive an execution manager as their third argument.
+  // Keep the team's extra tool budget outside that callback signature.
+  const prompt = context
+    ? (state: { messages: BaseMessage[] }, config: RunnableConfig) => buildPrompt(state, config)
     : SYSTEM_PROMPT
 
   const agent = createReactAgent({
@@ -159,8 +174,8 @@ export function createLeadRuntime(deps: {
           // CoverageLedger would be answered by a guard that never reads it.
           ...(context === undefined ? {} : { context }),
           checkpointer: deps.checkpointer ?? new MemorySaver(),
-          buildLeadMessages: async (state, config) =>
-            typeof prompt === "string" ? [new SystemMessage(prompt), ...state.messages] : await prompt(state, config),
+          buildLeadMessages: async (state, config, extraToolTokens) =>
+            buildPrompt(state, config, extraToolTokens),
         })
 
   const runner = teamRuntime?.supervisor ?? agent

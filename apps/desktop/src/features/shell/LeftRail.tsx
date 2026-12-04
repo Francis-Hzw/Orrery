@@ -1,111 +1,36 @@
-import { useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
-import { SettingsForm, SettingsSummaries, type SettingsSection } from "../settings/SettingsSections"
-import { TeamSection } from "../team/TeamForm"
-import { Dialog } from "./Dialog"
+import { ChevronRight, FolderOpen, Plus, Settings2, Users } from "lucide-react"
 import { ThreadList } from "../threads/ThreadList"
-import { CheckpointTimeline } from "../threads/CheckpointTimeline"
 import { useRunNonce } from "../../lib/useRunNonce"
-import { useSettings } from "../../lib/useSettings"
+import type { SettingsState } from "../../lib/useSettings"
+import type { SettingsSection } from "../settings/SettingsSections"
 import type { BootInfo } from "../../lib/boot"
 
-/**
- * The left rail: what to do, where the agent is working, which conversations
- * exist, and where this one has been.
- *
- * Three entry points: start a task, choose the folder it works in, or configure
- * the model that answers. The last two open a small window in the middle of the
- * screen over a dimmed app. The rail keeps showing what is currently in effect
- * while the window edits it, so the value being changed stays on screen rather
- * than being swapped out for a form - and the dimming says the panel wants an
- * answer before the rest of the app continues.
- *
- * `useSettings` is called here, once, and handed to both halves. Two calls
- * would be two fetches of the settings file and the running harness, which is
- * how a summary and its own form could end up naming different vendors.
- */
-export function LeftRail({ boot }: { boot: BootInfo }) {
+export function LeftRail({ boot, settings, onOpenSettings, onNavigate }: {
+  boot: BootInfo; settings: SettingsState; onOpenSettings: (section: SettingsSection) => void; onNavigate?: () => void
+}) {
   const chat = useCopilotChatConfiguration()
-  const settings = useSettings(boot)
   const runNonce = useRunNonce()
-  const [open, setOpen] = useState<SettingsSection | null>(null)
-
-  const close = (): void => setOpen(null)
-
-  function toggle(section: SettingsSection) {
-    setOpen((current) => (current === section ? null : section))
-  }
-
+  const workspace = settings.view?.workspace
+  const name = workspace?.split(/[\\/]/).filter(Boolean).pop() || "本地工作区"
   return (
     <nav className="rail rail-left" aria-label="主导航">
-      <section className="panel">
-        <div className="nav">
-          <button
-            type="button"
-            className="btn btn-primary btn-block"
-            onClick={() => {
-              close()
-              chat?.startNewThread()
-            }}
-          >
-            新任务
-          </button>
-          <button
-            type="button"
-            className="nav-item"
-            aria-haspopup="dialog"
-            aria-expanded={open === "workspace"}
-            disabled={!settings.supported}
-            title={settings.supported ? undefined : "开发模式下配置来自仓库 .env，不可修改"}
-            onClick={() => toggle("workspace")}
-          >
-            新建工作区
-          </button>
-          <button
-            type="button"
-            className="nav-item"
-            aria-haspopup="dialog"
-            aria-expanded={open === "team"}
-            disabled={!settings.supported}
-            title={settings.supported ? undefined : "开发模式下配置来自仓库 .env，不可修改"}
-            onClick={() => toggle("team")}
-          >
-            团队协作
-          </button>
-          <button
-            type="button"
-            className="nav-item"
-            aria-haspopup="dialog"
-            aria-expanded={open === "model"}
-            disabled={!settings.supported}
-            title={settings.supported ? undefined : "开发模式下配置来自仓库 .env，不可修改"}
-            onClick={() => toggle("model")}
-          >
-            设置
-          </button>
-        </div>
-      </section>
-
-      <SettingsSummaries settings={settings} />
-
-      <ThreadList boot={boot} runNonce={runNonce} />
-
-      {chat?.threadId !== undefined ? (
-        <CheckpointTimeline boot={boot} threadId={chat.threadId} runNonce={runNonce} />
-      ) : null}
-
-      {open !== null ? (
-        <Dialog
-          label={open === "workspace" ? "新建工作区" : open === "team" ? "团队协作" : "设置"}
-          onClose={close}
-        >
-          {open === "team" ? (
-            <TeamSection boot={boot} onClose={close} />
-          ) : (
-            <SettingsForm settings={settings} section={open} onClose={close} />
-          )}
-        </Dialog>
-      ) : null}
+      <div className="navigation-top">
+        <button type="button" className="workspace-switch" title={workspace} onClick={() => onOpenSettings("workspace")} aria-haspopup="dialog">
+          <span className="workspace-avatar"><FolderOpen size={18} aria-hidden="true" /></span>
+          <span><span className="workspace-caption">当前工作区</span><strong>{name}</strong></span>
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>
+        <button type="button" className="btn btn-primary new-task" onClick={() => { chat?.startNewThread(); onNavigate?.() }}>
+          <Plus size={17} aria-hidden="true" />新任务
+        </button>
+      </div>
+      <div className="navigation-history"><ThreadList boot={boot} runNonce={runNonce} onNavigate={onNavigate} /></div>
+      <div className="navigation-bottom">
+        <button type="button" className="nav-item" onClick={() => onOpenSettings("team")} aria-haspopup="dialog"><Users size={16} aria-hidden="true" />团队协作<ChevronRight size={13} aria-hidden="true" /></button>
+        <button type="button" className="nav-item" onClick={() => onOpenSettings("model")} aria-haspopup="dialog"><Settings2 size={16} aria-hidden="true" />工作台设置<ChevronRight size={13} aria-hidden="true" /></button>
+        <p className="navigation-footnote">{settings.supported ? "记录保存在本机" : "开发模式 · 配置只读"}</p>
+      </div>
     </nav>
   )
 }

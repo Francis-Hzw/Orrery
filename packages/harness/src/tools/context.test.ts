@@ -3,6 +3,11 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { defaultPolicy } from "../permissions/defaults"
+import { AIMessage, ToolMessage } from "@langchain/core/messages"
+import { CoverageLedger, fileSubject } from "../context/coverage"
+import { applyContextView } from "../context/view"
+import { contentHash } from "../context/tokens"
+import { writeFileTool } from "./fs"
 import { ContextStore } from "../context/store"
 import { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 import { invokeTool, ToolRegistry, type ToolContext } from "./registry"
@@ -274,5 +279,82 @@ describe("search_conclusions", () => {
     expect(without).not.toContain("search_conclusions")
     expect(withStore).toContain("read_conclusion")
     expect(withStore).toContain("search_conclusions")
+  })
+})
+
+
+describe("bounded recovery and coverage", () => {
+  it("pages file contents without granting whole-file write permission", async () => {
+    const threadId = "t-paged-file"
+    const file = path.join(tmpRoot, "paged.ts")
+    const original = "one\ntwo\nthree\nfour"
+    fs.writeFileSync(file, original)
+    const id = store.upsert({ threadId, producer: "lead", kind: "tool-result", title: file, summary: "four lines",
+      tool: "read_file", body: JSON.stringify({ path: file, content: original, fromLine: 1, toLine: 4, truncated: false }),
+      resourceKey: "file:" + file + ":all", subject: fileSubject(file), contentHash: "file-hash", tokensBody: 20 }).id
+    const coverage = new CoverageLedger()
+    const viewer = { ...ctx, threadId, coverage }
+    const args = { id, offset: 1, limit: 2 }
+    const outcome = await call("read_conclusion", args, viewer)
+    if (outcome.status !== "ok") throw new Error("read failed")
+    const data = outcome.data as { body: string; partial: boolean; nextCursor: number }
+    expect(data.partial).toBe(true)
+    expect(JSON.parse(data.body)).toMatchObject({ content: "two\nthree\n", fromLine: 2, toLine: 3, truncated: true })
+    const messages = (body: unknown, input: Record<string, unknown>) => [
+      new AIMessage({ content: "", tool_calls: [{ id: "slice", name: "read_conclusion", args: input, type: "tool_call" }] }),
+      new ToolMessage({ content: JSON.stringify(body), tool_call_id: "slice" }),
+    ]
+    applyContextView({ store, cwd: tmpRoot, coverage }, messages(data, args), { conversationId: threadId, runId: "slice", verbatim: true })
+    expect(coverage.peek({ conversationId: threadId }, fileSubject(file))).toMatchObject({ whole: false, windows: ["2-3"] })
+    const writes = new ToolRegistry([writeFileTool])
+    const refused = await invokeTool(writes, { callId: "write", name: "write_file", args: { path: file, content: "lost" } }, viewer)
+    expect(refused.status).toBe("error")
+    expect(fs.readFileSync(file, "utf8")).toBe(original)
+
+    const full = await call("read_conclusion", { id }, viewer)
+    if (full.status !== "ok") throw new Error("full read failed")
+    applyContextView({ store, cwd: tmpRoot, coverage }, messages(full.data, { id }), { conversationId: threadId, runId: "full", verbatim: true })
+    expect(coverage.peek({ conversationId: threadId }, fileSubject(file))).toMatchObject({ whole: true, seenHash: contentHash(original) })
+    const accepted = await invokeTool(writes, { callId: "write-full", name: "write_file", args: { path: file, content: "complete" } }, viewer)
+    expect(accepted.status).toBe("ok")
+  })
+
+  it("bounds long single lines and uses cursors without losing Unicode", async () => {
+    const threadId = "t-cursor"
+    const text = "开始" + "😀abcdef".repeat(2300) + "结束"
+    const id = store.upsert({ threadId, producer: "lead", kind: "tool-result", title: "huge", summary: "huge", body: text, tokensBody: 5000 }).id
+    const viewer = { ...ctx, threadId }
+    let cursor = 0
+    let recovered = ""
+    do {
+      const result = await call("read_conclusion", { id, cursor, maxChars: 101 }, viewer)
+      if (result.status !== "ok") throw new Error("read failed")
+      const data = result.data as { body: string; nextCursor?: number }
+      expect(data.body.length).toBeLessThanOrEqual(102)
+      expect(data.body).not.toMatch(/[\uD800-\uDBFF]$/)
+      recovered += data.body
+      cursor = data.nextCursor ?? 0
+    } while (cursor !== 0)
+    expect(recovered).toBe(text)
+    const result = await call("read_conclusion", { id }, viewer)
+    if (result.status !== "ok") throw new Error("read failed")
+    expect((result.data as { body: string; partial: boolean }).body.length).toBeLessThanOrEqual(12001)
+    expect((result.data as { partial: boolean }).partial).toBe(true)
+    expect((await call("read_conclusion", { id, cursor: 0, offset: 1 }, viewer)).status).toBe("error")
+  })
+
+  it("ranks keyword and path matches before recency, even with a small limit", async () => {
+    const threadId = "t-ranked-search"
+    const put = (title: string, summary: string, subject: string) => store.upsert({ threadId, producer: "lead", kind: "tool-result",
+      title, summary, subject, body: "private body", tokensBody: 3 }).id
+    const relevant = put("read_file src/auth.ts", "cookie validation", "file:/src/auth.ts")
+    for (let i = 0; i < 12; i += 1) put("noise " + i, "cookie", "file:/unrelated/" + i)
+    const result = await call("search_conclusions", { query: "auth cookie", limit: 1 }, { ...ctx, threadId })
+    if (result.status !== "ok") throw new Error("search failed")
+    const hits = (result.data as { hits: Array<{ id: string }> }).hits
+    expect(hits.map((hit) => hit.id)).toEqual([relevant])
+    expect(JSON.stringify(result.data)).not.toContain("private body")
+    expect(store.search({ threadId, query: "%" })).toHaveLength(0)
+    expect(store.search({ threadId, query: "auth cookie", producer: "terra" })).toHaveLength(0)
   })
 })

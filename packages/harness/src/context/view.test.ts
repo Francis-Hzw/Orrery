@@ -2,10 +2,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { AIMessage, ToolMessage } from "@langchain/core/messages"
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { ChatResult } from "@langchain/core/outputs"
+import { estimateMessagesTokens } from "./tokens"
+import { ContextBudgetExceeded } from "./budget"
 import { applyContextView, type LeadContext } from "./view"
 import { ContextStore, LEAD_PRODUCER } from "./store"
 import { CoverageLedger, fileSubject } from "./coverage"
@@ -104,6 +106,24 @@ afterAll(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
+it("calibrates only a matched previous prompt and keeps model/agent budgets separate", () => {
+  const lead = context({ agentModels: { lead: "vendor:calibrated", terra: "vendor:expert" },
+    profiles: { models: { "vendor:expert": { contextWindowTokens: 6000, responseReserveTokens: 1000 } } } })
+  const user = new HumanMessage({ id: "calibration-user", content: "hello" })
+  applyContextView(lead, [user], { conversationId: "calibration", runId: "first" })
+  const raw = store.latestView("calibration", "lead")!.rawAfterTokens!
+  const response = new AIMessage({ id: "calibration-reply", content: "done", usage_metadata: { input_tokens: raw * 2, output_tokens: 1, total_tokens: raw * 2 + 1 } })
+  const messages = [user, response, new HumanMessage("continue")]
+  applyContextView(lead, messages, { conversationId: "calibration", runId: "second" })
+  expect(store.latestView("calibration", "lead")!.estimateScale).toBe(2)
+  applyContextView(lead, messages, { conversationId: "calibration", runId: "rerender" })
+  expect(store.calibration("vendor:calibrated").samples).toHaveLength(1)
+  applyContextView(lead, [user], { conversationId: "calibration", runId: "expert", agentId: "terra" })
+  expect(store.latestView("calibration", "terra")).toMatchObject({ estimateScale: 1, contextWindowTokens: 6000, responseReserveTokens: 1000 })
+  store.calibrate("vendor:calibrated", "invalid", raw, Number.NaN)
+  expect(store.calibration("vendor:calibrated").samples).toHaveLength(1)
+})
+
 describe("what the view hands to its collaborators", () => {
   it("tells the distiller which agent's view asked, because the bill is per knob", () => {
     const distiller = recording()
@@ -119,7 +139,11 @@ describe("what the view hands to its collaborators", () => {
       threadId: "conv-1",
       scope: { runId: "run-terra", producer: "terra" },
     })
-    expect(distiller.seen[0]?.ids.length).toBeGreaterThan(0)
+    expect(distiller.seen[0]?.ids).toHaveLength(0)
+    applyContextView(context({ distiller }), turn("read_file", { path: "src/a.ts" }, BODY), {
+      conversationId: "conv-1", agentId: "terra", runId: "run-terra-next",
+    })
+    expect(distiller.seen[1]?.ids.length).toBeGreaterThan(0)
 
     // The lead's own render is charged to the lead rather than left undefined for someone
     // to guess at: absence in this field means "nobody knows who spent this".
@@ -208,10 +232,18 @@ describe("what the view hands to its collaborators", () => {
       runId: "run-terra",
     })
 
+    // A one-off index entry stays mechanical. Reusing it in another prompt earns a summary.
+    applyContextView(context({ distiller }), turn("read_file", { path: "src/e.ts" }, BODY), {
+      conversationId: "conv-4", runId: "run-lead-next",
+    })
+    applyContextView(context({ distiller }), turn("read_file", { path: "src/f.ts" }, BODY), {
+      conversationId: "conv-4", agentId: "terra", runId: "run-terra-next",
+    })
+
     // The distiller is fire-and-forget by design, so the wait is on the observable, not
     // on a guessed number of microtasks: fixed `tick()` counts pass by luck and fail by
     // scheduling.
-    for (let attempt = 0; attempt < 50 && store.stats("conv-4").distillCalls < 2; attempt += 1) await tick()
+    for (let attempt = 0; attempt < 50 && store.stats("conv-4").distilled < 2; attempt += 1) await tick()
 
     const stats = store.stats("conv-4")
     expect(stats.offloaded).toBe(2)
@@ -220,5 +252,65 @@ describe("what the view hands to its collaborators", () => {
     expect(stats.distillBy.map((spend) => spend.producer)).toEqual([LEAD_PRODUCER, "terra"])
     expect(stats.distillInputTokens).toBe(1800)
     expect(stats.distillCalls).toBe(2)
+  })
+})
+
+
+describe("total context budget", () => {
+  const scope = (conversationId: string) => ({ conversationId, runId: "budget-run", promptOverheadTokens: 100 })
+
+  it("evicts old unique reads under pressure while retaining recent tool results", () => {
+    const coverage = new CoverageLedger()
+    const body = envelope("x".repeat(8000))
+    const messages = [new HumanMessage("目标及约束必须保留"),
+      ...Array.from({ length: 8 }, (_, i) => turn("read_file", { path: "src/budget-" + i + ".ts" }, body)).flat()]
+    const before = messages.map((message) => message.content)
+    const shown = applyContextView(context({ coverage, thresholdTokens: 100000, liveWindow: 3,
+      protectNewestPerSubject: true, contextWindowTokens: 10000, responseReserveTokens: 500 }), messages, scope("budget-files"))
+    expect(estimateMessagesTokens(shown)).toBeLessThanOrEqual(8400)
+    expect(shown.slice(-6).filter((message) => message instanceof ToolMessage).every((message) => message.content === body)).toBe(true)
+    expect(shown[0]?.content).toBe("目标及约束必须保留")
+    expect(coverage.peek({ conversationId: "budget-files" }, fileSubject(path.join(cwd, "src/budget-0.ts")))).toMatchObject({ whole: false })
+    expect(coverage.peek({ conversationId: "budget-files" }, fileSubject(path.join(cwd, "src/budget-7.ts")))).toMatchObject({ whole: true })
+    expect(messages.map((message) => message.content)).toEqual(before)
+    const latest = store.stats("budget-files").latestViews?.[0]
+    expect(latest).toMatchObject({ afterTokens: estimateMessagesTokens(shown) + 100, overBudget: false,
+      reductionTokens: estimateMessagesTokens(messages) - estimateMessagesTokens(shown) })
+  })
+
+  it("archives complete old exchanges without deleting user constraints or creating orphan results", () => {
+    const coverage = new CoverageLedger()
+    const messages = [new SystemMessage("系统规则"), new HumanMessage("原始目标：不要修改配置"),
+      ...turn("read_file", { path: "src/archived.ts" }, BODY), new AIMessage("旧过程".repeat(4000)),
+      new HumanMessage("接下来继续测试"), ...turn("read_file", { path: "src/current.ts" }, BODY)]
+    const shown = applyContextView(context({ coverage, liveWindow: 3, protectNewestPerSubject: true, contextWindowTokens: 4000, responseReserveTokens: 400 }), messages, scope("budget-history"))
+    expect(estimateMessagesTokens(shown)).toBeLessThanOrEqual(3100)
+    expect(shown.filter((message) => message instanceof HumanMessage).map((message) => message.content))
+      .toEqual(["原始目标：不要修改配置", "接下来继续测试"])
+    expect(shown[0]?.content).toBe("系统规则")
+    expect(shown.filter((message) => message instanceof ToolMessage)).toHaveLength(1)
+    const archived = store.search({ threadId: "budget-history", tool: "conversation_history" })
+    expect(archived).toHaveLength(1)
+    expect(store.get("budget-history", archived[0]!.id)?.body).toContain("旧过程")
+    expect(coverage.peek({ conversationId: "budget-history" }, fileSubject(path.join(cwd, "src/archived.ts")))).toMatchObject({ whole: false })
+    expect(coverage.peek({ conversationId: "budget-history" }, fileSubject(path.join(cwd, "src/current.ts")))).toMatchObject({ whole: true })
+  })
+
+  it("refuses over-budget user or current-turn content instead of silently truncating", () => {
+    const view = context({ liveWindow: 3, protectNewestPerSubject: true, contextWindowTokens: 2000, responseReserveTokens: 400 })
+    expect(() => applyContextView(view, [new HumanMessage("约束".repeat(3000))], scope("budget-user")))
+      .toThrow(ContextBudgetExceeded)
+    expect(store.stats("budget-user").latestViews?.[0]?.overBudget).toBe(true)
+    expect(() => applyContextView(view, [new HumanMessage("继续"), ...turn("read_file", { path: "src/large.ts" }, envelope("x".repeat(12000)))], scope("budget-current")))
+      .toThrow(ContextBudgetExceeded)
+  })
+
+  it("charges prompt overhead and preserves the expert's opt-out", () => {
+    const view = context({ contextWindowTokens: 4000, responseReserveTokens: 400 })
+    expect(() => applyContextView(view, [new HumanMessage("a".repeat(8000))], { ...scope("budget-tools"), promptOverheadTokens: 1500 }))
+      .toThrow(ContextBudgetExceeded)
+    expect(() => applyContextView(view, [new HumanMessage("继续"), new AIMessage("旧".repeat(4000)), new HumanMessage("当前")],
+      { ...scope("budget-expert"), agentId: "terra", verbatim: true })).toThrow(ContextBudgetExceeded)
+    expect(store.count("budget-expert")).toBe(0)
   })
 })

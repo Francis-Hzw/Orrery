@@ -38,9 +38,13 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   }
 })
 
+let stopping = false
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    server.close(() => process.exit(0))
+    if (stopping) return
+    stopping = true
+    const cleanup = app.dispose().catch((error) => log.warn("摘要任务清理失败", { detail: String(error) }))
+    server.close(() => { void cleanup.finally(() => process.exit(0)) })
     // A held-open SSE stream keeps close() from draining; exit anyway.
     setTimeout(() => process.exit(0), 200).unref()
   })

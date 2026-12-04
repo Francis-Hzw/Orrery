@@ -4,7 +4,7 @@ import { checkContainment } from "../permissions/paths"
 import { fileSubject, type FileCoverage } from "./coverage"
 import { LEAD_PRODUCER } from "./store"
 import type { ContextStore } from "./store"
-import { contentHash, estimateTokens } from "./tokens"
+import { contentHash, estimateTokens, estimateMessagesTokens } from "./tokens"
 
 /**
  * The model's view of its own history.
@@ -58,6 +58,10 @@ export interface OffloadOptions {
    * another's browsing list once experts are allowed to offload at all.
    */
   producer?: string
+  /** Emergency budget: may evict old protected reads, never recent results. */
+  maxViewTokens?: number
+  /** Reduced history is a second render of observations already counted above. */
+  recordObservationEvents?: boolean
 }
 
 export interface OffloadReport {
@@ -86,6 +90,7 @@ export interface OffloadReport {
    * because only this pass knows what it just replaced; consumed by `write_file`.
    */
   coverage: Map<string, FileCoverage>
+  decisions: { tool: string; action: string; count: number }[]
 }
 
 // The offline replay against the checked-in source corpus found that 1,500 left
@@ -143,6 +148,7 @@ interface Observation {
    */
   isView: boolean
 }
+const bodyEstimates = new WeakMap<ToolMessage, { body: string; tokens: number }>()
 
 export function renderForModel(
   messages: BaseMessage[],
@@ -184,6 +190,7 @@ export function renderForModel(
     dereferences: 0,
     distillPending: [],
     coverage: new Map(),
+    decisions: [],
   }
 
   // Dereferences are counted here rather than inside the tool: the view already
@@ -192,7 +199,7 @@ export function renderForModel(
   for (const observation of observations) {
     if (observation.tool !== "read_conclusion") continue
     report.dereferences += 1
-    store.record({
+    if (options.recordObservationEvents !== false) store.record({
       threadId: options.threadId,
       runId: options.runId,
       kind: "dereference",
@@ -233,7 +240,7 @@ export function renderForModel(
         // The event insert is deduped so `stats()` stays honest across the many
         // renders one conversation goes through; the report is not, because it
         // answers "what is in this view", not "what is new since last time".
-        store.record({
+        if (options.recordObservationEvents !== false) store.record({
           threadId: options.threadId,
           runId: options.runId,
           kind: "duplicate-observation",
@@ -252,14 +259,20 @@ export function renderForModel(
 
     if (options.verbatim === true || isRecovery || observation.tokens < threshold || isProtected || isLive) continue
 
+    evict(observation)
+  }
+
+  function evict(observation: Observation): void {
+    const recovery = observation.tool === "read_conclusion" ? parseObject(observation.body) : null
+    const body = typeof recovery?.body === "string" ? recovery.body : observation.body
     const { id, created } = store.upsert({
       threadId: options.threadId,
       producer: options.producer ?? LEAD_PRODUCER,
       kind: "tool-result",
       title: `${observation.tool} ${summariseArgs(observation.args)}`,
       summary: mechanicalSummary(observation),
-      body: observation.body,
-      tool: observation.tool,
+      body,
+      tool: typeof recovery?.producedBy === "string" ? recovery.producedBy : observation.tool,
       argsJson: JSON.stringify(observation.args),
       resourceKey: observation.resourceKey,
       subject: observation.subject,
@@ -291,34 +304,57 @@ export function renderForModel(
    * - tells the model to go fetch content it can already read, which is exactly
    * the waste the duplicate detection exists to remove.
    */
-  const surviving = new Set(
-    observations.filter((observation) => !dropped.has(observation.index)).map(dedupeKey),
-  )
-  const replaced = new Map<number, string>()
-  for (const [index, entry] of dropped) {
-    /*
-     * The stored row is the authority on what the entry says, so the marker reads
-     * its summary from there rather than recomputing the mechanical one. That is
-     * what lets a distillation that finished after this message was written
-     * improve the text the model sees, without anything rewriting history.
-     */
+  const buildMarkers = (): Map<number, string> => {
+    const surviving = new Set(
+      observations.filter((observation) => !dropped.has(observation.index)).map(dedupeKey),
+    )
+    const replaced = new Map<number, string>()
+    for (const [index, entry] of dropped) {
+      /*
+       * The stored row is the authority on what the entry says, so the marker reads
+       * its summary from there rather than recomputing the mechanical one. That is
+       * what lets a distillation that finished after this message was written
+       * improve the text the model sees, without anything rewriting history.
+       */
+      const record = store.get(options.threadId, entry.id)
+
+      const facts: MarkerFacts = {
+        id: entry.id,
+        tool: entry.observation.tool,
+        args: entry.observation.args,
+        summary: record?.summary ?? mechanicalSummary(entry.observation),
+        ...(record?.reReadCondition ? { reReadCondition: record.reReadCondition } : {}),
+      }
+
+      replaced.set(index, surviving.has(dedupeKey(entry.observation)) ? duplicateText(facts) : handleText(facts))
+    }
+    return replaced
+  }
+  let replaced = buildMarkers()
+  if (options.maxViewTokens !== undefined && options.verbatim !== true) {
+    const newestRecovery = observations.findLast((observation) => observation.tool === "read_conclusion")?.index
+    // Use real marker sizes, including summaries and arguments, under pressure.
+    const originalTokens = estimateMessagesTokens(messages)
+    const projected = (): number => originalTokens - [...dropped.values()].reduce((sum, item) => sum + item.observation.tokens, 0) +
+      [...replaced.values()].reduce((sum, marker) => sum + estimateTokens(marker), 0)
+    for (const [ordinal, observation] of observations.entries()) {
+      if (projected() <= options.maxViewTokens) break
+      if (ordinal >= liveFloor || dropped.has(observation.index) || observation.tokens <= 256) continue
+      if (observation.index === newestRecovery) continue
+      evict(observation)
+      replaced = buildMarkers()
+    }
+  }
+  for (const entry of dropped.values()) {
     const record = store.get(options.threadId, entry.id)
     if (record && record.summaryKind !== "distilled") report.distillPending.push(entry.id)
-
-    const facts: MarkerFacts = {
-      id: entry.id,
-      tool: entry.observation.tool,
-      args: entry.observation.args,
-      summary: record?.summary ?? mechanicalSummary(entry.observation),
-      ...(record?.reReadCondition ? { reReadCondition: record.reReadCondition } : {}),
-    }
-
-    replaced.set(index, surviving.has(dedupeKey(entry.observation)) ? duplicateText(facts) : handleText(facts))
   }
 
   // 2. blind writes: the agent asked to write a file while holding no live
   //    observation of it, because the only one it had was just offloaded away.
-  report.blindWrites = countBlindWrites(messages, callsById, observations, replaced, options, store)
+  // Emergency eviction cannot retroactively make a completed historical write blind.
+  report.blindWrites = options.maxViewTokens === undefined && options.recordObservationEvents !== false
+    ? countBlindWrites(messages, callsById, observations, replaced, options, store) : 0
 
   /*
    * 3. what the model is being shown about each file, published to the write
@@ -328,6 +364,16 @@ export function renderForModel(
    *    read it, and a guard that looked only at the message list would miss that.
    */
   report.coverage = fileCoverage(observations, replaced)
+  const decisions = new Map<string, { tool: string; action: string; count: number }>()
+  observations.forEach((observation, ordinal) => {
+    const action = dropped.has(observation.index) ? "已搬出" : observation.tool === "read_conclusion" ? "保留取回内容" :
+      ordinal >= liveFloor ? "保留最近结果" : protectNewest && newestBySubject.get(observation.subject) === observation.index ? "保留最新资源读取" : "保留原文"
+    const key = observation.tool + ":" + action
+    const previous = decisions.get(key)
+    if (previous) previous.count += 1
+    else decisions.set(key, { tool: observation.tool, action, count: 1 })
+  })
+  report.decisions = [...decisions.values()]
 
   if (replaced.size === 0) return report
 
@@ -374,6 +420,11 @@ function collect(
     const args = call?.args ?? {}
     const body = textContent(message.content)
     const identity = identityOf(tool, args, body, cwd, threadId, store)
+    let cached = bodyEstimates.get(message)
+    if (!cached || cached.body !== body) {
+      cached = { body, tokens: estimateTokens(body) }
+      bodyEstimates.set(message, cached)
+    }
 
     found.push({
       index,
@@ -381,7 +432,7 @@ function collect(
       args,
       body,
       ...identity,
-      tokens: estimateTokens(body),
+      tokens: cached.tokens,
     })
   })
 
@@ -408,6 +459,12 @@ function identityOf(
   const record = tool === "read_conclusion" ? store.get(threadId, String(args.id ?? "")) : undefined
 
   if (record?.resourceKey && record.subject && record.contentHash) {
+    const recovery = parseObject(body)
+    if (recovery?.partial === true) {
+      // A recovered fragment must never deduplicate against, or stand in for, the full snapshot.
+      return { resourceKey: record.resourceKey + ":slice:" + contentHash(body), subject: record.subject,
+        hash: contentHash(body), isView: base.isView }
+    }
     return {
       resourceKey: record.resourceKey,
       subject: record.subject,
@@ -508,6 +565,7 @@ function fileCoverage(observations: Observation[], replaced: Map<number, string>
     }
 
     if (!observation.isView) continue
+    if (!coverage.has(observation.subject)) coverage.set(observation.subject, { whole: false, windows: [] })
     if (replaced.has(observation.index)) continue
 
     const entry = coverage.get(observation.subject) ?? { whole: false, windows: [] }
@@ -583,7 +641,7 @@ function readEnvelope(observation: Observation): ReadEnvelope | null {
   return {
     fromLine: envelope.fromLine,
     toLine: Number(envelope.toLine ?? envelope.fromLine),
-    truncated: envelope.truncated === true,
+    truncated: envelope.truncated === true || (observation.tool === "read_conclusion" && outer.partial === true),
     content: typeof envelope.content === "string" ? envelope.content : "",
   }
 }

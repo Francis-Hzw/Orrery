@@ -1,10 +1,14 @@
 import type { BaseMessage } from "@langchain/core/messages"
+import { resolveContextPolicy, type ContextProfiles } from "./policy"
+import { taskMemoryMessage } from "./memory"
 import { renderForModel } from "./offload"
 import type { CoverageLedger } from "./coverage"
 import type { Distiller } from "./distiller"
 import { LEAD_PRODUCER } from "./store"
 import type { ContextStore } from "./store"
 import { log } from "../logger"
+import { contentHash, estimateMessagesTokens } from "./tokens"
+import { archiveOlderTurns, ContextBudgetExceeded } from "./budget"
 
 /**
  * The one place a model's view of its history is built, and the one place that
@@ -42,6 +46,10 @@ export interface LeadContext {
    * harness without one has no guard there rather than a wrong one.
    */
   coverage?: CoverageLedger
+  contextWindowTokens?: number
+  responseReserveTokens?: number
+  profiles?: ContextProfiles
+  agentModels?: Record<string, string>
 }
 
 /** Whose view one render is, and what its bookkeeping has to be attributable to. */
@@ -66,6 +74,8 @@ export interface ViewScope {
    * a file it has seen.
    */
   verbatim?: boolean
+  /** System prompt and actual bound tool schemas, charged outside the history. */
+  promptOverheadTokens?: number
 }
 
 /**
@@ -78,7 +88,29 @@ export function applyContextView(
   messages: BaseMessage[],
   scope: ViewScope,
 ): BaseMessage[] {
-  const report = renderForModel(messages, context.store, {
+  const started = performance.now()
+  const producer = scope.agentId ?? LEAD_PRODUCER
+  const modelKey = context.agentModels?.[producer]
+  const policy = resolveContextPolicy(context, producer, modelKey)
+  const previous = context.store.latestView(scope.conversationId, producer)
+  if (modelKey && previous?.modelKey === modelKey && previous.messageCount && previous.rawAfterTokens) {
+    const tail = messages[previous.messageCount - 1]
+    const response = messages[previous.messageCount] as BaseMessage & { usage_metadata?: { input_tokens?: number } } | undefined
+    if (tail && contentHash(JSON.stringify([tail.id, tail.content])) === previous.tailHash && response?.getType() === "ai") {
+      context.store.calibrate(modelKey, contentHash(JSON.stringify([scope.conversationId, producer,
+        response.id ?? contentHash(JSON.stringify([previous.messageCount, response.content]))])),
+        previous.rawAfterTokens, response.usage_metadata?.input_tokens ?? 0)
+    }
+  }
+  const scale = modelKey ? context.store.calibration(modelKey).factor : 1
+  const window = policy.contextWindowTokens
+  const reserve = policy.responseReserveTokens
+  const inputBudget = Math.max(0, Math.floor(window * 0.9) - reserve)
+  const memory = taskMemoryMessage(context.store, scope.conversationId, producer, messages)
+  const overhead = (scope.promptOverheadTokens ?? 0) + (memory ? estimateMessagesTokens([memory]) : 0)
+  const available = Math.max(0, Math.floor(inputBudget / scale) - overhead)
+  const reasons: string[] = []
+  const options = {
     threadId: scope.conversationId,
     runId: scope.runId,
     cwd: context.cwd,
@@ -90,14 +122,51 @@ export function applyContextView(
     // index and the write guard would start disagreeing about who read a file.
     producer: scope.agentId ?? LEAD_PRODUCER,
     ...(scope.verbatim === undefined ? {} : { verbatim: scope.verbatim }),
+  }
+  let report = renderForModel(messages, context.store, options)
+  if (report.replaced > 0) reasons.push("常规搬出旧工具结果")
+  if (estimateMessagesTokens(report.messages) > available && !scope.verbatim) {
+    reasons.push("输入预算压力：搬出旧结果")
+    report = renderForModel(messages, context.store, { ...options, maxViewTokens: available })
+    if (estimateMessagesTokens(report.messages) > available) {
+      reasons.push("输入预算压力：存档旧助手交换")
+      const knownFiles = report.coverage
+      const archived = archiveOlderTurns(messages, context.store, {
+        threadId: scope.conversationId, producer: scope.agentId ?? LEAD_PRODUCER, available,
+      })
+      report = renderForModel(archived, context.store, { ...options, maxViewTokens: available, recordObservationEvents: false })
+      // "Removed" is a known empty view, never the permissive "unknown" state.
+      for (const subject of knownFiles.keys()) {
+        if (!report.coverage.has(subject)) report.coverage.set(subject, { whole: false, windows: [] })
+      }
+    }
+  }
+  const estimated = estimateMessagesTokens(report.messages)
+  const before = Math.ceil((estimateMessagesTokens(messages) + overhead) * scale)
+  const after = Math.ceil((estimated + overhead) * scale)
+  if (reasons.length === 0) reasons.push(scope.verbatim ? "专家保留原文" : "预算充足：保留当前内容")
+  context.store.publishView(scope.conversationId, {
+    producer: scope.agentId ?? LEAD_PRODUCER,
+    beforeTokens: before, afterTokens: after, reductionTokens: Math.max(0, before - after),
+    contextWindowTokens: window, responseReserveTokens: reserve, inputBudgetTokens: inputBudget,
+    overBudget: after > inputBudget,
+    ...(modelKey ? { modelKey } : {}), estimateScale: scale, rawAfterTokens: estimated + overhead,
+    messageCount: messages.length, tailHash: contentHash(JSON.stringify([messages.at(-1)?.id, messages.at(-1)?.content])),
+    durationMs: Math.round((performance.now() - started) * 100) / 100, reasons,
+    items: report.decisions,
   })
+  if (after > inputBudget) throw new ContextBudgetExceeded(after, inputBudget)
 
   // The view has no business calling a model, so it names what needs
   // judgement and this - the thing that owns the run - decides to spend it.
   // Whose view it was travels with the request: the spend is charged to the
   // agent that ordered it, which is the only version of the number anyone can
   // act on (turn one knob off, not "the conversation").
-  context.distiller?.enqueue(scope.conversationId, report.distillPending, {
+  const promptKey = contentHash(JSON.stringify([scope.runId, scope.agentId, messages.length,
+    messages.at(-1)?.id, messages.at(-1)?.content]))
+  const reusable = context.distiller ? [...new Set(report.distillPending)].filter((id) =>
+    context.store.noteIndexUse(scope.conversationId, id, scope.runId, promptKey) >= 2) : []
+  context.distiller?.enqueue(scope.conversationId, reusable, {
     runId: scope.runId,
     producer: scope.agentId ?? LEAD_PRODUCER,
   })
@@ -131,5 +200,5 @@ export function applyContextView(
     })
   }
 
-  return report.messages
+  return memory ? [memory, ...report.messages] : report.messages
 }

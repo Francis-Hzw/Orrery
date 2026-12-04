@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { AIMessage } from "@langchain/core/messages"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { ContextStore } from "./store"
+import { sampleForDistillation } from "./sample"
 import { createDistiller, distillEntry, DISTILLER_TAG } from "./distiller"
 
 let tmpRoot: string
@@ -65,6 +66,54 @@ function fakeModel(
 const entry = JSON.stringify({
   summary: "session 校验在 render 之前执行，未登录直接重定向，没有软失败路径。",
   condition: "改动 src/auth/ 下的文件时",
+})
+
+describe("摘要任务生命周期", () => {
+  it("times out an adapter that ignores cancellation and releases the next queued call", async () => {
+    const thread = "lifecycle-timeout"
+    const first = seed(thread, "timeout.ts"), second = seed(thread, "next.ts")
+    let finish: (reply: AIMessage) => void = () => {}
+    let calls = 0
+    const model = { invoke: () => ++calls === 1 ? new Promise<AIMessage>((resolve) => { finish = resolve }) : Promise.resolve(new AIMessage(entry)) } as unknown as BaseChatModel
+    const distiller = createDistiller({ model, store, budget: { maxConcurrent: 1, timeoutMs: 20 } })
+    distiller.enqueue(thread, [first, second])
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(calls).toBe(2)
+    expect(store.stats(thread)).toMatchObject({ distillFailed: 1, distilled: 1 })
+    finish(new AIMessage(entry))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.get(thread, first)?.summaryKind).toBe("mechanical")
+    await distiller.dispose()
+  })
+  it("bounds the queue and cancels active and queued work before deleting the conversation", async () => {
+    const thread = "lifecycle-delete"
+    const ids = [seed(thread, "cancel.ts"), seed(thread, "queued.ts"), seed(thread, "overflow.ts")]
+    let signal: AbortSignal | undefined
+    const model = { invoke: (_messages: unknown, options: { signal: AbortSignal }) => { signal = options.signal; return new Promise(() => {}) } } as unknown as BaseChatModel
+    const distiller = createDistiller({ model, store, budget: { maxConcurrent: 1, maxQueued: 1 } })
+    distiller.enqueue(thread, [ids[0]!])
+    distiller.enqueue(thread, ids.slice(1))
+    expect(distiller.status(thread)).toEqual({ active: 1, queued: 1 })
+    await distiller.cancelThread(thread)
+    expect(signal?.aborted).toBe(true)
+    store.deleteThread(thread)
+    distiller.enqueue(thread, ids)
+    expect(distiller.status(thread)).toEqual({ active: 0, queued: 0 })
+    expect(store.stats(thread).distillCalls).toBe(0)
+    await distiller.dispose()
+  })
+  it("stops accepting work after disposal and enforces stored summary size", async () => {
+    const thread = "lifecycle-dispose"
+    const id = seed(thread, "length.ts")
+    const { model, calls } = fakeModel(() => JSON.stringify({ summary: "长".repeat(2000), condition: "条件".repeat(200) }))
+    const distiller = createDistiller({ model, store })
+    await distillEntry(model, store, thread, id)
+    expect(store.get(thread, id)!.summary.length).toBeLessThanOrEqual(400)
+    expect(store.get(thread, id)!.reReadCondition!.length).toBeLessThanOrEqual(160)
+    await distiller.dispose()
+    distiller.enqueue(thread, [seed(thread, "after.ts")])
+    expect(calls()).toBe(1)
+  })
 })
 
 describe("the distiller's own bill", () => {
@@ -420,12 +469,126 @@ describe("the distillation budget", () => {
     distiller.enqueue("t-budget-4", [mine])
     for (let attempt = 0; attempt < 20 && store.stats("t-budget-4").distillCalls < 1; attempt += 1) await tick()
     distiller.enqueue("t-budget-5", [theirs])
-    for (let attempt = 0; attempt < 20 && store.stats("t-budget-5").distillCalls < 1; attempt += 1) await tick()
+    for (let attempt = 0; attempt < 20 && store.stats("t-budget-5").distilled < 1; attempt += 1) await tick()
 
     // The point of per-conversation scoping: two teams rendering at once must not spend
     // each other's allowance, or one busy conversation would silently disable another's
     // index quality.
     expect(calls()).toBe(2)
     expect(store.stats("t-budget-5").distilled).toBe(1)
+  })
+})
+
+
+describe("durable reservations and concurrency", () => {
+  it("reserves pending input before another request can spend it", async () => {
+    const thread = "reserve-pending"
+    const first = seed(thread, "first")
+    const second = seed(thread, "second")
+    let finish!: (reply: AIMessage) => void
+    let calls = 0
+    const model = { invoke: () => { calls += 1; return new Promise<AIMessage>((resolve) => { finish = resolve }) } } as unknown as BaseChatModel
+    const distiller = createDistiller({ model, store, budget: { maxTokens: 3000 } })
+    distiller.enqueue(thread, [first, second])
+    expect(calls).toBe(1)
+    expect(store.distillSpend(thread).estimatedTokens).toBeGreaterThan(1500)
+    expect(store.stats(thread).distillSkipped).toBe(1)
+    finish(new AIMessage(entry))
+    await tick()
+  })
+
+  it("keeps unreported CJK input in the budget and records failed attempts", async () => {
+    const thread = "reserve-failed"
+    const first = seed(thread, "fail-first")
+    const second = seed(thread, "fail-second")
+    const { model, calls } = fakeModel(() => new Error("offline"))
+    await expect(distillEntry(model, store, thread, first)).rejects.toThrow("offline")
+    expect(store.stats(thread)).toMatchObject({ distillCalls: 1, distillUnreported: 1 })
+    // A replacement scheduler must not retry an attempt whose provider outcome is unknown.
+    createDistiller({ model, store, budget: { maxTokens: 3000 } }).enqueue(thread, [first, second])
+    await tick()
+    expect(calls()).toBe(1)
+    expect(store.stats(thread).distillSkipped).toBe(1)
+  })
+
+  it("queues at the concurrency limit without spending another conversation's entry cap", async () => {
+    const a = seed("queue-a", "a")
+    const b = seed("queue-b", "b")
+    const c = seed("queue-b", "c")
+    const finish: Array<(value: AIMessage) => void> = []
+    const model = { invoke: () => new Promise<AIMessage>((resolve) => finish.push(resolve)) } as unknown as BaseChatModel
+    const distiller = createDistiller({ model, store, budget: { maxConcurrent: 1, maxEntries: 1 } })
+    distiller.enqueue("queue-a", [a])
+    distiller.enqueue("queue-b", [b, c])
+    expect(finish).toHaveLength(1)
+    expect(store.stats("queue-b").distillSkipped).toBe(0)
+    finish[0]!(new AIMessage(entry))
+    await tick()
+    expect(finish).toHaveLength(2)
+    finish[1]!(new AIMessage(entry))
+    await tick()
+    expect(store.stats("queue-b")).toMatchObject({ distilled: 1, distillSkipped: 1 })
+  })
+
+  it("uses the truncated prompt size rather than rejecting a huge stored body", async () => {
+    const thread = "reserve-truncated"
+    const id = store.upsert({ threadId: thread, producer: "lead", kind: "tool-result", title: "huge", summary: "stub",
+      body: "x".repeat(100000), tokensBody: 25000 }).id
+    const { model } = fakeModel(() => entry)
+    expect(await distillEntry(model, store, thread, id, {}, { maxTokens: 3000 })).toBe(true)
+    expect(store.distillSpend(thread).estimatedTokens).toBeLessThan(3000)
+  })
+})
+
+
+describe("bounded summary evidence", () => {
+  it("samples an error deep in the middle and the final outcome of a long log", async () => {
+    const thread = "summary-sample"
+    const body = JSON.stringify({ stdout: "start " + "x".repeat(9000) + "\nERROR middle failure\n" + "y".repeat(9000) + "\nFINAL exit 1", stderr: "stderr failure" })
+    const id = store.upsert({ threadId: thread, producer: "lead", kind: "tool-result", title: "build", summary: "stub", body, tool: "shell", tokensBody: 5000 }).id
+    let input = ""
+    const model = { invoke: async (messages: Array<{ content: unknown }>) => {
+      input = String(messages[1]?.content)
+      return new AIMessage(entry)
+    } } as unknown as BaseChatModel
+    expect(await distillEntry(model, store, thread, id)).toBe(true)
+    expect(input).toContain("ERROR middle failure")
+    expect(input).toContain("FINAL exit 1")
+    expect(input).toContain("stderr failure")
+    expect(input).toContain("覆盖范围：节选")
+    expect(input.length).toBeLessThan(7000)
+    expect(store.get(thread, id)?.summary).toContain("【节选摘要】")
+  })
+
+  it("extracts file text instead of spending the sample on JSON escaping", () => {
+    const id = seed("summary-file", "extract.ts")
+    const record = store.get("summary-file", id)!
+    const sample = sampleForDistillation({ ...record, body: JSON.stringify({ content: "first\nlast", fromLine: 1 }), tool: "read_file" })
+    expect(sample.partial).toBe(false)
+    expect(sample.text).toContain("first\nlast")
+    expect(sample.text).toContain("文件读取范围：1")
+    const fragment = sampleForDistillation({ ...record, body: JSON.stringify({ content: "middle", fromLine: 20, toLine: 20, truncated: true }), tool: "read_file" })
+    expect(fragment.partial).toBe(true)
+    expect(fragment.text).toContain("源结果是否为片段：是")
+    const command = sampleForDistillation({ ...record, body: JSON.stringify({ stdout: "visible", stderr: "", truncated: true }), tool: "shell" })
+    expect(command.partial).toBe(true)
+    expect(command.text).toContain("命令输出已截断")
+  })
+
+  it("shares durable reservations across independent store connections and survives restart", () => {
+    const file = path.join(tmpRoot, "reservations.sqlite")
+    const a = ContextStore.fromFilePath(file)
+    const b = ContextStore.fromFilePath(file)
+    const input = { threadId: "shared", id: "one", runId: "run", producer: "lead", prompt: "中".repeat(1000), maxEntries: 5, maxTokens: 1500 }
+    expect(a.reserveDistillation(input)).toBe(true)
+    expect(b.reserveDistillation({ ...input, id: "two" })).toBe(false)
+    expect(b.stats("shared")).toMatchObject({ distillCalls: 1, distillPending: 1, distillEstimatedInputTokens: 1000 })
+    a.close()
+    b.close()
+    const reopened = ContextStore.fromFilePath(file)
+    expect(reopened.reserveDistillation(input)).toBe(false)
+    reopened.settleDistillation("shared", "one", { status: "failed" })
+    expect(reopened.stats("shared")).toMatchObject({ distillCalls: 1, distillPending: 0, distillFailed: 1, distillEstimatedInputTokens: 1000 })
+    reopened.close()
   })
 })

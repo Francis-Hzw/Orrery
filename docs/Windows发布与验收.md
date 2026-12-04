@@ -1,6 +1,6 @@
 # Windows 发布与验收
 
-更新日期：2026-12-03，版本 0.1.0，目标 Windows x64。
+更新日期：2026-12-04，版本 0.1.0，目标 Windows x64。
 
 ## 构建
 
@@ -13,6 +13,8 @@ pnpm package
 ```
 
 Corepack 无法联网但依赖已经安装时，也可直接运行 `node scripts/package-windows.mjs`。该入口依次检查版本和 Runtime 配置，执行类型检查、重建 Harness/前端、暂存 sidecar、构建 MSI/NSIS、生成 ZIP，再检查三个包并写入发布清单。
+
+应用图标源图为 `apps/desktop/src-tauri/icons/icon.svg`。发布入口会先调用 `scripts/generate-icons.mjs`，生成含 16–256px 九档尺寸的 Windows ICO、1024px PNG 和浏览器 favicon；也可运行 `node scripts/generate-icons.mjs` 单独生成。桌面快捷方式使用主程序嵌入的图标，开始菜单和安装器使用同一 ICO。
 
 输出目录：`apps/desktop/src-tauri/target/release/bundle/`。
 
@@ -57,6 +59,10 @@ pnpm package:verify
 缺少 Runtime 的提示通过原生检测结果的回归覆盖，没有卸载本机 Runtime 来测试。发布前仍需在干净 Windows 虚拟机验证：无 Runtime 时出现可理解的提示；安装 Runtime 后三个包正常启动；MSI/NSIS 首装、覆盖升级、快捷方式、卸载和会话保留符合预期。签名和 SmartScreen 行为也应在分发前单独验证。
 
 ## 本地验证记录
+
+2026-12-04（上下文管理优化后重新打包）：清理旧发布产物，重新生成不含 WebView2 Runtime 的 0.1.0 MSI、NSIS 和便携 ZIP，纳入界面重构、自定义标题栏、新图标及上下文管理优化。类型检查、前后端构建、ZIP 解压逐文件哈希对比、MSI File/Binary 表及 NSIS 编译输入校验通过。三个实际包的页面加载、Harness 握手、健康检查、正常退出与端口释放通过；便携包强制退出清理、缺少 Harness 的错误提示通过。Rust 测试 15 项通过、1 个子进程 fixture 按设计忽略；此前完成的后端 729 项与脚本 5 项回归通过。当前发布清单和启动验收结果分别保存在输出目录的 `release-manifest.json`、`smoke-results.json`，包含实际包的 SHA256。没有覆盖现有安装，也未调用真实模型。
+
+2026-12-04：更新轨道与星核图标，ICO 的九档尺寸及透明通道检查通过；从实际 MSI、NSIS、ZIP 中提取主程序，内嵌九档图标均与源 ICO 逐项 SHA256 一致。三个包的页面加载、握手、健康检查和正常退出通过；便携包强制退出清理、缺少资源的错误提示通过。
 
 2026-12-03：脚本回归 5 项通过；Rust 回归 15 项通过、1 个子进程 fixture 按设计忽略；Harness 回归 699 项通过。0.0.0 候选包的三种载荷启动、强制退出清理与缺失资源检查均通过。最终 0.1.0 包以其 `smoke-results.json` 为准。
 

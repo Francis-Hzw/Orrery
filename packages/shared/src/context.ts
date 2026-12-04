@@ -71,6 +71,34 @@ export interface ContextStats {
    * renders the length, and an absent field is a shape the wire contract cannot promise.
    */
   distillBy: ContextSpendByProducer[]
+  /** Latest attempted prompt per agent. Character estimates, including system/tool overhead. */
+  latestViews?: ContextViewUsage[]
+  distillPending?: number
+  distillFailed?: number
+  /** Unreported/pending/failed input estimates, excluded from provider token totals. */
+  distillEstimatedInputTokens?: number
+  distillQueue?: { queued: number; active: number }
+  recentViews?: ContextViewUsage[]
+}
+
+export interface ContextViewUsage {
+  producer: string
+  beforeTokens: number
+  afterTokens: number
+  reductionTokens: number
+  contextWindowTokens: number
+  responseReserveTokens: number
+  inputBudgetTokens: number
+  overBudget: boolean
+  updatedAt: string
+  modelKey?: string
+  estimateScale?: number
+  rawAfterTokens?: number
+  messageCount?: number
+  tailHash?: string
+  durationMs?: number
+  reasons?: string[]
+  items?: { tool: string; action: string; count: number }[]
 }
 
 export interface ContextStatsResponse {

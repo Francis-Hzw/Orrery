@@ -1,7 +1,10 @@
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import type { ContextStats, ContextSpendByProducer } from "@orrery/shared"
+import type { ContextStats, ContextSpendByProducer, ContextViewUsage } from "@orrery/shared"
+import { contentHash, estimateTokens } from "./tokens"
+import { clearRetrievalCache } from "./retrieval"
+import type { MemoryCategory, TaskMemory } from "./memory"
 
 export type ConclusionKind = "tool-result" | "agent-conclusion" | "moa-reference"
 
@@ -15,6 +18,7 @@ export type ContextEventKind =
   | "blind-write"
   | "distill-call"
   | "distill-skip"
+  | "index-use"
 
 /**
  * An index entry is read on every model call that shows it, so its size is not
@@ -117,9 +121,21 @@ function escapeLike(value: string): string {
  */
 export class ContextStore {
   private readonly db: DatabaseSync
+  private readonly knownMemorySources = new Set<string>()
+  private readonly visibleMemorySources = new Map<string, Set<string>>()
 
   private constructor(db: DatabaseSync) {
     this.db = db
+    this.db.exec(`
+      create table if not exists context_calibration (model_key text primary key, detail text not null);
+      create table if not exists context_view_history (seq integer primary key autoincrement, thread_id text not null, detail text not null);
+      create index if not exists context_view_history_thread on context_view_history(thread_id, seq);
+      create table if not exists task_memory_sources (seq integer primary key autoincrement, thread_id text not null, producer text not null, source_id text not null, role text not null, body text not null, unique(thread_id, producer, source_id));
+      create table if not exists task_memory (thread_id text not null, producer text not null, id text not null, detail text not null, primary key(thread_id, producer, id));
+    `)
+    this.db.exec(
+      "create table if not exists context_views (thread_id text not null, producer text not null, detail text not null, primary key (thread_id, producer))",
+    )
     this.db.exec(`
       create table if not exists conclusions (
         id text not null primary key,
@@ -196,6 +212,8 @@ export class ContextStore {
   }
 
   close(): void {
+    this.visibleMemorySources.clear()
+    clearRetrievalCache()
     this.db.close()
   }
 
@@ -303,12 +321,25 @@ export class ContextStore {
     const where = ["thread_id = ?"]
     const params: (string | number)[] = [input.threadId]
 
-    if (input.query) {
-      // LIKE's own wildcards have to be escaped, or a query of `%` matches every
-      // row and the search reports the whole store as relevant.
-      const pattern = `%${escapeLike(input.query)}%`
-      where.push("(title like ? escape '\\' or summary like ? escape '\\')")
-      params.push(pattern, pattern)
+    const ranks: string[] = []
+    const rankParams: string[] = []
+    if (input.query?.trim()) {
+      const terms = [...new Set(input.query.trim().split(/\s+/))].slice(0, 8)
+      const matches: string[] = []
+      for (const term of terms) {
+        const pattern = "%" + escapeLike(term) + "%"
+        matches.push("(title like ? escape '\\' or summary like ? escape '\\' or subject like ? escape '\\')")
+        params.push(pattern, pattern, pattern)
+        ranks.push("(case when subject like ? escape '\\' then 12 else 0 end + " +
+          "case when title like ? escape '\\' then 8 else 0 end + " +
+          "case when summary like ? escape '\\' then 4 else 0 end)")
+        rankParams.push(pattern, pattern, pattern)
+      }
+      where.push("(" + matches.join(" or ") + ")")
+      // An exact phrase outranks scattered keyword matches; recency only breaks ties.
+      ranks.push("case when title like ? escape '\\' or summary like ? escape '\\' then 20 else 0 end")
+      const phrase = "%" + escapeLike(input.query.trim()) + "%"
+      rankParams.push(phrase, phrase)
     }
 
     if (input.tool) {
@@ -331,11 +362,11 @@ export class ContextStore {
     const rows = this.db
       .prepare(
         `select id, title, summary, summary_kind, re_read_condition, tool, resource_key, subject,
-                producer, tokens_body, created_at
+                producer, tokens_body, created_at, ${ranks.length > 0 ? ranks.join(" + ") : "0"} as relevance
          from conclusions where ${where.join(" and ")}
-         order by created_at desc limit ?`,
+         order by relevance desc, created_at desc, id desc limit ?`,
       )
-      .all(...params) as unknown as SearchRow[]
+      .all(...rankParams, ...params) as unknown as SearchRow[]
 
     return rows.map((row) => ({
       id: row.id,
@@ -361,6 +392,13 @@ export class ContextStore {
    * just removed on disk while the sidebar said it was gone.
    */
   deleteThread(threadId: string): { conclusions: number; events: number } {
+    clearRetrievalCache(threadId)
+    this.db.prepare("delete from task_memory where thread_id = ?").run(threadId)
+    this.db.prepare("delete from task_memory_sources where thread_id = ?").run(threadId)
+    this.knownMemorySources.clear()
+    for (const key of this.visibleMemorySources.keys()) if (JSON.parse(key)[0] === threadId) this.visibleMemorySources.delete(key)
+    this.db.prepare("delete from context_view_history where thread_id = ?").run(threadId)
+    this.db.prepare("delete from context_views where thread_id = ?").run(threadId)
     const conclusions = this.db
       .prepare("delete from conclusions where thread_id = ?")
       .run(threadId).changes
@@ -373,6 +411,97 @@ export class ContextStore {
     const row = this.db
       .prepare("select count(*) as n from conclusions where thread_id = ?")
       .get(threadId) as { n: number }
+    return row.n
+  }
+
+  publishView(threadId: string, view: Omit<ContextViewUsage, "updatedAt">): void {
+    const detail = JSON.stringify({ ...view, updatedAt: new Date().toISOString() })
+    this.db.prepare("insert into context_views (thread_id, producer, detail) values (?, ?, ?) on conflict(thread_id, producer) do update set detail = excluded.detail")
+      .run(threadId, view.producer, detail)
+    this.db.prepare("insert into context_view_history(thread_id, detail) values (?, ?)").run(threadId, detail)
+    this.db.prepare("delete from context_view_history where thread_id = ? and seq not in (select seq from context_view_history where thread_id = ? order by seq desc limit 24)").run(threadId, threadId)
+  }
+
+  latestView(threadId: string, producer: string): ContextViewUsage | undefined {
+    const row = this.db.prepare("select detail from context_views where thread_id = ? and producer = ?").get(threadId, producer) as { detail: string } | undefined
+    return row ? JSON.parse(row.detail) : undefined
+  }
+
+  rememberSource(threadId: string, producer: string, sourceId: string, role: string, body: string): void {
+    const key = JSON.stringify([threadId, producer, sourceId])
+    if (this.knownMemorySources.has(key)) return
+    this.db.prepare("insert or ignore into task_memory_sources(thread_id, producer, source_id, role, body) values (?, ?, ?, ?, ?)")
+      .run(threadId, producer, sourceId, role, body)
+    if (this.knownMemorySources.size >= 256) this.knownMemorySources.delete(this.knownMemorySources.values().next().value!)
+    this.knownMemorySources.add(key)
+  }
+
+  setMemoryVisibility(threadId: string, producer: string, ids: Set<string>): void {
+    this.visibleMemorySources.set(JSON.stringify([threadId, producer]), ids)
+  }
+
+  visibleTaskMemory(threadId: string, producer: string): TaskMemory[] {
+    const visible = this.visibleMemorySources.get(JSON.stringify([threadId, producer]))
+    return this.taskMemory(threadId, producer).filter((item) => visible?.has(item.sourceId))
+  }
+
+  memorySources(threadId: string, producer: string): { sourceId: string; role: string; excerpt: string; chars: number }[] {
+    const visible = [...(this.visibleMemorySources.get(JSON.stringify([threadId, producer])) ?? [])]
+    return (this.db.prepare("select source_id, role, substr(body, 1, 800) as excerpt, length(body) as chars from task_memory_sources where thread_id = ? and producer = ? and source_id in (select value from json_each(?)) order by seq desc limit 12")
+      .all(threadId, producer, JSON.stringify(visible)) as Array<{ source_id: string; role: string; excerpt: string; chars: number }>).map((row) => ({
+        sourceId: row.source_id, role: row.role, excerpt: row.excerpt, chars: row.chars,
+      }))
+  }
+
+  memorySource(threadId: string, producer: string, sourceId: string, offset = 0) {
+    if (!this.visibleMemorySources.get(JSON.stringify([threadId, producer]))?.has(sourceId)) return undefined
+    const row = this.db.prepare("select role, substr(body, ?, 2000) as text, length(body) as chars from task_memory_sources where thread_id = ? and producer = ? and source_id = ?")
+      .get(offset + 1, threadId, producer, sourceId) as { role: string; text: string; chars: number } | undefined
+    return row ? { sourceId, ...row, nextOffset: offset + 2000 < row.chars ? offset + 2000 : undefined } : undefined
+  }
+
+  taskMemory(threadId: string, producer: string): TaskMemory[] {
+    return (this.db.prepare("select detail from task_memory where thread_id = ? and producer = ? order by id").all(threadId, producer) as Array<{ detail: string }>)
+      .map((row) => JSON.parse(row.detail))
+  }
+
+  updateTaskMemory(threadId: string, producer: string, input: { category: MemoryCategory; sourceId: string; quote: string; status: TaskMemory["status"]; replaceId?: string }): TaskMemory {
+    if (!this.visibleMemorySources.get(JSON.stringify([threadId, producer]))?.has(input.sourceId)) throw new Error("任务记录来源不在当前检查点的消息中")
+    const source = this.db.prepare("select role, body from task_memory_sources where thread_id = ? and producer = ? and source_id = ?")
+      .get(threadId, producer, input.sourceId) as { role: string; body: string } | undefined
+    if (!source || !source.body.includes(input.quote) || !input.quote.trim() || input.quote.length > 300) throw new Error("任务记录必须引用本智能体可见来源中的原文，最多 300 字符")
+    if ((input.category === "constraint" || input.category === "goal") && source.role !== "human") throw new Error("目标和约束必须引用用户原文")
+    const id = input.replaceId ?? contentHash(JSON.stringify([input.category, input.sourceId, input.quote]))
+    const previous = this.taskMemory(threadId, producer)
+    if (input.replaceId && !previous.some((item) => item.id === input.replaceId)) throw new Error("待替换任务记录不存在")
+    if (!previous.some((item) => item.id === id) && previous.length >= 12) throw new Error("任务记录最多 12 条，请替换已有记录")
+    const item: TaskMemory = { id, category: input.category, sourceId: input.sourceId, quote: input.quote, sourceRole: source.role, status: input.status, producer }
+    this.db.prepare("insert into task_memory(thread_id, producer, id, detail) values (?, ?, ?, ?) on conflict(thread_id, producer, id) do update set detail = excluded.detail")
+      .run(threadId, producer, id, JSON.stringify(item))
+    return item
+  }
+
+  calibration(modelKey: string): { factor: number; samples: string[] } {
+    const row = this.db.prepare("select detail from context_calibration where model_key = ?").get(modelKey) as { detail: string } | undefined
+    return row ? JSON.parse(row.detail) : { factor: 1, samples: [] }
+  }
+
+  calibrate(modelKey: string, key: string, estimated: number, measured: number): void {
+    if (!Number.isFinite(measured) || measured <= 0 || estimated <= 0) return
+    const previous = this.calibration(modelKey)
+    if (previous.samples.includes(key)) return
+    // Conservative envelope: never shrink below the character estimate, or grow without a bound.
+    const factor = Math.max(previous.factor, Math.min(4, measured / estimated))
+    this.db.prepare("insert into context_calibration(model_key, detail) values (?, ?) on conflict(model_key) do update set detail = excluded.detail")
+      .run(modelKey, JSON.stringify({ factor, samples: [...previous.samples.slice(-63), key] }))
+  }
+
+  /** An entry earns a model summary only after being used by two distinct prompts. */
+  noteIndexUse(threadId: string, id: string, runId: string, promptKey: string): number {
+    const count = this.db.prepare("select count(*) as n from context_events where thread_id = ? and kind = 'index-use' and json_extract(detail, '$.id') = ?")
+    if ((count.get(threadId, id) as { n: number }).n >= 2) return 2
+    this.record({ threadId, runId, kind: "index-use", detail: { id }, dedupeKey: id + ":" + promptKey })
+    const row = count.get(threadId, id) as { n: number }
     return row.n
   }
 
@@ -426,6 +555,13 @@ export class ContextStore {
       distillUnreported: 0,
       distillSkipped: 0,
       distillBy: [],
+      distillPending: 0,
+      distillFailed: 0,
+      distillEstimatedInputTokens: this.distillSpend(threadId).estimatedTokens,
+      latestViews: (this.db.prepare("select detail from context_views where thread_id = ? order by producer")
+        .all(threadId) as Array<{ detail: string }>).map((row) => JSON.parse(row.detail) as ContextViewUsage),
+      recentViews: (this.db.prepare("select detail from context_view_history where thread_id = ? order by seq desc limit 24")
+        .all(threadId) as Array<{ detail: string }>).map((row) => JSON.parse(row.detail) as ContextViewUsage).reverse(),
     }
     const byProducer = new Map<string, ContextSpendByProducer>()
 
@@ -447,11 +583,14 @@ export class ContextStore {
             input?: number | null
             output?: number | null
             producer?: string
+            status?: string
           }
           const producer = typeof detail.producer === "string" && detail.producer.length > 0 ? detail.producer : "lead"
           const spend = byProducer.get(producer) ?? { producer, calls: 0, inputTokens: 0, outputTokens: 0, unreported: 0 }
 
           stats.distillCalls += 1
+          if (detail.status === "pending") stats.distillPending! += 1
+          if (detail.status === "failed") stats.distillFailed! += 1
           spend.calls += 1
           if (typeof detail.input === "number") {
             stats.distillInputTokens += detail.input
@@ -506,7 +645,7 @@ export class ContextStore {
    * the eligibility estimate is, so the token cap still bites on a provider that reports
    * no usage; that figure is labelled an estimate everywhere it is shown.
    */
-  distillSpend(threadId: string): { calls: number; inputTokens: number; unpricedChars: number } {
+  distillSpend(threadId: string): { calls: number; inputTokens: number; unpricedChars: number; estimatedTokens: number } {
     const events = this.db
       .prepare("select detail from context_events where thread_id = ? and kind = 'distill-call'")
       .all(threadId) as Array<{ detail: string }>
@@ -514,29 +653,73 @@ export class ContextStore {
     let calls = 0
     let inputTokens = 0
     let unpricedChars = 0
+    let estimatedTokens = 0
 
     for (const event of events) {
-      const detail = JSON.parse(event.detail) as { input?: number | null; inputChars?: number }
+      const detail = JSON.parse(event.detail) as { input?: number | null; inputChars?: number; inputEstimate?: number }
       calls += 1
       if (typeof detail.input === "number") inputTokens += detail.input
-      else unpricedChars += typeof detail.inputChars === "number" ? detail.inputChars : 0
+      else {
+        unpricedChars += typeof detail.inputChars === "number" ? detail.inputChars : 0
+        estimatedTokens += detail.inputEstimate ?? Math.ceil((detail.inputChars ?? 0) / 4)
+      }
     }
 
-    return { calls, inputTokens, unpricedChars }
+    return { calls, inputTokens, unpricedChars, estimatedTokens }
+  }
+
+  /** Reserve before invoking a provider: pending and failed attempts survive restarts. */
+  reserveDistillation(input: {
+    threadId: string; id: string; runId: string; producer: string; prompt: string
+    maxEntries: number; maxTokens: number
+  }): boolean {
+    this.db.exec("begin immediate")
+    try {
+      const reserve = (): boolean => {
+        if (this.eventRecorded(input.threadId, "distill-call", `call:${input.id}`)) return false
+        const spent = this.distillSpend(input.threadId)
+        const inputEstimate = estimateTokens(input.prompt)
+        if (spent.calls >= input.maxEntries || spent.inputTokens + spent.estimatedTokens + inputEstimate > input.maxTokens) {
+          this.record({
+            threadId: input.threadId, runId: input.runId, kind: "distill-skip",
+            detail: { id: input.id, producer: input.producer, reason: "budget" }, dedupeKey: `skip:${input.id}`,
+          })
+          return false
+        }
+        return this.record({
+          threadId: input.threadId, runId: input.runId, kind: "distill-call", dedupeKey: `call:${input.id}`,
+          detail: { id: input.id, producer: input.producer, input: null, output: null,
+            inputChars: input.prompt.length, inputEstimate, status: "pending" },
+        })
+      }
+      const reserved = reserve()
+      this.db.exec("commit")
+      return reserved
+    } catch (error) {
+      this.db.exec("rollback")
+      throw error
+    }
+  }
+
+  settleDistillation(threadId: string, id: string, result: {
+    input?: number; output?: number; status: "completed" | "failed"
+  }): void {
+    const event = this.db.prepare("select detail from context_events where thread_id = ? and kind = 'distill-call' and dedupe_key = ?")
+      .get(threadId, `call:${id}`) as { detail: string } | undefined
+    if (!event) return
+    this.db.prepare("update context_events set detail = ? where thread_id = ? and kind = 'distill-call' and dedupe_key = ?")
+      .run(JSON.stringify({ ...JSON.parse(event.detail), ...result }), threadId, `call:${id}`)
   }
 
   /**
-   * Whether this entry already had a distillation attempted - succeeded, failed, or
-   * skipped by the budget. One attempt per entry is what makes the budget a real cap
+   * Whether this entry already had a distillation attempted - pending, succeeded or failed.
+   * One attempt per entry is what makes the budget a real cap
    * instead of a suggestion, and it has to survive a restart: the events table is the
    * only durable record of what was already tried, and `dedupeKey` is what keeps a
    * retried insert from counting twice.
    */
   distillAttempted(threadId: string, id: string): boolean {
-    const row = this.db
-      .prepare("select 1 from context_events where thread_id = ? and kind = 'distill-call' and detail like ? limit 1")
-      .get(threadId, `%"id":"${escapeLike(id)}"%`)
-    return row !== undefined
+    return this.eventRecorded(threadId, "distill-call", "call:" + id)
   }
 
   /** Whether this entry was already skipped for a recorded reason (e.g. budget). */

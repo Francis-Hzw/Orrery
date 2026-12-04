@@ -13,7 +13,8 @@ import type {
 } from "@orrery/shared"
 import { ContextStore } from "../context/store"
 import { CoverageLedger } from "../context/coverage"
-import { createDistiller } from "../context/distiller"
+import { resolveContextPolicy } from "../context/policy"
+import { createDistiller, type ManagedDistiller } from "../context/distiller"
 import { log } from "../logger"
 import { resolveDataDir, readOffloadConfig, type HarnessConfig } from "../config"
 import { NodeSqliteSaver, type CheckpointedMessage } from "../persistence/checkpointer"
@@ -103,6 +104,7 @@ export type LeadUnavailability =
   | "startup-failed"
 
 export interface HarnessServices {
+  dispose?: () => Promise<void>
   lead: LeadRuntime | null
   /**
    * Why the lead agent is absent, or null when it exists.
@@ -252,6 +254,8 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   // Narrowed once, so `durable`, the listing and the delete cannot disagree about it.
   const saver = checkpointer instanceof NodeSqliteSaver ? checkpointer : undefined
   const durable = saver !== undefined
+  let distiller: ManagedDistiller | undefined
+  const dispose = async () => { await distiller?.dispose() }
   const listThreads = async (): Promise<ThreadSummary[]> => (saver ? await saver.listThreads() : [])
   const checkpoints = {
     list: async (threadId: string, limit?: number) =>
@@ -273,13 +277,16 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
           // Asked before the sweep: afterwards both a delete and a mistake are
           // answered by the same empty table.
           const had = saver.hasThread(threadId)
+          await distiller?.cancelThread(threadId)
           await saver.deleteThread(threadId)
           const { conclusions } = store.deleteThread(threadId)
 
           return { threadId, removed: had || conclusions > 0, conclusions }
         }
       : null
-  const contextStats = store ? (threadId: string): ContextStats => store.stats(threadId) : null
+  const contextStats = store ? (threadId: string): ContextStats => ({
+    ...store.stats(threadId), distillQueue: distiller?.status(threadId) ?? { queued: 0, active: 0 },
+  }) : null
   const modelUsage = saver ? (threadId: string): Promise<ContextModelUsage> => saver.modelUsage(threadId) : null
 
   let modelConfig: ModelConfig
@@ -299,6 +306,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         removeThread,
         contextStats,
         modelUsage,
+        dispose,
       }
     }
 
@@ -317,6 +325,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         removeThread,
         contextStats,
         modelUsage,
+        dispose,
       }
     }
 
@@ -337,6 +346,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         removeThread,
         contextStats,
         modelUsage,
+        dispose,
       }
     }
 
@@ -352,6 +362,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       removeThread,
       contextStats,
       modelUsage,
+      dispose,
     }
   }
 
@@ -371,13 +382,14 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       removeThread,
       contextStats,
       modelUsage,
+      dispose,
     }
   }
 
   try {
-    const model = createChatModel(modelConfig)
-
     const offload = readOffloadConfig()
+    const leadBudget = resolveContextPolicy(offload, "lead", modelConfig.provider + ":" + modelConfig.model)
+    const model = createChatModel({ ...modelConfig, ...(leadBudget.responseReserveTokens > 0 ? { maxTokens: leadBudget.responseReserveTokens } : {}) })
 
     // Absent when the operator turned MoA off, and then also absent from the
     // tool list: the lead should not have a half-working second opinion to reach for.
@@ -414,7 +426,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
 
     // A model call per index entry is a real spend, so it is the one part of the
     // context manager an operator can turn off without disabling offload itself.
-    const distiller =
+    distiller =
       offload.distillation === false
         ? undefined
         : createDistiller({
@@ -425,6 +437,9 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
               // as a safety net (§9.5); an operator only sets these to move the line.
               ...(offload.distillMaxEntries === undefined ? {} : { maxEntries: offload.distillMaxEntries }),
               ...(offload.distillMaxTokens === undefined ? {} : { maxTokens: offload.distillMaxTokens }),
+              ...(offload.distillMaxConcurrent === undefined ? {} : { maxConcurrent: offload.distillMaxConcurrent }),
+              ...(offload.distillTimeoutMs === undefined ? {} : { timeoutMs: offload.distillTimeoutMs }),
+              ...(offload.distillMaxQueued === undefined ? {} : { maxQueued: offload.distillMaxQueued }),
             },
           })
 
@@ -471,7 +486,11 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         model,
         tools,
         checkpointer,
-        context: { store, cwd, coverage, ...(distiller ? { distiller } : {}), ...offload },
+        context: { store, cwd, coverage, ...(distiller ? { distiller } : {}), ...offload,
+          agentModels: Object.fromEntries([["lead", modelConfig.provider + ":" + modelConfig.model],
+            ...teamLoad.team.experts.filter((expert) => expert.model).map((expert) =>
+              [expert.id, expert.model!.provider + ":" + expert.model!.model])]),
+        },
         ...(teamEnabled
           ? {
               team: {
@@ -504,6 +523,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       removeThread,
       contextStats,
       modelUsage,
+      dispose,
     }
   } catch (error) {
     if (error instanceof ModelCannotDriveTools) {
@@ -521,6 +541,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         removeThread,
         contextStats,
         modelUsage,
+        dispose,
       }
     }
 
@@ -540,6 +561,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
         removeThread,
         contextStats,
         modelUsage,
+        dispose,
       }
     }
 
@@ -555,6 +577,7 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
       removeThread,
       contextStats,
       modelUsage,
+      dispose,
     }
   }
 }

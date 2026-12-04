@@ -60,6 +60,8 @@ export function expertRegistry(base: ToolRegistry, capabilities: readonly string
 const HANDLING_RULES = [
   "工作规则：",
   "- 你只看到这段简报，看不到主对话。需要依据时按简报里给的把手去读（read_conclusion / search_conclusions），不要凭别人的转述下结论。",
+  "- read_conclusion 默认分段返回；检查 partial 和 nextCursor，按 offset/limit 或 cursor 继续读取。片段不能当作完整文件。",
+  "- 如果获授 task_memory，可记录本智能体可见来源中的目标、约束、决定和待办，必须逐字引用来源；助手声明不是用户要求，也不代表验证结果。较新用户要求始终优先。",
   "- 简报里没给把手、而你确实需要原文时，直说“缺依据”，不要补全你没读过的内容。",
   "- 你的输出会被另一个 agent 当作依据使用，所以给出文件与行号，给出你实际执行的检查，不要总结你没做过的验证。",
 ].join("\n")

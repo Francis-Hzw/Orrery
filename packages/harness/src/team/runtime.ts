@@ -15,6 +15,7 @@ import { expertRegistry, expertSystemPrompt, expertUserMessage } from "./experts
 import { findingAddress, findingKey, recheckFindings, renderFindingsForLead, renderRecheckReport } from "./review"
 import type { FindingsLedger } from "../tools/findings"
 import { applyContextView, type LeadContext } from "../context/view"
+import { estimateMessagesTokens, estimateToolTokens } from "../context/tokens"
 import { blocksText } from "../models/content"
 import { log } from "../logger"
 import type { ToolRegistry } from "../tools/registry"
@@ -59,7 +60,7 @@ export interface TeamRuntimeDeps {
    * copy is a second place where the model can be shown something the write guard
    * disagrees about.
    */
-  buildLeadMessages: (state: { messages: BaseMessage[] }, config: RunnableConfig) => BaseMessage[] | Promise<BaseMessage[]>
+  buildLeadMessages: (state: { messages: BaseMessage[] }, config: RunnableConfig, extraToolTokens?: number) => BaseMessage[] | Promise<BaseMessage[]>
   /** The registry experts are subsetted from: same definitions, narrower list. */
   toolRegistry: ToolRegistry
   /** Adapts a registry into LangChain tools, scoped to one agent's identity. */
@@ -162,6 +163,7 @@ function expertMessages(
   state: ExpertGraphState,
   config: RunnableConfig,
   context: LeadContext | undefined,
+  toolTokens = 0,
 ): BaseMessage[] {
   const system = new SystemMessage(expertSystemPrompt(expert))
   const transcript = state.messages.length === 0 ? [expertBriefMessage(expert, state.pending)] : state.messages
@@ -182,6 +184,7 @@ function expertMessages(
       // the store so that the one decision covers both halves of what eviction changes:
       // what the expert is shown, and therefore what `write_file` will believe it holds.
       verbatim: context.agentOffload !== true,
+      promptOverheadTokens: estimateMessagesTokens([system]) + toolTokens,
     }),
   ]
 }
@@ -255,13 +258,15 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
     const capabilities = expert.id === reviewer?.id && grantReport ? [...new Set([...expert.capabilities, REPORT_FINDINGS])] : expert.capabilities
     const registry = expertRegistry(deps.toolRegistry, capabilities)
 
+    const tools = deps.toolsFor(registry, expert.id)
+    const toolTokens = estimateToolTokens(tools)
     graphs.set(
       expert.id,
       buildLeadGraph({
         model: deps.modelFor(expert.id),
-        tools: deps.toolsFor(registry, expert.id),
+        tools,
         buildMessages: (state: LeadState, config: RunnableConfig) =>
-          expertMessages(expert, { messages: state.messages, pending: state.pending }, config, deps.context),
+          expertMessages(expert, { messages: state.messages, pending: state.pending }, config, deps.context, toolTokens),
         // Experts cannot delegate: a chain of hand-offs has no termination condition
         // and no one left to answer the user.
         delegateTo: [],
@@ -270,10 +275,12 @@ export function buildTeamRuntime(deps: TeamRuntimeDeps) {
     )
   }
 
+  const delegate = delegateToolDef(active)
+  const extraToolTokens = estimateToolTokens([delegate])
   const leadGraph = buildLeadGraph({
     model: deps.leadModel,
-    tools: [...deps.leadTools, delegateToolDef(active)],
-    buildMessages: deps.buildLeadMessages,
+    tools: [...deps.leadTools, delegate],
+    buildMessages: (state, config) => deps.buildLeadMessages(state, config, extraToolTokens),
     delegateTo: expertIds,
     checkpointer: deps.checkpointer,
   })

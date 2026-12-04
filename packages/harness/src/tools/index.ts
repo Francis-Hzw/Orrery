@@ -1,4 +1,5 @@
 import { editFileTool, readFileTool, writeFileTool } from "./fs"
+import { createTaskMemoryTool } from "./memory"
 import { createReadConclusionTool, createSearchConclusionsTool } from "./context"
 import { createConsultPanelTool } from "./moa"
 import { createReportFindingsTool, type FindingsLedger } from "./findings"
@@ -33,7 +34,7 @@ export function defaultToolRegistry(options: {
 } = {}): ToolRegistry {
   const { store, panel, findings } = options
   const tools = [readFileTool, writeFileTool, editFileTool, shellTool, listDirectoryTool, globTool, searchTextTool]
-  if (store) tools.push(createReadConclusionTool(store), createSearchConclusionsTool(store))
+  if (store) tools.push(createReadConclusionTool(store), createSearchConclusionsTool(store), createTaskMemoryTool(store))
   if (panel) tools.push(createConsultPanelTool(panel))
   // Registered only when there is a ledger to receive them: a tool whose findings go
   // nowhere would tell a reviewer they had been reported while nobody could act on them.

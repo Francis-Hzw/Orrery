@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { ContextStore } from "../context/store"
 import type { ToolDefinition } from "./registry"
+import { readStoredSlice } from "../context/retrieval"
 
 /**
  * The other half of offload. A handle the agent cannot open is a way of making
@@ -15,8 +16,14 @@ export function createReadConclusionTool(store: ContextStore): ToolDefinition {
   return {
     name: "read_conclusion",
     description:
-      "Fetch the full stored body of an offloaded observation by the id shown in its [offloaded #id] handle.",
-    parameters: z.object({ id: z.string().min(1).max(64) }),
+      "Read stored text by id. Defaults to 200 lines / 12000 chars; use offset (0-based lines) or the returned nextCursor for more. File entries return a read_file envelope; partial results do not grant whole-file coverage.",
+    parameters: z.object({
+      id: z.string().min(1).max(64),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(4000).optional(),
+      maxChars: z.number().int().min(1).max(24000).optional(),
+      cursor: z.number().int().min(0).optional(),
+    }).refine((args) => args.offset === undefined || args.cursor === undefined, "offset and cursor are mutually exclusive"),
     risk: { name: "read_conclusion", floor: "read" },
 
     async execute(args, ctx) {
@@ -37,7 +44,7 @@ export function createReadConclusionTool(store: ContextStore): ToolDefinition {
         id: record.id,
         producedBy: record.tool ?? record.kind,
         args: record.argsJson ? JSON.parse(record.argsJson) : undefined,
-        body: record.body,
+        ...readStoredSlice(record, args),
         tokensBody: record.tokensBody,
       }
     },
@@ -60,7 +67,7 @@ export function createSearchConclusionsTool(store: ContextStore): ToolDefinition
     description:
       "Search this conversation's offloaded index by text, producing tool, or file path. Returns ids and summaries, never bodies - each hit says which agent's reading produced it, and `producer` narrows to one agent. Follow an id with read_conclusion.",
     parameters: z.object({
-      query: z.string().min(1).max(200).optional().describe("substring matched against titles and summaries"),
+      query: z.string().min(1).max(200).optional().describe("keywords ranked against paths, titles and summaries; exact phrases rank higher"),
       tool: z.string().min(1).max(64).optional().describe("only results produced by this tool"),
       producer: z
         .string()
@@ -69,7 +76,7 @@ export function createSearchConclusionsTool(store: ContextStore): ToolDefinition
         .optional()
         .describe('only entries cached by this agent: "lead", or an expert id like "terra"'),
       path: z.string().min(1).max(300).optional().describe("only results about files under this path fragment"),
-      limit: z.number().int().min(1).max(50).optional().describe("how many hits, newest first, default 10"),
+      limit: z.number().int().min(1).max(50).optional().describe("how many hits, relevance first then recency, default 10"),
     }),
     risk: { name: "search_conclusions", floor: "read" },
 
@@ -97,7 +104,7 @@ export function createSearchConclusionsTool(store: ContextStore): ToolDefinition
       return {
         hits,
         totalStored: store.count(scope),
-        hint: hits.length > 0 ? "call read_conclusion(id) for the body of any hit" : undefined,
+        hint: hits.length > 0 ? "call read_conclusion(id) for a bounded slice of any hit; follow nextCursor for more" : undefined,
       }
     },
   }

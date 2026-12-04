@@ -356,6 +356,10 @@ describe("context stats endpoint", () => {
         distillOutputTokens: expect.any(Number),
         distillUnreported: expect.any(Number),
         distillBy: expect.any(Array),
+        distillPending: expect.any(Number),
+        distillFailed: expect.any(Number),
+        distillEstimatedInputTokens: expect.any(Number),
+        latestViews: expect.any(Array),
       },
       modelUsage: {
         calls: expect.any(Number),

@@ -1,4 +1,6 @@
 import process from "node:process"
+import { readOffloadConfig } from "../config"
+import { resolveContextPolicy } from "../context/policy"
 import type { ExpertAgent } from "@orrery/shared"
 import { createAnswerModel, createChatModel, readModelConfig, type ModelConfig } from "../models/registry"
 import { WRITING_CAPABILITIES, type AgentCapability } from "@orrery/shared"
@@ -24,7 +26,9 @@ export function expertModelConfig(expert: ExpertAgent, env: NodeJS.ProcessEnv = 
   const ref = expert.model
   if (ref === null) throw new Error(`专家 ${expert.id} 没有指定模型`)
 
-  return readModelConfig({ ...env, ORRERY_PROVIDER: ref.provider, ORRERY_MODEL: ref.model })
+  const config = readModelConfig({ ...env, ORRERY_PROVIDER: ref.provider, ORRERY_MODEL: ref.model })
+  const budget = resolveContextPolicy(readOffloadConfig(env), expert.id, config.provider + ":" + config.model)
+  return { ...config, ...(budget.responseReserveTokens > 0 ? { maxTokens: budget.responseReserveTokens } : {}) }
 }
 
 /** True when granting these capabilities would let the expert change the machine. */

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Orrery</title>
+  <desc>A luminous star and violet orbital ring on a rounded midnight blue tile.</desc>
+  <defs>
+    <radialGradient id="night" cx="0" cy="0" r="1" gradientTransform="translate(320 240) rotate(52) scale(950)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#202B50"/>
+      <stop offset=".52" stop-color="#10192F"/>
+      <stop offset="1" stop-color="#080E1D"/>
+    </radialGradient>
+    <linearGradient id="orbit" x1="240" y1="680" x2="780" y2="320" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7564E8"/>
+      <stop offset=".5" stop-color="#A99CFF"/>
+      <stop offset="1" stop-color="#D2D0FF"/>
+    </linearGradient>
+    <linearGradient id="star" x1="450" y1="370" x2="585" y2="650" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#BBAFFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="56" y="56" width="912" height="912" rx="220" fill="url(#night)"/>
+  <rect x="58" y="58" width="908" height="908" rx="218" stroke="#39446B" stroke-opacity=".65" stroke-width="4"/>
+  <ellipse cx="512" cy="512" rx="350" ry="211" transform="rotate(-32 512 512)" stroke="url(#orbit)" stroke-width="44"/>
+  <path d="M512 354C534 462 562 490 670 512C562 534 534 562 512 670C490 562 462 534 354 512C462 490 490 462 512 354Z" fill="url(#star)"/>
+  <circle cx="809" cy="327" r="54" fill="#111A30"/>
+  <circle cx="809" cy="327" r="38" fill="#DDD7FF"/>
+</svg>

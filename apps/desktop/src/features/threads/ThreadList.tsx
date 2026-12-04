@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
-import { ChevronRight, X } from "lucide-react"
+import { ChevronRight, Search, X } from "lucide-react"
 import type { ThreadSummary } from "@orrery/shared"
 import { deleteThread, fetchThreads } from "../../lib/threads"
 import { when } from "../../lib/format"
@@ -39,7 +39,7 @@ type State =
  * belongs next to the thing it is about, and 取消 one click away from the click
  * that opened it.
  */
-export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: number }) {
+export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; runNonce: number; onNavigate?: () => void }) {
   const chat = useCopilotChatConfiguration()
   const [state, setState] = useState<State>({ kind: "loading" })
   const [workspace, setWorkspace] = useState("")
@@ -49,6 +49,9 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
   const [pending, setPending] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  const [searchCollapsed, setSearchCollapsed] = useState<Set<string>>(() => new Set())
+  const listId = useId()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -73,6 +76,9 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
 
   const threads = state.kind === "ready" ? state.threads : []
   const groups = groupByWorkspace(threads, workspace)
+  const search = query.trim().toLocaleLowerCase()
+  const visibleGroups = search.length === 0 ? groups : groupByWorkspace(threads.filter((thread) =>
+    (thread.title + " " + (thread.workspace ?? "")).toLocaleLowerCase().includes(search)), workspace)
   const active = groups.find((group) => group.threads.some((thread) => thread.threadId === chat?.threadId))
 
   /*
@@ -122,12 +128,16 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
 
   return (
     <Disclosure
-      title="会话"
+      title="会话记录"
       count={threads.length > 0 ? threads.length : null}
       onRefresh={() => setReload((value) => value + 1)}
       open
     >
       <div className="thread-list">
+        <div className="thread-search"><Search size={14} aria-hidden="true" />
+          <input type="search" aria-label="搜索会话" placeholder="搜索会话或工作区" value={query} onChange={(event) => { setQuery(event.target.value); setSearchCollapsed(new Set()) }} />
+          {query ? <button type="button" className="search-clear" aria-label="清空会话搜索" onClick={() => { setQuery(""); setSearchCollapsed(new Set()) }}><X size={13} /></button> : null}
+        </div>
         {state.kind === "loading" ? <p className="empty">读取中…</p> : null}
 
         {state.kind === "error" ? <p className="warn">{state.message}</p> : null}
@@ -137,14 +147,16 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
         ) : null}
 
         {state.kind === "ready" && state.threads.length === 0 && state.durable ? (
-          <p className="empty">暂无会话</p>
+          <p className="empty history-empty">暂无会话，从新任务开始。</p>
         ) : null}
 
         {failure ? <p className="warn">删除失败：{failure}</p> : null}
         {notice ? <p className="note">{notice}</p> : null}
 
-        {groups.map((group) => {
-          const open = group.key === openKey
+        {state.kind === "ready" && threads.length > 0 && visibleGroups.length === 0 ? <p className="empty history-empty" role="status">没有匹配的会话</p> : null}
+        {visibleGroups.map((group) => {
+          const open = search.length > 0 ? !searchCollapsed.has(group.key) : group.key === openKey
+          const groupId = listId + "-" + encodeURIComponent(group.key)
 
           return (
             <div className="workspace" key={group.key}>
@@ -154,9 +166,17 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
                 type="button"
                 className={group.current ? "workspace-row is-current" : "workspace-row"}
                 aria-expanded={open}
-                aria-controls={`workspace-${group.key}`}
+                aria-controls={groupId}
                 title={group.fullPath.length > 0 ? group.fullPath : undefined}
-                onClick={() => setOpenKey(open ? null : group.key)}
+                onClick={() => {
+                  if (search.length === 0) setOpenKey(open ? null : group.key)
+                  else setSearchCollapsed((current) => {
+                    const next = new Set(current)
+                    if (open) next.add(group.key)
+                    else next.delete(group.key)
+                    return next
+                  })
+                }}
               >
                 <span className="caret" aria-hidden="true">
                   <ChevronRight size={12} />
@@ -167,7 +187,7 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
               </button>
 
               {open ? (
-                <div className="workspace-threads" id={`workspace-${group.key}`}>
+                <div className="workspace-threads" id={groupId}>
                   {group.threads.map((thread) => (
                     <div className="thread" key={thread.threadId}>
                       {confirming === thread.threadId ? (
@@ -198,7 +218,8 @@ export function ThreadList({ boot, runNonce }: { boot: BootInfo; runNonce: numbe
                           <button
                             type="button"
                             className={thread.threadId === chat?.threadId ? "thread-row thread-active" : "thread-row"}
-                            onClick={() => chat?.setActiveThreadId(thread.threadId)}
+                            aria-current={thread.threadId === chat?.threadId ? "page" : undefined}
+                            onClick={() => { chat?.setActiveThreadId(thread.threadId); onNavigate?.() }}
                             title={thread.threadId}
                           >
                             <span className="thread-title">{thread.title || "（无标题）"}</span>

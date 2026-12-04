@@ -37,13 +37,13 @@ import type { HarnessConfig } from "../config"
  */
 const SETUP_MESSAGES: Record<LeadUnavailability, string> = {
   "no-provider-key":
-    "还没有配置模型 key，所以我无法回答。请在左侧「设置」里填上该供应商的 API key 并保存，保存后 harness 会自动重启。",
+    "还没有配置模型 key，所以我无法回答。请在「工作台设置」里填上该供应商的 API key 并保存，保存后 harness 会自动重启。",
   "unknown-provider":
-    "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。请在左侧「设置」里改回可用的一个；名单也写在 logs/sidecar.log 里。",
+    "ORRERY_PROVIDER 指向了一个没有注册的模型供应商，所以我无法回答。请在「工作台设置」里改回可用的一个；名单也写在 logs/sidecar.log 里。",
   "provider-needs-configuration":
-    "这个供应商没有可以兜底的默认值，必填项还空着，所以我无法回答。请在左侧「设置」里补上接口地址和模型 id（选 Anthropic 协议时，地址写到 /anthropic 那一层、结尾不要带 /v1）；到底缺哪一项，变量名写在 logs/sidecar.log 里。保存后 harness 会自动重启。",
+    "这个供应商没有可以兜底的默认值，必填项还空着，所以我无法回答。请在「工作台设置」里补上接口地址和模型 id（选 Anthropic 协议时，地址写到 /anthropic 那一层、结尾不要带 /v1）；到底缺哪一项，变量名写在 logs/sidecar.log 里。保存后 harness 会自动重启。",
   "model-cannot-drive-tools":
-    "当前选的模型不能驱动工具（或它的 endpoint 没有公开能力信息），所以我无法回答。请在左侧「设置」里勾上「该接口支持工具调用」（ORRERY_MODEL_TOOL_CALLING=1），或换一个模型。",
+    "当前选的模型不能驱动工具（或它的 endpoint 没有公开能力信息），所以我无法回答。请在「工作台设置」里勾上「该接口支持工具调用」（ORRERY_MODEL_TOOL_CALLING=1），或换一个模型。",
   "no-context-store":
     "外置上下文存储没能打开，所以我无法回答。这通常是应用数据目录不可写或被其它进程占用，请检查后重启应用。",
   "startup-failed":
@@ -67,7 +67,7 @@ function unavailableRuntime(reason: LeadUnavailability): LeadRuntime {
   }
 }
 
-export function createApp(config: HarnessConfig): Hono {
+export function createApp(config: HarnessConfig): Hono & { dispose: () => Promise<void> } {
   const agents: Record<string, AbstractAgent> = {
     // `default` is the transport probe. It stays registered even once the lead
     // agent works, so a transport regression can always be told apart from an
@@ -86,6 +86,7 @@ export function createApp(config: HarnessConfig): Hono {
     modelUsage,
     durable,
     checkpoints,
+    dispose,
   } = tryCreateHarness(config)
   const resumePoints = new ResumePoints()
   const liveRuns = new LiveRuns()
@@ -122,7 +123,7 @@ export function createApp(config: HarnessConfig): Hono {
     cors: { origin: config.allowedOrigins, credentials: false },
   })
 
-  const app = new Hono()
+  const app = Object.assign(new Hono(), { dispose: async () => { await dispose?.() } })
 
   // Unauthenticated on purpose: the Rust shell polls this before it shows the
   // window, and it does not hold the token until the handshake lands.

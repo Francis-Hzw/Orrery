@@ -283,3 +283,25 @@ describe("ContextStore", () => {
     })
   })
 })
+
+
+it("persists the latest prompt view by agent and removes it with its conversation", () => {
+  const file = path.join(tmpRoot, "views.sqlite")
+  const first = ContextStore.fromFilePath(file)
+  const view = { producer: "lead", beforeTokens: 1000, afterTokens: 600, reductionTokens: 400,
+    contextWindowTokens: 4000, responseReserveTokens: 400, inputBudgetTokens: 3200, overBudget: false }
+  first.publishView("views", view)
+  first.publishView("views", { ...view, producer: "terra", afterTokens: 200 })
+  first.close()
+  const reopened = ContextStore.fromFilePath(file)
+  expect(reopened.stats("views").latestViews).toHaveLength(2)
+  reopened.publishView("views", { ...view, afterTokens: 500 })
+  for (let i = 0; i < 30; i += 1) reopened.publishView("bounded-history", { ...view, afterTokens: i })
+  expect(reopened.stats("bounded-history").recentViews).toHaveLength(24)
+  expect(reopened.stats("bounded-history").recentViews![0]!.afterTokens).toBe(6)
+  expect(reopened.stats("views").latestViews?.find((item) => item.producer === "lead")?.afterTokens).toBe(500)
+  reopened.deleteThread("views")
+  expect(reopened.stats("views").latestViews).toEqual([])
+  expect(reopened.stats("views").recentViews).toEqual([])
+  reopened.close()
+})

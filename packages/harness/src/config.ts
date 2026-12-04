@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { randomBytes } from "node:crypto"
+import { readContextProfiles, type ContextProfiles } from "./context/policy"
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -143,10 +144,18 @@ export interface OffloadConfig {
    */
   distillMaxEntries?: number
   distillMaxTokens?: number
+  distillMaxConcurrent?: number
+  distillTimeoutMs?: number
+  distillMaxQueued?: number
+  contextWindowTokens?: number
+  responseReserveTokens?: number
+  profiles?: ContextProfiles
 }
 
 export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): OffloadConfig {
   const config: OffloadConfig = {}
+  const profiles = readContextProfiles(env.ORRERY_CONTEXT_PROFILES)
+  if (profiles) config.profiles = profiles
 
   const threshold = positiveInt(env.ORRERY_OFFLOAD_THRESHOLD)
   if (threshold !== undefined) config.thresholdTokens = threshold
@@ -173,6 +182,18 @@ export function readOffloadConfig(env: NodeJS.ProcessEnv = process.env): Offload
 
   const maxTokens = positiveInt(env.ORRERY_DISTILL_MAX_TOKENS)
   if (maxTokens !== undefined) config.distillMaxTokens = maxTokens
+
+  const contextWindow = positiveInt(env.ORRERY_CONTEXT_WINDOW)
+  if (contextWindow !== undefined && contextWindow > 0) config.contextWindowTokens = contextWindow
+  const reserve = positiveInt(env.ORRERY_CONTEXT_RESPONSE_RESERVE)
+  if (reserve !== undefined) config.responseReserveTokens = reserve
+
+  const concurrency = positiveInt(env.ORRERY_DISTILL_MAX_CONCURRENT)
+  if (concurrency !== undefined && concurrency > 0) config.distillMaxConcurrent = concurrency
+  const timeout = positiveInt(env.ORRERY_DISTILL_TIMEOUT_MS)
+  if (timeout !== undefined && timeout > 0) config.distillTimeoutMs = timeout
+  const queued = positiveInt(env.ORRERY_DISTILL_MAX_QUEUED)
+  if (queued !== undefined && queued > 0) config.distillMaxQueued = queued
 
   return config
 }

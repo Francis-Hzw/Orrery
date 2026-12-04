@@ -13,6 +13,7 @@
     "dev:desktop": "pnpm --filter @orrery/desktop dev",
     "build": "pnpm -r build",
     "stage": "node scripts/stage-harness.mjs",
+    "icons": "node scripts/generate-icons.mjs",
     "package": "node scripts/package-windows.mjs",
     "package:verify": "node scripts/smoke-packages.mjs",
     "package:portable": "node scripts/package-portable.mjs",
@@ -21,6 +22,7 @@
     "test:scripts": "node --test scripts/process-tree.test.mjs scripts/release.test.mjs",
     "test:desktop": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --locked",
     "measure:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/measure-context.mts",
+    "evaluate:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/evaluate-context.mts",
     "typecheck": "pnpm -r typecheck"
   }
 }

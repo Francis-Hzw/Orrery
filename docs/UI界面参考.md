@@ -18,7 +18,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 
 - **两条通道，别混用**：对话本身 = CopilotKit（`/copilotkit`）；会话列表、时间线、上下文统计、供应商、团队 = 自己的 `/api/*`（Hono），带同一个 bearer token。
 - 前端**不碰文件系统**，一切经 sidecar；原生能力只有文件夹选择器与读写设置文件（Tauri `invoke`）。
-- 窗口在 Rust 侧创建：`apps/desktop/src-tauri/src/lib.rs:108`，`inner_size 1280×840`、`min_inner_size 900×600`。**最小宽度 900 决定了哪条 CSS 断点可达**（见 §3），也决定了 220px 栏宽是硬约束。
+- 窗口在 Rust 侧创建：`apps/desktop/src-tauri/src/lib.rs:108`，`inner_size 1280×840`、`min_inner_size 900×600`。**最小宽度 900 决定了哪条 CSS 断点可达**（见 §3），默认三栏与最小窗口两种布局都需要验收。
 
 ---
 
@@ -27,35 +27,43 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 | 路径 | 职责 |
 | --- | --- |
 | `apps/desktop/index.html` | `lang="zh-CN"`、只有 `#root` |
+| src/features/shell/WorkspaceShell.tsx | 顶部、面板开关、专注模式、抽屉、统一设置；唯一 useSettings 持有者 |
+| src/features/shell/SettingsDialog.tsx | 工作区 / 模型 / 协作设置，同次打开切换分类保留草稿，关闭不保存 |
+| src/features/shell/Tabs.tsx | ARIA tabs，方向键/Home/End、roving focus、隐藏非活动面板 |
+| src/features/chat/ChatComposer.tsx | 自动增高至 180px、长文本滚动、中文输入法确认防误发、发送/停止 |
+| src/features/chat/ComposerDraft.tsx | 任务起点只传递草稿，不调用模型 |
+| src/features/chat/MessageBubbles.tsx | 用户/助手气泡、Markdown、CopilotChatToolCallsView |
+| src/features/context/ContextDashboard.tsx | 实报用量、上下文估算与蒸馏开销分账；未报告用量、预算跳过均保留 |
+| src/lib/useMediaQuery.ts | 响应式断点订阅与卸载清理 |
 | `src/main.tsx` | 挂 `App`，**开着 `StrictMode`**（dev 下 effect 跑两遍，见 §5.4） |
-| `src/App.tsx` | boot 解析 + 两个兜底屏（`无法连接 harness：…` / `正在启动 harness…`） |
-| `src/features/chat/ChatShell.tsx` | CopilotKit provider + 三栏骨架；把 `OrreryChatView` 与 `toolRowRenderer` 交进去，并**在这里挂三个 activity 渲染器**（`renderActivityMessages={[moaBranchRenderer, agentTaskRenderer, reviewRenderer]}`，`:34`） |
-| `src/features/chat/Conversation.tsx` | **对话区本体**（原型 `newchat_and_chat.html` 落地）：会话头（线程标题 + 运行状态）、输入框、两条气泡；转录仍由 CopilotKit 拥有 |
-| `src/features/chat/Welcome.tsx` | 空状态两行都是品牌语（「拨动星轨」/「让我们联结群星」），不承载说明。只接 `welcomeScreen.welcomeMessage`，输入框与建议词条仍由出厂屏渲染 |
+| `src/App.tsx` | boot 解析、品牌启动屏、连接失败提示与重新连接按钮（只重试 boot 解析） |
+| `src/features/chat/ChatShell.tsx` | CopilotKit provider，注册工具与三个 activity 渲染器；布局交给 WorkspaceShell |
+| `src/features/chat/Conversation.tsx` | 会话标题、运行状态与 CopilotChat.View；转录由 CopilotKit 拥有，欢迎内容滚动而输入框固定可见 |
+| `src/features/chat/Welcome.tsx` | 星轨图形、品牌中英标语、三个任务起点；点击只填草稿，不提交 |
 | `src/features/chat/ToolRow.tsx` | 一次工具调用在卡片里的**一行**（`renderToolCalls` 的通配渲染器） |
 | `src/features/chat/ReasoningHeader.tsx` | 只替换思考块的**标题**，不重写折叠逻辑 |
-| `src/features/shell/LeftRail.tsx` | 导航（新任务 / 新建工作区 / 设置）+ 摘要面板 + 会话 + 时间线；**持有 `useSettings` 并把它交给摘要与表单两边**；打开设置窗口 |
-| `src/features/shell/Dialog.tsx` | 居中小窗口（portal 到 body、遮罩、打开时 `#root` 置 `inert`、Escape / 遮罩 / × 关闭、焦点进出） |
-| `src/features/shell/RightRail.tsx` | 座位板 + 上下文统计 |
+| `src/features/shell/LeftRail.tsx` | 工作区、新任务、可搜索历史；团队协作与设置入口，共享父级 settings |
+| `src/features/shell/Dialog.tsx` | 居中设置弹窗或左右抽屉；portal 到 body、背景 inert、Escape / 遮罩 / 关闭按钮、焦点恢复 |
+| `src/features/shell/RightRail.tsx` | 仪表盘 / 协作 / 时间线标签；切换保留面板挂载 |
 | `src/features/shell/Disclosure.tsx` | 唯一的折叠容器（真 `<details>`），刷新按钮在 `<summary>` 里 |
-| `src/features/threads/ThreadList.tsx` | 会话导航，**两级**：工作区行 → 点开才列该工作区的会话；行内删除确认 |
+| `src/features/threads/ThreadList.tsx` | 工作区 → 会话两级导航，匹配标题和路径；搜索自动展开且可手动折叠、行内删除确认 |
 | `src/features/threads/CheckpointTimeline.tsx` | 检查点时间线 + 「从这里继续」 |
-| `src/features/context/ContextStatsPanel.tsx` | 上下文管理器的账目。**两种货币不能混**：`少放约 N token` 是字符估算（面板上标着"按字符估算"），"蒸馏 N 次 · 输入 X token"那行是 provider 报的实测数（`distillCalls/Input/Unreported`）；两者永不相加。网关没报数的调用走 `distillUnreported`，显示成"另有 N 次网关未报数"而不是 0。`distillBy` 出现第二个 agent 时再按"主系统 / 专家 <id>"分行——各行也是 `.note`，220px 的栏里不为两行字新增样式类。**这几行已在打包窗口里看过**（2026-11-24，`probe-window-s6c.mjs --run --replay-only`，事件为按真实形状注入的种子数据—— 自然产生的会话当时没有触发搬出）：主行"蒸馏 2 次 · 输入 2,562 token"与"主系统 / 专家 terra"两行分行都渲染了。数据面由 `view.test.ts`（视图把 producer 交出去了）、`distiller.test.ts`（钱记在谁头上、按 agent 拆得开、预算三例）与 `app.test.ts`（线上字段齐全）覆盖。预算挡掉的条目也有账（`distillSkipped`），显示成"预算挡掉 N 条"——没有它，"索引不再变好"与"预算用完了"在面板上长得一样 |
+| `src/features/context/ContextStatsPanel.tsx` | 统计请求：刷新保留旧数值、检查 abort、提示错误；展示交给 ContextDashboard |
 | `src/features/moa/BranchActivityRow.tsx` | 转录内的座位行 + **注册 activity 渲染器**（`moaBranchRenderer`） |
 | `src/features/moa/SubagentBoard.tsx` | 右栏座位板 |
 | `src/features/moa/activityStore.ts` | 把转录里的座位镜像到右栏（模块级 store + `useSyncExternalStore`） |
 | `src/features/team/AgentTaskRow.tsx` | **板子行**：一次派遣在转录里的一行（注册名 `agentTaskRenderer`，`activityType = orrery.agent.task`） |
 | `src/features/team/ReviewRow.tsx` | **复核行**：交付闸门在作者回合之后重读文件的结果（`reviewRenderer`，`orrery.agent.review`） |
 | `src/features/team/TeamForm.tsx` | 团队编辑窗：协作开关、lead 模型、每个专家一卡片；**保存成功后立刻重启 harness** |
-| `src/features/approvals/ApprovalHost.tsx` | 审批卡（`useInterrupt`），渲染在对话下方 |
-| `src/features/settings/SettingsSections.tsx` | 拆两半：`SettingsSummaries` 留在栏里只报告，`SettingsForm` 进弹层只修改。**两边共用父级传入的 `settings`，不各自 `useSettings`** |
+| `src/features/approvals/ApprovalHost.tsx` | useInterrupt 审批卡，绑定生成时的 threadId，防止切换会话后残留；专家工具不在 lead 消息中，不能按 lead 的 callId 过滤 |
+| `src/features/settings/SettingsSections.tsx` | 工作区与模型表单，共享父级 settings；凭据和 endpoint 不读回 DOM |
 | `src/lib/boot.ts` | `BootInfo{url,token}`；Tauri 走 `invoke("boot_info")`，否则用 `VITE_ORRERY_*` |
 | `src/lib/threads.ts` | `/api/threads*` 全部调用 |
 | `src/lib/settings.ts` | `invoke("get_settings"/"set_settings")` + `/api/providers` |
 | `src/lib/useSettings.ts` | 设置状态与保存后重启的处理 |
 | `src/lib/useRunNonce.ts` | **run 结束信号**，驱动各面板自动重读 |
 | `src/lib/format.ts` | `when / counted / seconds` 三个格式化函数（多处共用，勿另写） |
-| `src/styles/app.css` | 全部样式，1810 行，按节分隔（见 §3） |
+| `src/styles/app.css` | 全部样式、token、响应式抽屉、欢迎区、气泡、仪表盘与设置表单 |
 
 ---
 
@@ -70,9 +78,9 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 --line #1e2a44  --line-strong #2f3f66
 --ink #e7edfc  --ink-muted #9dabd3  --ink-faint #6270a0
 --accent #8a7cf7  --glow #8a7cf7  --danger #e0574f  --ok #4fbf8b
---radius 6px  --pad 10px  --gap 10px
+--radius 10px  --pad 10px  --gap 10px
 --text 13px  --text-meta 12px  --text-hint 11px
---text-display 40px  --text-display-sub 36px   （只给空状态两行）
+--text-display 34px  --text-display-sub 30px   （只给空状态两行）
 --mono ui-monospace, "Cascadia Mono", Consolas
 --sans "Orrery Sans", system-ui, "Segoe UI"   （Source Han Sans SC 的字形子集）
 --script "Orrery Script", "Segoe Script", "Ink Free", cursive   （打包字体 + 兜底）
@@ -100,8 +108,9 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 2. **状态绝不只靠颜色**：active 行同时加粗、警告同时换文案、每个状态点旁边都有文字。新增任何"红=坏"式表达都是回归。
 3. 全局只有一条 `:focus-visible` 规则（`app.css` 的 `:where(button, input, select, summary, a, [tabindex])`）和一条细滚动条规则；**不要**再给单个组件写 focus ring。
 
-**栅格**：`.app-body { grid-template-columns: 18fr 64fr 18fr }`（app.css:116）。两栏各约 220px——这就是"文案要短"的物理原因：220px 里一个带从句的句子会排成十几行锯齿。
-断点 `@media (max-width: 1100px)` → `20fr 80fr`（右栏消失）、`760px` → `1fr`（只剩对话）。窗口最小 900px，所以**1100 那条在真实应用里可达**（900–1100 之间右栏会收起），而 **760 那条永不可达**——左栏不会在应用里消失，只会在浏览器调试时消失。别把"我在浏览器里看不到左栏"当成 bug。
+**栅格**：默认左 232px / 右 288px，中间 minmax(0, 1fr)，间距 14px。1181–1350px 为左 212px / 右 264px。
+≤1180px 右栏变为抽屉，顶部仍可打开；≤780px 左栏也变抽屉。真实桌面最小 900×600，必须验右抽屉与短窗口；左抽屉在浏览器验收。
+顶部有左右面板开关与专注模式。输入框固定可见，欢迎内容与历史各自滚动；≤700px 高时隐藏星轨图形并压缩欢迎留白。CopilotKit.View 必须 flex:1 / min-height:0 / height:auto，不能在会话头之外再占整屏高度。
 
 ---
 
@@ -134,7 +143,7 @@ Tauri 窗口 (WebView2)                Node sidecar（同一台机器，127.0.0.
 
 ### 5.2 activity 通道是所有"进度"的唯一活路（座位 / 派遣 / 复核）
 
-`@ag-ui/core` 有原生 `SUBAGENT_*` / `subagentRunId`，但**在 1.87 的 dist 里 grep 到 0 处**（`ACTIVITY_*` 147 处）。所以三类进度都走 `ACTIVITY_SNAPSHOT`，注册在 `ChatShell.tsx:34` 的 `renderActivityMessages` 数组里（**顺序无关**，按 `activityType` 匹配）：
+`@ag-ui/core` 有原生 `SUBAGENT_*` / `subagentRunId`，但**在 1.87 的 dist 里 grep 到 0 处**（`ACTIVITY_*` 147 处）。所以三类进度都走 `ACTIVITY_SNAPSHOT`，注册在 `ChatShell.tsx` 的 `renderActivityMessages` 数组里（**顺序无关**，按 `activityType` 匹配）：
 
 | `activityType` | 渲染器 | 折叠用的 `messageId` |
 | --- | --- | --- |
@@ -184,7 +193,7 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 两处都要做，缺一不可：
 
 1. `ChatShell.tsx` 注册通配渲染器：`<CopilotKit renderToolCalls={[toolRowRenderer]}>`（`ToolRow.tsx`，`name:"*"`、`group:false`）。
-2. `Conversation.tsx` 在我们自己的气泡里挂载 `<CopilotChatToolCallsView message={message} messages={messages} />`。
+2. `MessageBubbles.tsx` 在我们自己的气泡里挂载 `<CopilotChatToolCallsView message={message} messages={messages} />`。
 
 **只做 1 不会有任何显示**——没有挂载点，注册项永远不被调用。这条是实测出来的：改动落地后跑 `read_file`，DOM 里 `.conv-row-assistant` 内容为空、`main` 里 class 含 "tool" 的元素只有审批卡的 `.approval-tool`。
 
@@ -196,21 +205,15 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 ### 5.9 配置窗口（模态，居中）
 
-「新建工作区」和「设置」开的是**屏幕正中的小窗口**，宽 420px、背后压一层 `rgba(0,0,0,.55)` 遮罩，打开期间 `#root` 被置 `inert`。四条实现约束，每条都对应一个会静默发生的坏结果：
+「工作台设置」统一为居中弹窗，最大 680px、最大高度 88vh；工作区 / 模型 / 协作三个标签。左栏工作区与团队入口可直接定位分类。
 
-- **必须 portal 到 `document.body`。** 两个理由：左栏是 `overflow: auto` 的滚动列会裁掉子元素；更关键的是打开时整个 `#root` 是 inert 的——**对话框若留在 `#root` 里，就会连自己一起被禁掉**，点什么都没反应。
-- **焦点进入用 callback ref，不能在 effect 里读 `ref.current`。** 节点晚一次渲染才存在，effect 里读到的一直是 null，于是"窗口开着但焦点不在里面"，而注释会声称相反。这条是实测抓出来的（`focusedInside: false` → 修完 `true`）。
-- **`inert` 顺手把焦点陷阱做完了。** 背景整棵子树不可聚焦，Tab 就走不出去，因此**不需要**自己写 trap——自己写的 trap 迟早和窗口里实际有什么脱节。卸载时**先摘 `inert` 再还原焦点**：给 inert 子树里的元素 focus 是空操作，键盘用户会失去光标。
-- **dev 模式下这两个按钮是 disabled 的**（`inTauri()` 为 false → 没有 IPC → 配置只读）。所以**在浏览器里根本打不开这个窗口，任何"我在 vite 页面验证过对话框"的说法都不可信**——要验就得跑打包版：
+- 必须 portal 到 document.body。背景 #root 置 inert，关闭时先移除 inert 再恢复焦点。
+- 挂载后设置 ready 再聚焦。支持 Escape、关闭按钮和遮罩关闭。Dialog 的 onClose 应保持稳定。
+- 标签隐藏面板而非卸载，同次打开期间保留草稿；关闭丢弃未保存修改，保存沿用原生写配置和重启路径。
+- 浏览器可打开只读设置提示、切换分类；真正工作区/模型/协作表单需要 Tauri IPC。
+- 抽屉复用 Dialog，选择会话或新任务后关闭导航抽屉。
 
-  ```bash
-  pnpm --filter @orrery/desktop exec tauri build --no-bundle
-  cp -r apps/desktop/src-tauri/harness apps/desktop/src-tauri/target/release/   # --no-bundle 不复制资源
-  (cd apps/desktop/src-tauri/target/release && WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" ./orrery-desktop.exe &)
-  node scripts/probe-dialog.mjs
-  ```
-
-  `scripts/probe-dialog.mjs` 走 WebView2 CDP，量：居中（X/Y 偏差 <2px）、在视口内、`role=dialog` + `aria-modal` + 标签、`#root` 的 inert 开时置上关时摘掉、焦点真的进了窗口、遮罩确实接住背后的点击（`elementFromPoint` 返回 backdrop）、取消/Escape/遮罩/× 四条出路各能关闭、取消后草稿不残留。**它先断言基线干净**：新页面不该已经有窗口开着——有一次我连到了上一个残留实例的页面，基线显示"设置窗口已开、焦点在 × 上"，那轮所有数字描述的都是别人家的状态。它**不点保存**：`set_settings` 会重启 harness 并改写用户的设置文件。
+旧 scripts/probe-dialog.mjs / probe-window-s6c.mjs 依赖旧导航和弹窗选择器，使用前需更新；不要直接运行会改真实 AppData 的旧探针。原生验收使用 orrery-desktop.exe --smoke-test <全新绝对测试目录>，60 秒自动退出，或写入该目录的 smoke-stop 提前停止。
 
 ### 5.10 「自定义 endpoint」在表单里长什么样
 
@@ -246,7 +249,7 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 
 ### 5.13 团队编辑窗，以及"保存之后为什么窗口闪一下"
 
-`features/team/TeamForm.tsx`（入口在左栏，走 §5.9 的 `Dialog`）。开发模式下这些入口是 **disabled** 的——判据不是 DEV 标志而是 `canConfigure() = inTauri()`（`lib/settings.ts:22-24`），tooltip 是 `开发模式下配置来自仓库 .env，不可修改`（`LeftRail.tsx:58-59,69-70,80-81`）。**所以团队界面只能在打包版里验**（§8）。
+TeamForm.tsx 位于统一设置的「协作」标签。开发模式入口可打开只读提示，真正编辑与保存仍需要 Tauri IPC。
 
 - 头部：`开启多专家协作` 开关 + lead 的模型（lead 用 `model: null` 是"用会话正在跑的那个"，不是没填完）。
 - `新建专家`（`TeamForm.tsx:68-85`）追加一张**带默认值的空卡片**：id `agent-xxxx`、label `新专家`、`persona` 空、能力只有 `read_file`、`可被派遣` 打开。所以开着协作直接保存会被拒（"每个启用专家的模型与职责提示词非空"）——**这是有意的**：一个没有职责提示词的专家等于用同一个提示词多问一次。每卡片另有 `删除`（`:188`）。
@@ -298,12 +301,12 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 浏览器打开 **`http://localhost:1420/`**（`localhost` 与 `127.0.0.1` 两个 origin 都已在 `allowedOrigins` 里，实测用前者；`tauri://localhost` 那两个只在打包版里出现）。用 browser-use 时：
 
 1. **判据用 DOM 计数**，不用"看起来对"：`.conv-row`（一轮）、`.tool-row`（一次工具调用）、`.reasoning-head` 的 `aria-expanded`、`.moa-branch-name` 的条数、`.agent-task`（派遣行）、`.review-row`（复核行）、`.approval` + `.approval-agent`（审批卡与其"来自谁"那一行）、`body.innerText` 里不该出现的英文串。两条气泡现在都带 `data-message-id`，但**别拿它当轮数**（思考块也带，会多算）。
-2. **团队那三样只能在打包版里验**：`canConfigure() = inTauri()` 让开发模式下审批卡、板子行、团队编辑窗全都 disabled（§5.13），浏览器里看到的"没有卡"是**仪器问题不是产品问题**。走 `node scripts/probe-window-s6c.mjs --run`（打包 exe + `--remote-debugging-port=9333`，自己点审批卡的 `允许这一次`，截图与 `report.json` 落到 `%TEMP%/orrery-s6c/`）。**回放期不要花钱**：`--run --replay-only` 跳过实跑，直接对库里已有的会话做"重载窗口 → 点开 → 数行"，因为回放判据读的是存储，不需要一次新运行。三条实测教训已经写进脚本注释：**别在点卡之后再读卡**（回答就是让它消失的动作，卡的文本要在点之前抓）；**成功路径也要落 report.json**（早先只在异常分支写，跑完 4 张卡的证据只剩 stdout）；**注释里的反引号会终结模板字符串**（这些脚本语句是内联进 `evaluate` 的模板字面量写的）。回放期另加两条：**展开工作区分组要在轮询里反复做**（冷启动后列表比 shell 晚到，点一次读到 0 行会误报成"产品没回放出来"），**选会话要按标题而不是按位置**（库里存着历次跑的所有会话，第一行常常是别人的三分钟对话）。
+2. **区分浏览器与原生验收**：隔离测试库可在浏览器回放 Markdown、工具、思考、活动与审批记录，这些不依赖 Tauri IPC。工作区/模型/团队表单与保存需要原生窗口。种子回放不代表真实模型全流程。
 3. **服务端事实用 curl 直读**，比看 UI 快且不含糊：SSE 事件数、`GET /api/threads` 的 JSON。闸门这类"持久消息 + 活动行"双产物尤其要看两半：转录里有没有 `【交付闸门】`/`【交付闸门 · 复核】` 说明**跑没跑**，`.review-row` 在不在说明**画面有没有**——这两件事不一致时，问题在 chunk 的 schema 那一半（§5.2）。
 4. 涉及"跨重启"的行为必须**真的重启 sidecar**（`touch packages/harness/src/index.ts` 让 tsx watch 重启即可），否则你验的是进程内存。
 5. 最后**截图**，并说清哪些部分仍未肉眼验证。
 
-`pnpm -r typecheck && pnpm -r test && pnpm -r build` 是底线，不是证据——它们证明代码能编译，不证明界面变了。
+类型检查、构建之外要验实际界面；按变更范围跑回归。至少检查 1280×840、900×600、小屏抽屉、键盘、草稿、搜索与历史回放。
 
 ---
 
@@ -329,7 +332,7 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 | 重开旧会话后板子行/复核行没了 | 先查记录在不在：hop 的 `ToolMessage.additional_kwargs.orreryHop`、复核 `SystemMessage` 的 `orreryReview`（§5.2）。**审查者每轮都有 SystemMessage 回执**，即使没有新发现，`additional_kwargs.orreryHop` 也应存在并可回放。别在前端"缓存一下再补" |
 | 界面行与直播时看到的数字不一样 | 记录与 chunk 出自两处推导。今天它们是同一个对象（`emit` 写 chunk 时顺手写记录），改这里必须保持"只有一个答案"（`runtime.test.ts` 与 `reviewGate.test.ts` 各断一条相等） |
 | 闸门明明跑了（转录里有复核段），界面上一个复核行都没有 | activity chunk 过不了 `reviewActivityContentSchema` 的 refine（计数与清单不一致就整条丢，且不报错）。查生产者：`team/review.ts` 的 `recheckFindings`。这条真中过一次——单测与探针全绿，因为它们读的都是消息那一半（§5.2） |
-| 审批卡在开发模式下永远不出现 | `canConfigure() = inTauri()`，不是 bug（§5.13、§8 第 2 条）。要用打包版 + CDP 才算验过 |
+| 离开会话后旧审批残留 | CopilotKit 保留 interrupt element；ApprovalHost 必须绑定原 threadId；专家工具不在 lead 消息里，不可只按 lead 的 callId 过滤 |
 | 存了团队但行为没变 | 拓扑在 harness 启动时读一次；保存路径已经替你 `restart_harness`，**手工改 team.json 不会**。可见信号是窗口 reload，没有 spinner（§5.13） |
 
 ---
@@ -337,13 +340,13 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 ## 10. 别做的事
 
 - **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
-- 不引入 UI 组件库 / 路由 / 状态管理库。这套界面是 `apps/desktop/src` 下的 33 个文件（29 个 TS/TSX + `app.css` + 三个打包字体）、一个模块级 store，够了。
+- 不引入 UI 组件库 / 路由 / 状态管理库，沿用 React 组件、activity store 与 app.css。
 - **字体/图片这类第三方资产：随包分发，不要引用系统安装的东西。** 任何被复制进发布物的资产都必须带上它的许可——字体放 `src/assets/fonts/`，许可文本放 **`public/licenses/`**（否则不进 dist）。
 - 不在 `app.css` 之外写样式，不加新 token；要新颜色先问"它表达状态还是装饰"。
 - 不为了"看起来更满"往栏里加解释性句子（§7）。
 - 对话气泡、输入框、会话头、空状态标语**都已经是我们的了**（`Conversation.tsx` / `Welcome.tsx`）。
-- 屏幕上的**英文 UI 措辞已经清零**：`How can I help you today?` 被 `welcomeScreen.welcomeMessage` 换掉，`AI can make mistakes…` 那句是 `CopilotChatInput.Disclaimer`——我们替换了输入框，它随之消失（不是刻意删的，是换输入框的副作用，别以为是配置项）。仍剩的拉丁文字只有产品名 `Orrery` 和**内容自带**的（工具名 `shell`、`command=…`、风险等级 `execute`、模型用英文思考的 reasoning 正文）。
-- **但无障碍文本还是英文**：`chatConnectingLabel`（"Loading conversation"）等是 `sr-only` 里的文字，肉眼看不见、读屏能读到。要清就在 `CopilotChat` 上传 `labels={{…}}`，别自己画一层。
+- 欢迎区和输入框的出厂英文已替换：`How can I help you today?` 被 `welcomeScreen.welcomeMessage` 换掉，`AI can make mistakes…` 那句是 `CopilotChatInput.Disclaimer`——我们替换了输入框，它随之消失（不是刻意删的，是换输入框的副作用，别以为是配置项）。拉丁文字还包括品牌副标、Markdown 操作名称、产品名 `Orrery` 和**内容自带**的（工具名 `shell`、`command=…`、风险等级 `execute`、模型用英文思考的 reasoning 正文）。
+- 连接读屏提示已通过 chatConnectingLabel 本地化。第三方 Markdown 的代码块/表格操作仍有英文辅助名称，不能宣称全部英文清零。
 - 查英文残留**不要用"元素只有一个文本子节点"那种式子**——它会漏掉页脚和 sr-only，我就是这样在本文档里写错过一句"欢迎语是唯一剩下的英文"。正确做法是走文本节点并排除不可见元素：
 
   ```js

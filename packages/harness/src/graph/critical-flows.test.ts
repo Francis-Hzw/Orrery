@@ -15,6 +15,9 @@ import { AGENT_TASK_ACTIVITY, defaultTeam, type TeamConfig } from "@orrery/share
 import { LeadAgent } from "../agents/lead-agent"
 import { toAguiEvents } from "../agui/translate"
 import { NodeSqliteSaver } from "../persistence/checkpointer"
+import { ContextStore } from "../context/store"
+import { ContextBudgetExceeded } from "../context/budget"
+import { estimateMessagesTokens, estimateToolTokens } from "../context/tokens"
 import { defaultPolicy } from "../permissions/defaults"
 import { historyMessages } from "../server/history"
 import { CheckpointBackedRunner } from "../server/runner"
@@ -28,12 +31,14 @@ class StreamingModel extends BaseChatModel {
   calls = 0
   emitted = 0
   toolResults: string[] = []
+  prompts: BaseMessage[][] = []
 
   constructor(private readonly turns: AIMessageChunk[][]) { super({}) }
   _llmType(): string { return "regression-stream" }
   bindTools(): this { return this }
 
   async _generate(_messages: unknown, _options: unknown, manager?: CallbackManagerForLLMRun): Promise<ChatResult> {
+    this.prompts.push(_messages as BaseMessage[])
     this.toolResults.push(...(_messages as BaseMessage[]).filter((message) => message.getType() === "tool").map((message) => String(message.content)))
     const chunks = this.turns[this.calls++]
     if (!chunks?.length) throw new Error("Unexpected model call: scripted turns exhausted")
@@ -113,6 +118,41 @@ function assertLifecycle(events: BaseEvent[]) {
 }
 
 describe("critical flows through the UI runtime", () => {
+  it.each([false, true])("enforces a finite prompt budget through the real runtime (team=%s)", async (withTeam) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "orrery-prompt-budget-"))
+    const store = ContextStore.fromFilePath(path.join(directory, "context.sqlite"))
+    try {
+      const model = new StreamingModel([[text("预算正常。")]])
+      const inspect = tool(async () => "unused", {
+        name: "inspect", description: "Inspect local content", schema: z.object({ path: z.string() }),
+      })
+      const runtime = createLeadRuntime({
+        model, tools: [inspect], context: { store, cwd: directory },
+        ...(withTeam ? { team: { team: team(), toolRegistry: new ToolRegistry([]), toolsFor: () => [], modelFor: () => model } } : {}),
+      })
+      const threadId = "prompt-budget-" + withTeam
+      const events = await collect(toAguiEvents(runtime({ threadId, prompt: "检查预算" }), { threadId, runId: "run" }))
+      assertLifecycle(events)
+      expect(answerText(events)).toBe("预算正常。")
+      const view = store.stats(threadId).latestViews![0]!
+      const sentTokens = estimateMessagesTokens(model.prompts[0]!) + estimateToolTokens([inspect])
+      expect(Number.isFinite(view.afterTokens)).toBe(true)
+      expect(view.overBudget).toBe(false)
+      expect(view.inputBudgetTokens).toBe(Math.floor(32768 * 0.9) - 8192)
+      if (withTeam) expect(view.afterTokens).toBeGreaterThan(sentTokens)
+      else expect(view.afterTokens).toBe(sentTokens)
+
+      await expect(async () => {
+        for await (const _event of runtime({ threadId: threadId + "-large", prompt: "约".repeat(30_000) })) { /* Drain the actual graph. */ }
+      }).rejects.toThrow(ContextBudgetExceeded)
+      expect(model.calls).toBe(1)
+      expect(store.stats(threadId + "-large").latestViews![0]!.overBudget).toBe(true)
+    } finally {
+      store.close()
+      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    }
+  })
+
   it.each(["openai", "anthropic"] as const)("accumulates interleaved tool arguments and closes %s reasoning before answering", async (dialect) => {
     const executed: unknown[] = []
     const model = new StreamingModel([

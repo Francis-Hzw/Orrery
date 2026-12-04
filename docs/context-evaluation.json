@@ -1,0 +1,43 @@
+{
+  "kind": "synthetic-offline; no model calls, no provider usage; timings are informational",
+  "rows": [
+    {
+      "scenario": "中文长会话",
+      "requests": 32,
+      "recoveredChecks": 8,
+      "totalChecks": 8,
+      "userConstraintPreserved": true,
+      "baselineEstimatedInput": 1116672,
+      "managedEstimatedInput": 320640,
+      "repeatedObservations": 24,
+      "recoveries": 7,
+      "viewP50Ms": 79.427,
+      "viewP95Ms": 157.529
+    },
+    {
+      "scenario": "mixed-code",
+      "requests": 32,
+      "recoveredChecks": 8,
+      "totalChecks": 8,
+      "userConstraintPreserved": true,
+      "baselineEstimatedInput": 1021632,
+      "managedEstimatedInput": 347030,
+      "repeatedObservations": 24,
+      "recoveries": 4,
+      "viewP50Ms": 71.925,
+      "viewP95Ms": 136.7
+    }
+  ],
+  "performance": {
+    "tokenEstimate": {
+      "baselineMs": 88.907,
+      "cachedMs": 0.015,
+      "identical": true
+    },
+    "paging": {
+      "splitMs": 34.533,
+      "indexedMs": 1.934,
+      "identical": true
+    }
+  }
+}

@@ -178,6 +178,11 @@ fn setup_app(app: &mut tauri::App, data: &Path, smoke: bool) -> Result<(), Strin
         .title("Orrery")
         .inner_size(1280.0, 840.0)
         .min_inner_size(900.0, 600.0);
+    #[cfg(windows)]
+    {
+        // The web header owns dragging and caption buttons on Windows.
+        window = window.decorations(false);
+    }
     if smoke {
         let loaded = data.join("smoke-page-loaded");
         window = window

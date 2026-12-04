@@ -81,6 +81,13 @@ describe("readOffloadConfig", () => {
     expect(readOffloadConfig({ ORRERY_DISTILL_MAX_TOKENS: "-5" })).toEqual({})
   })
 
+  it("reads total context and concurrency controls, without treating zero as unlimited", () => {
+    expect(readOffloadConfig({ ORRERY_CONTEXT_WINDOW: "64000", ORRERY_CONTEXT_RESPONSE_RESERVE: "4000",
+      ORRERY_DISTILL_MAX_CONCURRENT: "3" })).toEqual({ contextWindowTokens: 64000, responseReserveTokens: 4000, distillMaxConcurrent: 3 })
+    expect(readOffloadConfig({ ORRERY_CONTEXT_WINDOW: "0", ORRERY_DISTILL_MAX_CONCURRENT: "0" })).toEqual({})
+    expect(readOffloadConfig({ ORRERY_CONTEXT_RESPONSE_RESERVE: "0" })).toEqual({ responseReserveTokens: 0 })
+  })
+
   it("ignores garbage instead of turning it into a NaN threshold", () => {
     // A NaN threshold would offload every message or none, silently, for the
     // rest of the session.
@@ -95,6 +102,13 @@ describe("readOffloadConfig", () => {
 })
 
 describe("loadDotEnv", () => {
+  it("reads bounded summary lifecycle and model profile settings", () => {
+    expect(readOffloadConfig({ ORRERY_DISTILL_TIMEOUT_MS: "2000", ORRERY_DISTILL_MAX_QUEUED: "12",
+      ORRERY_CONTEXT_PROFILES: '{"agents":{"lead":{"contextWindowTokens":64000}}}' })).toMatchObject({
+      distillTimeoutMs: 2000, distillMaxQueued: 12, profiles: { agents: { lead: { contextWindowTokens: 64000 } } },
+    })
+    expect(readOffloadConfig({ ORRERY_DISTILL_TIMEOUT_MS: "0", ORRERY_DISTILL_MAX_QUEUED: "-1" })).toEqual({})
+  })
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
   const hasRepoEnv = existsSync(join(repoRoot, ".env"))
 

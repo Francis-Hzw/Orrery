@@ -22,7 +22,9 @@ import { createPortal } from "react-dom"
  * the dialog, so no hand-rolled focus trap is needed - and no trap that drifts
  * out of sync with what the dialog actually contains.
  */
-export function Dialog({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+export function Dialog({ label, onClose, children, className = "", placement = "center" }: {
+  label: string; onClose: () => void; children: React.ReactNode; className?: string; placement?: "center" | "left" | "right"
+}) {
   const ref = useRef<HTMLDivElement | null>(null)
   const [ready, setReady] = useState(false)
 
@@ -71,8 +73,8 @@ export function Dialog({ label, onClose, children }: { label: string; onClose: (
   }, [ready])
 
   return createPortal(
-    <div className="backdrop" data-backdrop="true">
-      <div ref={ref} className="dialog" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
+    <div className={"backdrop backdrop-" + placement} data-backdrop="true">
+      <div ref={ref} className={"dialog " + className} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
         {children}
       </div>
     </div>,

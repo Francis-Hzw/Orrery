@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, Clock3, Users } from "lucide-react"
+import { ChartNoAxesCombined, Clock3, PanelRightClose, Users } from "lucide-react"
 import { SubagentBoard } from "../moa/SubagentBoard"
 import { ContextStatsPanel } from "../context/ContextStatsPanel"
 import { CheckpointTimeline } from "../threads/CheckpointTimeline"
@@ -10,13 +10,13 @@ import type { BootInfo } from "../../lib/boot"
 
 export type InspectorTab = "dashboard" | "team" | "timeline" | "changes"
 
-export function RightRail({ boot, tab, onTabChange }: { boot: BootInfo; tab: InspectorTab; onTabChange: (tab: InspectorTab) => void }) {
+export function RightRail({ boot, tab, onTabChange, onCollapse }: { boot: BootInfo; tab: InspectorTab; onTabChange: (tab: InspectorTab) => void; onCollapse?: () => void }) {
   const chat = useCopilotChatConfiguration()
   const runNonce = useRunNonce()
   const threadId = chat?.threadId
   return (
     <aside className="rail rail-right" aria-label="任务面板">
-      <div className="inspector-heading"><span className="section-eyebrow">任务面板</span><span className="note">{threadId ? "当前会话" : "等待新任务"}</span></div>
+      <div className="inspector-heading"><span className="section-eyebrow">任务面板</span><span className="note">{threadId ? "当前会话" : "等待新任务"}</span>{onCollapse ? <button type="button" className="icon-button" title="收起任务面板" aria-label="收起任务面板" aria-expanded={true} aria-controls="workspace-inspector" onClick={onCollapse}><PanelRightClose size={17} aria-hidden="true" /></button> : null}</div>
       <Tabs label="任务信息" value={tab} onChange={onTabChange} options={[
         { id: "dashboard", label: "仪表盘", icon: <ChartNoAxesCombined size={14} /> },
         { id: "team", label: "协作", icon: <Users size={14} /> },

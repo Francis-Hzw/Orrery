@@ -1,13 +1,13 @@
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
-import { ChevronRight, FolderOpen, Plus, Settings2, Users } from "lucide-react"
+import { ChevronRight, FolderOpen, PanelLeftClose, Plus, Settings2, Users } from "lucide-react"
 import { ThreadList } from "../threads/ThreadList"
 import { useRunNonce } from "../../lib/useRunNonce"
 import type { SettingsState } from "../../lib/useSettings"
 import type { SettingsSection } from "../settings/SettingsSections"
 import type { BootInfo } from "../../lib/boot"
 
-export function LeftRail({ boot, settings, onOpenSettings, onNavigate }: {
-  boot: BootInfo; settings: SettingsState; onOpenSettings: (section: SettingsSection) => void; onNavigate?: () => void
+export function LeftRail({ boot, settings, onOpenSettings, onNavigate, onCollapse }: {
+  boot: BootInfo; settings: SettingsState; onOpenSettings: (section: SettingsSection) => void; onNavigate?: () => void; onCollapse?: () => void
 }) {
   const chat = useCopilotChatConfiguration()
   const runNonce = useRunNonce()
@@ -15,6 +15,7 @@ export function LeftRail({ boot, settings, onOpenSettings, onNavigate }: {
   const name = workspace?.split(/[\\/]/).filter(Boolean).pop() || "本地工作区"
   return (
     <nav className="rail rail-left" aria-label="主导航">
+      {onCollapse ? <div className="navigation-heading"><span className="section-eyebrow">会话导航</span><button type="button" className="icon-button" title="收起会话导航" aria-label="收起会话导航" aria-expanded={true} aria-controls="workspace-navigation" onClick={onCollapse}><PanelLeftClose size={17} aria-hidden="true" /></button></div> : null}
       <div className="navigation-top">
         <button type="button" className="workspace-switch" title={workspace} onClick={() => onOpenSettings("workspace")} aria-haspopup="dialog">
           <span className="workspace-avatar"><FolderOpen size={18} aria-hidden="true" /></span>

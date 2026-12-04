@@ -6,10 +6,10 @@
 }
 
 .app-body { transition: grid-template-columns 220ms var(--motion-ease); }
-.navigation-slot, .inspector-slot {
+.rail-content {
   transition: opacity 160ms ease, visibility 0s;
 }
-.navigation-slot[aria-hidden="true"], .inspector-slot[aria-hidden="true"] {
+.rail-content[aria-hidden="true"] {
   opacity: 0;
   visibility: hidden;
   transition: opacity 120ms ease, visibility 0s 160ms;
@@ -17,7 +17,7 @@
 
 :is(.btn, .icon-button, .model-indicator, .workspace-switch, .nav-item,
   .thread-row, .task-starter, .panel-tabs > button, .chat-send, .chat-stop,
-  .dialog-close, .window-button) {
+  .dialog-close, .window-button, .rail-restore) {
   transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease,
     border-color var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease);
 }

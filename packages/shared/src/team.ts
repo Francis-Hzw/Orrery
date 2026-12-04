@@ -40,6 +40,8 @@ export const AGENT_CAPABILITIES = [
   "list_directory",
   "glob",
   "search_text",
+  "web_search",
+  "web_fetch",
   "edit_file",
   "write_file",
   "shell",

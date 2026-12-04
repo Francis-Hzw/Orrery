@@ -249,11 +249,13 @@ body {
 .model-indicator > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-indicator:hover { color: var(--ink); border-color: var(--line-strong); }
 
-.app-body { display: grid; grid-template-columns: 232px minmax(0, 1fr) 288px; gap: 14px; flex: 1; min-height: 0; padding: 16px; }
-.app-body[data-navigation="false"] { grid-template-columns: minmax(0, 1fr) 288px; }
-.app-body[data-inspector="false"] { grid-template-columns: 232px minmax(0, 1fr); }
-.app-body[data-navigation="false"][data-inspector="false"] { grid-template-columns: minmax(0, 1fr); }
-.navigation-slot, .inspector-slot { min-height: 0; min-width: 0; }
+.app-body { --navigation-width: 232px; --inspector-width: 288px; --rail-gap: 14px; display: grid; grid-template-columns: calc(var(--navigation-width) + var(--rail-gap)) minmax(0, 1fr) calc(var(--inspector-width) + var(--rail-gap)); flex: 1; min-height: 0; padding: 16px; }
+.app-body[data-navigation="false"] { grid-template-columns: 0px minmax(0, 1fr) calc(var(--inspector-width) + var(--rail-gap)); }
+.app-body[data-inspector="false"] { grid-template-columns: calc(var(--navigation-width) + var(--rail-gap)) minmax(0, 1fr) 0px; }
+.app-body[data-navigation="false"][data-inspector="false"] { grid-template-columns: 0px minmax(0, 1fr) 0px; }
+.navigation-slot, .inspector-slot { min-height: 0; min-width: 0; overflow: hidden; }
+.navigation-slot > .rail { width: var(--navigation-width); }
+.inspector-slot > .rail { width: var(--inspector-width); margin-left: var(--rail-gap); }
 .rail { display: flex; flex-direction: column; min-height: 0; height: 100%; min-width: 0; }
 .rail-left { gap: 16px; overflow: hidden; }
 .navigation-top { display: flex; flex-direction: column; gap: 18px; padding: 0 6px; }
@@ -1623,16 +1625,12 @@ body {
 .navigation-dialog .rail-left { padding: 14px; }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); font-size: var(--text); }
 @media (min-width: 1181px) and (max-width: 1350px) {
-  .app-body { grid-template-columns: 212px minmax(0, 1fr) 264px; gap: 12px; padding: 12px; }
-  .app-body[data-navigation="false"] { grid-template-columns: minmax(0, 1fr) 264px; }
-  .app-body[data-inspector="false"] { grid-template-columns: 212px minmax(0, 1fr); }
-  .app-body[data-navigation="false"][data-inspector="false"] { grid-template-columns: minmax(0, 1fr); }
+  .app-body { --navigation-width: 212px; --inspector-width: 264px; --rail-gap: 12px; padding: 12px; }
   .rail-right { padding-inline: 12px; }
   .brand-caption { display: none; }
 }
 @media (max-width: 1180px) {
-  .app-body, .app-body[data-inspector="false"] { grid-template-columns: 220px minmax(0, 1fr); }
-  .app-body[data-navigation="false"], .app-body[data-navigation="false"][data-inspector="false"] { grid-template-columns: minmax(0, 1fr); }
+  .app-body { --navigation-width: 220px; }
   .brand-caption { display: none; }
 }
 @media (max-width: 780px) {
@@ -1721,3 +1719,19 @@ body {
 .context-trend { margin-top: 10px; }
 .context-trend-bars { display: flex; align-items: flex-end; gap: 4px; height: 38px; margin-top: 5px; }
 .context-trend-bars > span { flex: 1; min-width: 3px; background: var(--accent); opacity: .65; border-radius: 3px 3px 0 0; }
+/* Search settings keep native fieldset disabling without its default frame. */
+.search-settings-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.search-settings-fields > .check { margin-block-end: 16px; }
+
+/* Task review, runtime settings and data controls */
+.change-review, .task-usage { padding: 16px; min-width: 0; }
+.change-entry { margin-top: 12px; padding: 12px; border: 1px solid var(--line, #323547); border-radius: 10px; }
+.change-entry summary { cursor: pointer; overflow-wrap: anywhere; }
+.change-entry .note { overflow-wrap: anywhere; }
+.change-entry pre { max-height: 360px; overflow: auto; font-size: 12px; white-space: pre; }
+.task-usage { border-bottom: 1px solid var(--line, #323547); }
+.task-usage h3, .runtime-settings h3, .data-settings h3 { margin: 10px 0; font-size: 14px; }
+.task-usage progress { width: 100%; height: 6px; accent-color: var(--accent, #9d94ff); }
+.runtime-settings .actions, .data-settings .actions, .change-review .actions { flex-wrap: wrap; gap: 8px; }
+.settings-dialog .panel-tabs { flex-wrap: wrap; }
+.data-settings > .check, .data-settings > .actions { margin: 14px 0; }

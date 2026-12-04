@@ -131,6 +131,7 @@ export const writeFileTool: ToolDefinition = {
 
   async execute(args, ctx) {
     const target = String(args.path)
+    if (ctx.requireChangeJournal && !ctx.changes) throw new Error("改动记录存储不可用，未执行文件写入。")
     const { resolved } = guardPath(target, ctx)
 
     const before = await readExisting(resolved)
@@ -144,7 +145,8 @@ export const writeFileTool: ToolDefinition = {
     if (warning !== null) throw new Error(warning)
 
     if (args.createParents !== false) await fs.mkdir(path.dirname(resolved), { recursive: true })
-    await writeFileAtomic(resolved, content)
+    if (ctx.changes) await ctx.changes.write(ctx, resolved, before, content, () => writeFileAtomic(resolved, content))
+    else await writeFileAtomic(resolved, content)
     noteArtifact(ctx, resolved)
 
     return {
@@ -279,6 +281,7 @@ export const editFileTool: ToolDefinition = {
   },
 
   async execute(args, ctx) {
+    if (ctx.requireChangeJournal && !ctx.changes) throw new Error("改动记录存储不可用，未执行文件编辑。");
     const { resolved } = guardPath(String(args.path), ctx)
     const before = await readTextForEdit(resolved)
     const edited = applyEdit(before, args, resolved)
@@ -290,7 +293,8 @@ export const editFileTool: ToolDefinition = {
     }
 
     if (edited.after !== before) {
-      await writeFileAtomic(resolved, edited.after)
+      if (ctx.changes) await ctx.changes.write(ctx, resolved, before, edited.after, () => writeFileAtomic(resolved, edited.after))
+      else await writeFileAtomic(resolved, edited.after)
       noteArtifact(ctx, resolved)
     }
 

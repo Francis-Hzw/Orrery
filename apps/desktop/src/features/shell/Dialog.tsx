@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
 /**
@@ -27,12 +27,23 @@ export function Dialog({ label, onClose, children, className = "", placement = "
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const [ready, setReady] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const requestClose = useCallback(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) onClose()
+    else setClosing(true)
+  }, [onClose])
+
+  // Keep focus containment until the exit finishes; the timer also works when
+  // a background window does not dispatch animation events.
+  useEffect(() => {
+    if (!closing) return
+    const timer = window.setTimeout(onClose, 180)
+    return () => window.clearTimeout(timer)
+  }, [closing, onClose])
 
   useEffect(() => {
-    const root = document.getElementById("root")
-
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onClose()
+      if (event.key === "Escape") { event.preventDefault(); requestClose() }
     }
 
     const onPointerDown = (event: PointerEvent): void => {
@@ -40,7 +51,7 @@ export function Dialog({ label, onClose, children, className = "", placement = "
       // Only the dimmed backdrop closes it. The trigger sits behind that
       // backdrop and is inert while this is open, so it cannot also fire and
       // re-open what the click just closed.
-      if (target instanceof HTMLElement && target.dataset.backdrop === "true") onClose()
+      if (target instanceof HTMLElement && target.dataset.backdrop === "true") requestClose()
     }
 
     document.addEventListener("keydown", onKey)
@@ -49,9 +60,8 @@ export function Dialog({ label, onClose, children, className = "", placement = "
     return () => {
       document.removeEventListener("keydown", onKey)
       document.removeEventListener("pointerdown", onPointerDown, true)
-      root?.removeAttribute("inert")
     }
-  }, [onClose])
+  }, [requestClose])
 
   // The previous focus target is captured before anything moves, and restored
   // after `inert` is gone - focusing a control inside an inert subtree does
@@ -73,7 +83,12 @@ export function Dialog({ label, onClose, children, className = "", placement = "
   }, [ready])
 
   return createPortal(
-    <div className={"backdrop backdrop-" + placement} data-backdrop="true">
+    <div className={"backdrop backdrop-" + placement} data-backdrop="true" data-closing={closing}
+      onClickCapture={(event) => {
+        // Route close/cancel controls through the same exit as Escape/backdrop.
+        const target = event.target instanceof Element ? event.target.closest("[data-dialog-close]") : null
+        if (target) { event.preventDefault(); event.stopPropagation(); requestClose() }
+      }}>
       <div ref={ref} className={"dialog " + className} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
         {children}
       </div>

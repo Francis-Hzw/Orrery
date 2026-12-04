@@ -1,3 +1,4 @@
+import { budgetFetch } from "../tasks/budget"
 import { ChatAnthropic } from "@langchain/anthropic"
 import { ChatDeepSeek } from "@langchain/deepseek"
 import { withReasoningEcho } from "./reasoningEcho"
@@ -181,7 +182,7 @@ const deepseek: ProviderProfile = {
       // it, and an unmeasured field on someone else's API is a silent behaviour change.
       configuration: {
         ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-        fetch: withReasoningEcho(globalThis.fetch),
+        fetch: withReasoningEcho(budgetFetch()),
       },
       ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
       timeout: config.timeoutMs,
@@ -223,7 +224,7 @@ const openaiCompatible: ProviderProfile = {
     return new ChatOpenAI({
       model: config.model,
       apiKey: config.apiKey,
-      ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
+      configuration: { ...(config.baseURL ? { baseURL: config.baseURL } : {}), fetch: budgetFetch() },
       ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
       timeout: config.timeoutMs,
       maxRetries: config.maxRetries,
@@ -292,7 +293,7 @@ const custom: ProviderProfile = {
          * here are the same numbers that get there.
          */
         maxRetries: config.maxRetries,
-        clientOptions: { timeout: config.timeoutMs, maxRetries: config.maxRetries },
+        clientOptions: { timeout: config.timeoutMs, maxRetries: config.maxRetries, fetch: budgetFetch() },
         streaming: true,
       })
     }
@@ -300,7 +301,7 @@ const custom: ProviderProfile = {
     return new ChatOpenAI({
       model: config.model,
       apiKey: config.apiKey,
-      ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
+      configuration: { ...(config.baseURL ? { baseURL: config.baseURL } : {}), fetch: budgetFetch() },
       ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
       timeout: config.timeoutMs,
       maxRetries: config.maxRetries,
@@ -345,7 +346,7 @@ function openAiVendor(vendor: OpenAiVendor): ProviderProfile {
       return new ChatOpenAI({
         model: config.model,
         apiKey: config.apiKey,
-        ...(config.baseURL ? { configuration: { baseURL: config.baseURL } } : {}),
+        configuration: { ...(config.baseURL ? { baseURL: config.baseURL } : {}), fetch: budgetFetch() },
         ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
         timeout: config.timeoutMs,
         maxRetries: config.maxRetries,

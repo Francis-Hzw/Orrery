@@ -1,7 +1,9 @@
 mod boot;
+mod backup;
 mod harness;
 mod process_tree;
 mod settings;
+mod secrets;
 mod startup;
 
 use std::collections::BTreeMap;
@@ -53,6 +55,7 @@ fn set_settings(
     env_set: Option<BTreeMap<String, String>>,
     env_clear: Option<Vec<String>>,
 ) -> Result<SettingsView, String> {
+    if supervisor.is_maintaining() { return Err("数据维护中，请稍后修改设置".into()); }
     let view = settings::write(
         &state.0,
         workspace.as_deref(),
@@ -71,8 +74,63 @@ fn set_settings(
 /// UI would have to write an unrelated env value just to make the restart happen.
 #[tauri::command]
 fn restart_harness(supervisor: State<'_, Supervisor>) -> Result<(), String> {
+    if supervisor.is_maintaining() { return Err("数据维护中，请稍后重启".into()); }
     supervisor.restart();
     Ok(())
+}
+
+#[tauri::command]
+async fn create_backup(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = app.state::<AppData>().0.clone();
+        app.state::<Supervisor>().with_stopped(move |_| {
+            let result = backup::create(&root, Path::new(&path));
+            record_data_result(&root, "备份", &result);
+            result
+        })
+    }).await.map_err(|_| "备份任务异常".to_string())?
+}
+#[tauri::command]
+async fn restore_backup(app: tauri::AppHandle, path: String, confirmed: bool) -> Result<(), String> {
+    if !confirmed { return Err("请先确认将替换当前应用数据".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = app.state::<AppData>().0.clone();
+        app.state::<Supervisor>().with_stopped(move |resources| {
+            let result = backup::restore(&root, Path::new(&path), resources);
+            record_data_result(&root, "恢复", &result);
+            result
+        })
+    }).await.map_err(|_| "恢复任务异常".to_string())?
+}
+
+fn record_data_result(root: &Path, operation: &str, result: &Result<(), String>) {
+    let message = match result {
+        Ok(()) => format!("{operation}已完成。恢复前数据保留在应用数据目录的 recovery 文件夹（如有）。"),
+        Err(reason) => format!("{operation}失败：{reason}"),
+    };
+    let _ = std::fs::write(root.join("data-operation-result.json"), serde_json::to_vec(&message).unwrap_or_default());
+}
+#[tauri::command]
+fn data_operation_result(state: State<'_, AppData>) -> Result<Option<String>, String> {
+    let path = state.0.join("data-operation-result.json");
+    if !path.exists() { return Ok(None); }
+    let message = serde_json::from_slice(&std::fs::read(path).map_err(|_| "无法读取数据操作结果")?).map_err(|_| "操作结果格式无效")?;
+    Ok(Some(message))
+}
+
+#[tauri::command]
+fn export_markdown(path: String, text: String) -> Result<(), String> {
+    use std::io::Write;
+    if !path.to_lowercase().ends_with(".md") || text.len() > 16 * 1024 * 1024 { return Err("导出格式或大小不受支持".into()); }
+    let target = Path::new(&path);
+    let temp = target.with_extension(format!("md.{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = std::fs::File::create(&temp).map_err(|_| "无法创建导出文件")?;
+        file.write_all(text.as_bytes()).and_then(|_| file.sync_all()).map_err(|_| "无法写入会话")?;
+        std::fs::rename(&temp, target).map_err(|_| "无法保存会话")
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(temp); }
+    result.map_err(String::from)
 }
 
 pub fn run() {
@@ -122,7 +180,11 @@ pub fn run() {
             boot_info,
             get_settings,
             set_settings,
-            restart_harness
+            restart_harness,
+            create_backup,
+            restore_backup,
+            data_operation_result,
+            export_markdown
         ])
         .build(tauri::generate_context!());
 

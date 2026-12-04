@@ -33,6 +33,8 @@ import {
 import { createMoaPanel } from "../moa/panel"
 import { adaptTools, defaultToolRegistry, FindingsLedger, type CallScope } from "../tools"
 import { loadTeam, teamFilePath } from "../team/config"
+import { readSearchConfig } from "../search/config"
+import type { ChangeJournal } from "../tasks/changes"
 import { expertModel } from "../team/models"
 import { writesToDisk } from "@orrery/shared"
 import { createLeadRuntime, toAguiInterrupt, type LeadRuntime } from "./lead"
@@ -225,7 +227,7 @@ export function scopeIdentity(scope: CallScope): { threadId?: string; conversati
   }
 }
 
-export function tryCreateHarness(config: HarnessConfig): HarnessServices {
+export function tryCreateHarness(config: HarnessConfig, extras: { changes?: ChangeJournal } = {}): HarnessServices {
   const dataDir = resolveDataDir(config)
   const cwd = config.workspaceRoots[0] ?? process.cwd()
 
@@ -255,7 +257,8 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
   const saver = checkpointer instanceof NodeSqliteSaver ? checkpointer : undefined
   const durable = saver !== undefined
   let distiller: ManagedDistiller | undefined
-  const dispose = async () => { await distiller?.dispose() }
+  let disposed = false
+  const dispose = async () => { if (disposed) return; disposed = true; await distiller?.dispose(); store?.close(); saver?.close() }
   const listThreads = async (): Promise<ThreadSummary[]> => (saver ? await saver.listThreads() : [])
   const checkpoints = {
     list: async (threadId: string, limit?: number) =>
@@ -399,7 +402,8 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     // the supervisor's review round reads it out. Two objects would mean a gate that
     // reviews nothing while a model waits for its own findings to be acted on.
     const findings = new FindingsLedger()
-    const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}), findings })
+    const search = readSearchConfig().config
+    const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}), findings, ...(search ? { search } : {}) })
 
     // One ledger, shared by the view that fills it and the tool that reads it.
     // Two objects would guarantee the two halves disagree about what the model
@@ -407,6 +411,8 @@ export function tryCreateHarness(config: HarnessConfig): HarnessServices {
     const coverage = new CoverageLedger()
 
     const contextFor = (scope: CallScope) => ({
+      changes: extras.changes,
+      requireChangeJournal: true,
       cwd,
       coverage,
       // The gate's ledger, so a write by any agent is an artifact the reviewer is asked

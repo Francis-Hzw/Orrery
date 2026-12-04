@@ -3,6 +3,15 @@ import { open } from "@tauri-apps/plugin-dialog"
 import { API_BASE_PATH, type ProviderListResponse, type ProviderSummary, type TeamConfig } from "@orrery/shared"
 import { inTauri } from "./boot"
 import type { BootInfo } from "./boot"
+import type { SearchSettingsStatus } from "@orrery/shared"
+
+export async function fetchSearchSettings(boot: BootInfo, signal?: AbortSignal): Promise<SearchSettingsStatus> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/search-config`, {
+    headers: { Authorization: `Bearer ${boot.token}` }, ...(signal ? { signal } : {}),
+  })
+  if (!response.ok) throw new Error(`搜索配置读取失败：HTTP ${response.status}`)
+  return await response.json() as SearchSettingsStatus
+}
 
 /**
  * What the shell reports about the operator's file.

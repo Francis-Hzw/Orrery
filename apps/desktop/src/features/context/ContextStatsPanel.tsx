@@ -1,3 +1,4 @@
+import { TaskUsage } from "../threads/TaskUsage"
 import { useEffect, useState } from "react"
 import type { ContextStatsResponse } from "@orrery/shared"
 import { fetchContextStats } from "../../lib/threads"
@@ -28,10 +29,10 @@ export function ContextStatsPanel({ boot, threadId, runNonce }: { boot: BootInfo
     return () => clearTimeout(timer)
   }, [current])
   return (
-    <Disclosure title="用量概览" onRefresh={() => setReload((value) => value + 1)} open>
+    <><TaskUsage boot={boot} threadId={threadId} runNonce={runNonce} /><Disclosure title="用量概览" onRefresh={() => setReload((value) => value + 1)} open>
       {loading && current === null ? <p className="empty" role="status">正在读取统计…</p> : null}
       {failure ? <p className="warn" role="alert">{failure}{current ? "（保留上次数据）" : ""}</p> : null}
       {current ? <div aria-busy={loading}><ContextDashboard report={current} />{loading ? <p className="note" role="status">正在刷新…</p> : null}</div> : null}
-    </Disclosure>
+    </Disclosure></>
   )
 }

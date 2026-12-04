@@ -34,6 +34,12 @@ afterAll(() => {
 })
 
 describe("expertRegistry", () => {
+  it("keeps other expert tools usable when optional search is disabled", () => {
+    expect(expertRegistry(defaultToolRegistry({ store }), ["read_file", "web_search"]).list().map((tool) => tool.name)).toEqual(["read_file"])
+    const base = defaultToolRegistry({ store, search: { provider: "tavily", apiKey: "fixture", endpoint: "https://api.tavily.com/search" } })
+    expect(expertRegistry(base, ["web_search"]).get("web_search")).toBeDefined()
+    expect(expertRegistry(base, ["read_file"]).get("web_search")).toBeUndefined()
+  })
   it("hands over exactly the capabilities named, in the order given", () => {
     const granted = expertRegistry(defaultToolRegistry({ store }), ["read_file", "edit_file"])
 

@@ -62,6 +62,25 @@ function runBody(text: string): string {
 
 const app = createApp(config())
 
+describe("search settings status", () => {
+  it("requires authentication", async () => {
+    expect((await app.request("/api/search-config")).status).toBe(401)
+  })
+  it("reports safe status without credentials or custom addresses", async () => {
+    vi.stubEnv("ORRERY_SEARCH_ENABLED", "1")
+    vi.stubEnv("ORRERY_SEARCH_PROVIDER", "tavily")
+    vi.stubEnv("TAVILY_API_KEY", "fixture-private-search-key")
+    vi.stubEnv("TAVILY_SEARCH_URL", "https://private-search.test/search")
+    try {
+      const response = await app.request("/api/search-config", { headers: { authorization: `Bearer ${TOKEN}` } })
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      expect(body).toEqual({ provider: "tavily", enabled: true, configured: true, customEndpoint: true, error: null })
+      expect(JSON.stringify(body)).not.toMatch(/fixture-private|private-search.test/)
+    } finally { vi.unstubAllEnvs() }
+  })
+})
+
 describe("health", () => {
   it("answers without a token so the Rust shell can poll before handoff", async () => {
     const response = await app.request("/health")

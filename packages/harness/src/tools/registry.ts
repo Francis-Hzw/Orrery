@@ -2,9 +2,12 @@ import type { z } from "zod"
 import type { ApprovalDecision, ApprovalRequest } from "@orrery/shared"
 import type { CoverageLedger } from "../context/coverage"
 import type { FindingsLedger } from "./findings"
+import type { ChangeJournal } from "../tasks/changes"
 import { assess, type PermissionPolicy, type RiskDecision, type ToolRiskSpec } from "../permissions/risk"
 
 export interface ToolContext {
+  changes?: ChangeJournal
+  requireChangeJournal?: boolean
   policy: PermissionPolicy
   /**
    * Where relative paths and commands resolve. Always one of the workspace

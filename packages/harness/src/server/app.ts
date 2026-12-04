@@ -1,4 +1,9 @@
+import { TaskBudgets, taskLimits } from "../tasks/budget"
+import { diagnose } from "../network"
 import { createHash, timingSafeEqual } from "node:crypto"
+import { join } from "node:path"
+import { ChangeJournal } from "../tasks/changes"
+import { defaultPolicy } from "../permissions/defaults"
 import { CopilotRuntime } from "@copilotkit/runtime/v2"
 import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono"
 import { Hono } from "hono"
@@ -11,6 +16,7 @@ import { LeadAgent } from "../agents/lead-agent"
 import { resolveDataDir } from "../config"
 import { tryCreateHarness } from "../graph/bootstrap"
 import { providerList } from "../models/registry"
+import { readSearchConfig } from "../search/config"
 import { loadTeam, saveTeam, teamFilePath } from "../team/config"
 import type { LeadUnavailability } from "../graph/bootstrap"
 import type { LeadRuntime } from "../graph/lead"
@@ -68,6 +74,10 @@ function unavailableRuntime(reason: LeadUnavailability): LeadRuntime {
 }
 
 export function createApp(config: HarnessConfig): Hono & { dispose: () => Promise<void> } {
+  let changes: ChangeJournal | undefined
+  try { changes = new ChangeJournal(join(resolveDataDir(config), "changes.sqlite")) } catch { /* Keep diagnostics reachable when storage is unavailable. */ }
+  let budgets: TaskBudgets | undefined
+  try { budgets = new TaskBudgets(join(resolveDataDir(config), "tasks.sqlite")) } catch { /* diagnostics remain available */ }
   const agents: Record<string, AbstractAgent> = {
     // `default` is the transport probe. It stays registered even once the lead
     // agent works, so a transport regression can always be told apart from an
@@ -87,15 +97,16 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     durable,
     checkpoints,
     dispose,
-  } = tryCreateHarness(config)
+  } = tryCreateHarness(config, { changes })
   const resumePoints = new ResumePoints()
   const liveRuns = new LiveRuns()
+  let maintenance = false
   // Registered even when the harness could not build an agent. The webview binds
   // to `lead` by name, and CopilotKit throws during mount when that name is
   // missing - which a fresh install hit as a blank window, because the panel for
   // entering the missing key lives inside the page that could not render.
   agents.lead = new LeadAgent(
-    leadRuntime ?? unavailableRuntime(leadUnavailable ?? "startup-failed"),
+    leadRuntime ? (budgets ? budgets.wrap(leadRuntime) : unavailableRuntime("startup-failed")) : unavailableRuntime(leadUnavailable ?? "startup-failed"),
     resumePoints,
     liveRuns,
   )
@@ -123,7 +134,12 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     cors: { origin: config.allowedOrigins, credentials: false },
   })
 
-  const app = Object.assign(new Hono(), { dispose: async () => { await dispose?.() } })
+  let disposing: Promise<void> | undefined
+  const app = Object.assign(new Hono(), { dispose: () => disposing ??= (async () => {
+    maintenance = true
+    if (await liveRuns.abortAll() > 0) return
+    await dispose?.(); changes?.close(); budgets?.close()
+  })() })
 
   // Unauthenticated on purpose: the Rust shell polls this before it shows the
   // window, and it does not hold the token until the handshake lands.
@@ -137,6 +153,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
   )
 
   app.use(`${COPILOT_BASE_PATH}/*`, bearerGuard(config.token))
+  app.use(COPILOT_BASE_PATH + "/*", async (c, next) => maintenance ? c.json({ error: "数据维护中，请稍后再试" }, 409) : next())
 
   /*
    * The sidebar's own endpoint, kept outside the CopilotKit mount on purpose:
@@ -156,6 +173,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     cors({ origin: allowed, credentials: false, allowHeaders: ["Authorization", "Content-Type"] }),
   )
   app.use(`${API_BASE_PATH}/*`, bearerGuard(config.token))
+  app.use(API_BASE_PATH + "/*", async (c, next) => maintenance && c.req.method !== "GET" && !c.req.path.endsWith("/maintenance") ? c.json({ error: "数据维护中" }, 409) : next())
 
   // `durable` is in the body, not inferred from an empty list: "you have no
   // conversations yet" and "the history could not be read" look identical in an
@@ -189,9 +207,13 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     }
 
     const stopped = await liveRuns.abortThread(threadId)
+    if (stopped.unsettled > 0) return c.json({ error: "任务尚未停止，未删除会话，请稍后重试" }, 409)
+    const hadRecords = (changes?.list(threadId).length ?? 0) > 0 || (budgets?.list(threadId).length ?? 0) > 0
     const deleted = await removeThread(threadId)
+    changes?.removeThread(threadId); budgets?.removeThread(threadId)
     const report: ThreadDeleteResponse = {
       ...deleted,
+      removed: deleted.removed || hadRecords,
       runsAborted: stopped.aborted,
       runsUnsettled: stopped.unsettled,
     }
@@ -199,7 +221,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     // A turn that was in flight counts as something being here: the user is
     // watching it stream, and "no stored conversation" would read as the button
     // failing when it just stopped their run.
-    if (!deleted.removed && stopped.aborted === 0) {
+    if (!deleted.removed && !hadRecords && stopped.aborted === 0) {
       return c.json({ error: "no stored conversation with that id", ...report }, 404)
     }
 
@@ -215,6 +237,46 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
    * only ever be selected if the harness actually knows how to build it.
    */
   app.get(`${API_BASE_PATH}/providers`, (c) => c.json(providerList()))
+  let testing = false
+  app.post(API_BASE_PATH + "/maintenance", async c => {
+    const body = await c.req.json().catch(() => null)
+    if (typeof body?.enabled !== "boolean") return c.json({ error: "维护参数无效" }, 400)
+    if (body.enabled && (liveRuns.total() > 0 || testing)) return c.json({ error: "请先停止任务并等待连接测试结束" }, 409)
+    maintenance = body.enabled
+    return c.json({ ok: true })
+  })
+  app.get(API_BASE_PATH + "/runtime-config", c => c.json({ limits: taskLimits(), proxyConfigured: !!process.env.ORRERY_PROXY_URL }))
+  app.post(API_BASE_PATH + "/diagnostics/:target", async c => {
+    const target = c.req.param("target")
+    if (target !== "model" && target !== "search") return c.json({ error: "未知诊断目标" }, 400)
+    if (testing || liveRuns.total() > 0) return c.json({ error: "请等待当前任务或测试结束" }, 409)
+    testing = true
+    try { return c.json(await diagnose(target)) } finally { testing = false }
+  })
+  app.get(API_BASE_PATH + "/threads/:threadId/tasks", c => {
+    if (!isIdentifier(c.req.param("threadId")!)) return c.json({ error: "无效会话 ID" }, 400)
+    return budgets ? c.json({ tasks: budgets.list(c.req.param("threadId")!) }) : c.json({ error: "任务额度存储不可用" }, 503)
+  })
+  app.get(API_BASE_PATH + "/threads/:threadId/export", async c => {
+    const id = c.req.param("threadId")!
+    if (!isIdentifier(id)) return c.json({ error: "无效会话 ID" }, 400)
+    const messages = (await messageLog(id)).filter(m => m.kind === "human" || m.kind === "ai")
+    if (!messages.length) return c.json({ error: "会话尚无可导出的消息" }, 404)
+    const markdown = "# Orrery 会话\n\n" + messages.filter(m => m.text.trim()).map(m => "## " + (m.kind === "human" ? "用户" : "Orrery") + "\n\n" + m.text).join("\n\n") + "\n"
+    return c.json({ markdown })
+  })
+  app.get(`${API_BASE_PATH}/search-config`, (c) => c.json(readSearchConfig().status))
+  app.get(`${API_BASE_PATH}/threads/:threadId/changes`, (c) => changes
+    ? c.json({ changes: changes.list(c.req.param("threadId")) }) : c.json({ error: "改动记录存储不可用" }, 503))
+  app.post(`${API_BASE_PATH}/threads/:threadId/changes/:id/undo`, async (c) => {
+    if (!changes) return c.json({ error: "改动记录存储不可用" }, 503)
+    if (!isIdentifier(c.req.param("threadId")) || !isIdentifier(c.req.param("id"))) return c.json({ error: "无效改动 ID" }, 400)
+    if (liveRuns.total() > 0) return c.json({ error: "请先停止当前任务再撤销" }, 409)
+    try {
+      await changes.undo(c.req.param("threadId"), c.req.param("id"), { cwd: config.workspaceRoots[0] ?? process.cwd(), policy: defaultPolicy(config.workspaceRoots) })
+      return c.json({ ok: true })
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : "撤销失败" }, 409) }
+  })
 
   /*
    * The collaboration team, as one JSON document in the data directory.

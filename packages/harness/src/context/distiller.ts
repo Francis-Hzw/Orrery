@@ -1,3 +1,4 @@
+import { currentTask, taskScope, type TaskScope } from "../tasks/scope"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { HumanMessage, SystemMessage } from "@langchain/core/messages"
 import { log } from "../logger"
@@ -81,7 +82,7 @@ export function createDistiller(deps: {
   budget?: DistillerBudget
 }): ManagedDistiller {
   const queued = new Set<string>()
-  const queue: Array<{ threadId: string; id: string; scope?: { runId?: string; producer?: string } }> = []
+  const queue: Array<{ threadId: string; id: string; task?: TaskScope; scope?: { runId?: string; producer?: string } }> = []
   const maxConcurrent = Math.max(1, deps.budget?.maxConcurrent ?? 2)
   const maxQueued = Math.max(1, deps.budget?.maxQueued ?? 128)
   const cancelled = new Set<string>()
@@ -95,7 +96,8 @@ export function createDistiller(deps: {
       active += 1
       const key = item.threadId + ":" + item.id
       const controller = new AbortController()
-      const done = distillEntry(deps.model, deps.store, item.threadId, item.id, { ...item.scope, signal: controller.signal }, deps.budget)
+      const run = () => distillEntry(deps.model, deps.store, item.threadId, item.id, { ...item.scope, signal: controller.signal }, deps.budget)
+      const done = (item.task ? taskScope.run(item.task, run) : run())
         .then(() => {})
         .catch((error: unknown) => {
           log.warn("distillation failed, keeping mechanical summary", {
@@ -121,7 +123,7 @@ export function createDistiller(deps: {
         if (queued.has(key) || deps.store.distillAttempted(threadId, id) ||
             deps.store.eventRecorded(threadId, "distill-skip", "skip:" + id)) continue
         queued.add(key)
-        queue.push({ threadId, id, ...(scope === undefined ? {} : { scope }) })
+        queue.push({ threadId, id, ...(currentTask() ? { task: currentTask()! } : {}), ...(scope === undefined ? {} : { scope }) })
       }
       pump()
     },

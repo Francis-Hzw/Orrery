@@ -32,6 +32,12 @@ export class LiveRuns {
     return run
   }
 
+  total(): number { return [...this.byThread.values()].reduce((sum, runs) => sum + runs.size, 0) }
+  async abortAll(): Promise<number> {
+    const stopped = await Promise.all([...this.byThread.keys()].map(thread => this.abortThread(thread)))
+    return stopped.reduce((n, row) => n + row.unsettled, 0)
+  }
+
   count(threadId: string): number {
     return this.byThread.get(threadId)?.size ?? 0
   }

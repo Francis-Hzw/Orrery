@@ -5,7 +5,7 @@ import { pickFolder } from "../../lib/settings"
 import type { SettingsState } from "../../lib/useSettings"
 
 /** Which of the two editable sections is open. */
-export type SettingsSection = "workspace" | "model" | "team"
+export type SettingsSection = "workspace" | "model" | "team" | "search" | "runtime" | "data"
 
 /**
  * What each wire dialect is called in the form, naming the request path it
@@ -109,7 +109,7 @@ export function SettingsForm({
 }: {
   settings: SettingsState
   /** The team editor lives in its own component and needs the boot info. */
-  section: Exclude<SettingsSection, "team">
+  section: Exclude<SettingsSection, "team" | "search" | "runtime" | "data">
   onClose: () => void
 }) {
   const { view, providers } = settings
@@ -206,7 +206,7 @@ function WorkspaceForm({
           {/* 取消 stays as a labelled button even though × and Escape do the
               same thing: the draft is component state, so leaving is what
               discards it, and that should be written on a button. */}
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" data-dialog-close onClick={onClose}>
             取消
           </button>
         </div>
@@ -444,7 +444,7 @@ function ModelForm({
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
             {busy ? "保存并重启…" : "保存并重启"}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" data-dialog-close onClick={onClose}>
             取消
           </button>
         </div>
@@ -464,7 +464,7 @@ function DialogHead({ title, onClose }: { title: string; onClose: () => void }) 
   return (
     <div className="dialog-head">
       <span className="dialog-title">{title}</span>
-      <button type="button" className="dialog-close" aria-label={`关闭${title}`} onClick={onClose}>
+      <button type="button" className="dialog-close" aria-label={`关闭${title}`} data-dialog-close onClick={onClose}>
         <X size={14} aria-hidden="true" />
       </button>
     </div>

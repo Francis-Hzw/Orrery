@@ -51,16 +51,16 @@ export function WorkspaceShell({ boot }: { boot: BootInfo }) {
         </div>
       </AppHeader>
       <div className="app-body" data-navigation={showNavigation} data-inspector={showInspector}>
-        {!mobile ? <div className="navigation-slot" hidden={!showNavigation}><LeftRail boot={boot} settings={settings} onOpenSettings={openSettings} /></div> : null}
+        <div className="navigation-slot" inert={!showNavigation} aria-hidden={!showNavigation}>{!mobile ? <LeftRail boot={boot} settings={settings} onOpenSettings={openSettings} /> : null}</div>
         <main className="stage" aria-label="任务对话"><CopilotChat chatView={OrreryChatView} labels={{ chatConnectingLabel: "正在连接会话…" }} /><ApprovalHost /></main>
-        {!compact ? <div className="inspector-slot" hidden={!showInspector}><RightRail boot={boot} tab={tab} onTabChange={setTab} /></div> : null}
+        <div className="inspector-slot" inert={!showInspector} aria-hidden={!showInspector}>{!compact ? <RightRail boot={boot} tab={tab} onTabChange={setTab} /> : null}</div>
       </div>
       {mobile && navigationDrawer ? <Dialog label="会话导航" placement="left" onClose={closeNavigation} className="navigation-dialog">
-        <header className="drawer-head"><strong>会话导航</strong><button type="button" className="icon-button" aria-label="关闭会话导航" onClick={closeNavigation}><X size={18} /></button></header>
+        <header className="drawer-head"><strong>会话导航</strong><button type="button" className="icon-button" aria-label="关闭会话导航" data-dialog-close onClick={closeNavigation}><X size={18} /></button></header>
         <LeftRail boot={boot} settings={settings} onOpenSettings={openSettings} onNavigate={closeNavigation} />
       </Dialog> : null}
       {compact && inspectorDrawer ? <Dialog label="任务面板" placement="right" onClose={closeInspector} className="inspector-dialog">
-        <header className="drawer-head"><strong>任务面板</strong><button type="button" className="icon-button" aria-label="关闭任务面板" onClick={closeInspector}><X size={18} /></button></header>
+        <header className="drawer-head"><strong>任务面板</strong><button type="button" className="icon-button" aria-label="关闭任务面板" data-dialog-close onClick={closeInspector}><X size={18} /></button></header>
         <RightRail boot={boot} tab={tab} onTabChange={setTab} />
       </Dialog> : null}
       {section !== null ? <SettingsDialog boot={boot} settings={settings} section={section} onChange={setSection} onClose={closeSettings} /> : null}

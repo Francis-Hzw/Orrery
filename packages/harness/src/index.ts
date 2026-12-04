@@ -1,3 +1,4 @@
+import { configureProxy } from "./network"
 import process from "node:process"
 import { serve } from "@hono/node-server"
 import { COPILOT_BASE_PATH } from "@orrery/shared"
@@ -6,6 +7,7 @@ import { log } from "./logger"
 import { HANDSHAKE_PREFIX } from "./server/handshake"
 
 loadDotEnv()
+try { configureProxy() } catch { log.warn("代理配置无效，已停止模型和搜索联网；请在设置中修正。"); globalThis.fetch = async () => { throw new Error("代理配置无效") } }
 const config = readConfig()
 
 // Set before @copilotkit/runtime is evaluated: a local-first desktop app must

@@ -1,3 +1,4 @@
+import { createWebFetchTool } from "./web-fetch"
 import { editFileTool, readFileTool, writeFileTool } from "./fs"
 import { createTaskMemoryTool } from "./memory"
 import { createReadConclusionTool, createSearchConclusionsTool } from "./context"
@@ -9,6 +10,8 @@ import { shellTool } from "./shell"
 import { listDirectoryTool, globTool, searchTextTool } from "./discovery"
 import type { ContextStore } from "../context/store"
 import type { MoaPanel } from "../moa/panel"
+import type { SearchConfig } from "../search/config"
+import { createWebSearchTool } from "./web-search"
 
 export * from "./registry"
 export * from "./adapter"
@@ -31,9 +34,11 @@ export function defaultToolRegistry(options: {
   store?: ContextStore
   panel?: MoaPanel
   findings?: FindingsLedger
+  search?: SearchConfig
 } = {}): ToolRegistry {
   const { store, panel, findings } = options
-  const tools = [readFileTool, writeFileTool, editFileTool, shellTool, listDirectoryTool, globTool, searchTextTool]
+  const tools = [createWebFetchTool(), readFileTool, writeFileTool, editFileTool, shellTool, listDirectoryTool, globTool, searchTextTool]
+  if (options.search) tools.push(createWebSearchTool(options.search))
   if (store) tools.push(createReadConclusionTool(store), createSearchConclusionsTool(store), createTaskMemoryTool(store))
   if (panel) tools.push(createConsultPanelTool(panel))
   // Registered only when there is a ledger to receive them: a tool whose findings go

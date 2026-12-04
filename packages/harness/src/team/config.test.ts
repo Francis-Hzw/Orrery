@@ -73,7 +73,7 @@ describe("the shipped defaults", () => {
     // and a tool that exists but cannot be named here is a silent gap in the
     // feature. Both fail this test rather than surfacing at runtime.
     const store = ContextStore.fromFilePath(path.join(tmpRoot, "context.sqlite"))
-    const registered = defaultToolRegistry({ store, findings: new FindingsLedger() })
+    const registered = defaultToolRegistry({ store, findings: new FindingsLedger(), search: { provider: "tavily", apiKey: "fixture-key", endpoint: "https://api.tavily.com/search" } })
       .list()
       .map((tool) => tool.name)
 

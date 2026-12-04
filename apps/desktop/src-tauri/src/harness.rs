@@ -72,6 +72,7 @@ fn start(
     if stopping.load(Ordering::SeqCst) {
         return Err("sidecar startup cancelled".to_string());
     }
+    crate::backup::recover_pending(app_data)?;
     let settings = Settings::load(app_data)?;
     let resources = windows_usable(resources.to_path_buf());
     let exe = resources.join("orrery-harness.exe");
@@ -320,7 +321,13 @@ fn shutdown(child: &mut ProcessTree, log_path: &Path) {
 /// Without this, one crash inside the harness means the window sits there
 /// looking healthy while every request it makes fails, and the only thing the
 /// user can do is work out that the process behind it is gone.
+struct Maintenance {
+    action: Box<dyn FnOnce(&Path) -> Result<(), String> + Send>,
+    reply: mpsc::Sender<Result<(), String>>,
+}
 pub struct Supervisor {
+    maintenance: Arc<Mutex<Option<Maintenance>>>,
+    maintenance_busy: AtomicBool,
     stopping: Arc<AtomicBool>,
     restart_requested: Arc<AtomicBool>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
@@ -358,6 +365,8 @@ impl Supervisor {
         let restart_requested = Arc::new(AtomicBool::new(false));
         let Sidecar { info, child } = start(&resources, &app_data, &log_path, &stopping)?;
         let worker_log = log_path.clone();
+        let maintenance = Arc::new(Mutex::new(None));
+        let worker_maintenance = Arc::clone(&maintenance);
 
         let worker = thread::spawn({
             let (stopping, restart_requested, app) = (
@@ -373,6 +382,7 @@ impl Supervisor {
                     worker_log,
                     stopping,
                     restart_requested,
+                    worker_maintenance,
                     app,
                 )
             }
@@ -383,6 +393,8 @@ impl Supervisor {
                 stopping,
                 restart_requested,
                 worker: Mutex::new(Some(worker)),
+                maintenance,
+                maintenance_busy: AtomicBool::new(false),
                 log_path,
             },
             info,
@@ -396,6 +408,34 @@ impl Supervisor {
     /// built with for the life of the process. So saving means restarting, and
     /// saying so is better than a settings file that takes effect at some
     /// undefined later point.
+    pub fn is_maintaining(&self) -> bool { self.maintenance_busy.load(Ordering::SeqCst) }
+
+    /// Runs only after the owned sidecar tree has exited, then always restarts it.
+    pub fn with_stopped(&self, action: impl FnOnce(&Path) -> Result<(), String> + Send + 'static) -> Result<(), String> {
+        if self.maintenance_busy.swap(true, Ordering::SeqCst) { return Err("已有数据维护正在执行".into()); }
+        let result = (|| {
+            if self.stopping.load(Ordering::SeqCst) { return Err("应用正在退出".into()); }
+            let (reply, receiver) = mpsc::channel();
+            *self.maintenance.lock().map_err(|_| "维护锁不可用")? = Some(Maintenance { action: Box::new(action), reply });
+            self.restart_requested.store(true, Ordering::SeqCst);
+            loop {
+                match receiver.recv_timeout(POLL) {
+                    Ok(result) => return result,
+                    Err(RecvTimeoutError::Disconnected) => return Err("数据维护未完成".into()),
+                    Err(RecvTimeoutError::Timeout) => {
+                        let dead = self.worker.lock().map_err(|_| "维护线程不可用")?.as_ref().is_none_or(|w| w.is_finished());
+                        if dead || self.stopping.load(Ordering::SeqCst) {
+                            self.maintenance.lock().map_err(|_| "维护锁不可用")?.take();
+                            return Err("服务监督线程已停止，未执行待处理维护".into());
+                        }
+                    }
+                }
+            }
+        })();
+        self.maintenance_busy.store(false, Ordering::SeqCst);
+        result
+    }
+
     pub fn restart(&self) {
         self.restart_requested.store(true, Ordering::SeqCst);
     }
@@ -439,6 +479,7 @@ fn watch(
     log_path: PathBuf,
     stopping: Arc<AtomicBool>,
     restart_requested: Arc<AtomicBool>,
+    maintenance: Arc<Mutex<Option<Maintenance>>>,
     app: AppHandle,
 ) {
     let mut failures = 0usize;
@@ -449,6 +490,10 @@ fn watch(
         let waited = wait_for_exit(&mut child, &stopping, &restart_requested);
         // Also reap descendants when Node died on its own before starting a replacement.
         shutdown(&mut child, &log_path);
+        if let Some(job) = maintenance.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let result = child.stop().map_err(|_| "后台进程尚未完全退出，未执行数据维护".to_string()).and_then(|_| (job.action)(&resources));
+            let _ = job.reply.send(result);
+        }
         let (intentional, mut reason) = match waited {
             Waited::Closing => return,
             // Asked for, so not a failure: it happens immediately and does not
@@ -694,6 +739,8 @@ mod tests {
                 restart_requested: Arc::new(AtomicBool::new(false)),
                 worker: Mutex::new(Some(worker)),
                 log_path: PathBuf::new(),
+                maintenance: Arc::new(Mutex::new(None)),
+                maintenance_busy: AtomicBool::new(false),
             },
             cleaned,
         )

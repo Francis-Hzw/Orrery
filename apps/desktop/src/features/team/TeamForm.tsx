@@ -143,7 +143,7 @@ export function TeamForm({
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
           {busy ? "保存中…" : "保存并重启"}
         </button>
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" data-dialog-close onClick={onClose}>
           取消
         </button>
       </div>
@@ -213,7 +213,7 @@ function ExpertRow({
                 })
               }
             />
-            <span>{capability}</span>
+            <span title={capability === "web_search" ? "联网搜索：仅在搜索服务已启用并配置时可用，每次请求按联网权限审批" : undefined}>{capability}</span>
           </label>
         ))}
       </div>

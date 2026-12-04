@@ -1,0 +1,92 @@
+/* Motion is transient: no idle render loop or permanently promoted layers. */
+:root {
+  --motion-fast: 120ms;
+  --motion-normal: 200ms;
+  --motion-ease: cubic-bezier(.2, .75, .25, 1);
+}
+
+.app-body { transition: grid-template-columns 220ms var(--motion-ease); }
+.navigation-slot, .inspector-slot {
+  transition: opacity 160ms ease, visibility 0s;
+}
+.navigation-slot[aria-hidden="true"], .inspector-slot[aria-hidden="true"] {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms ease, visibility 0s 160ms;
+}
+
+:is(.btn, .icon-button, .model-indicator, .workspace-switch, .nav-item,
+  .thread-row, .task-starter, .panel-tabs > button, .chat-send, .chat-stop,
+  .dialog-close, .window-button) {
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease);
+}
+:where(.btn, .icon-button, .task-starter, .chat-send, .chat-stop):active:not(:disabled) {
+  transform: scale(.97);
+}
+.chat-composer { transition: border-color var(--motion-normal) ease, box-shadow var(--motion-normal) ease; }
+.chat-composer:focus-within { box-shadow: 0 0 0 3px rgb(138 124 247 / .08); }
+.starter-arrow { transition: transform var(--motion-normal) var(--motion-ease), color var(--motion-fast) ease; }
+@media (hover: hover) {
+  .task-starter:hover { transform: translateY(-3px); }
+  .task-starter:hover .starter-arrow { transform: translate(2px, -2px); color: var(--ink); }
+  .task-starter:active { transform: translateY(-1px) scale(.98); }
+}
+
+.welcome-orbit { animation: orbit-arrive 700ms var(--motion-ease) backwards; }
+.welcome-eyebrow, .welcome-title, .welcome-note { animation: content-arrive 300ms var(--motion-ease) backwards; }
+.welcome-title { animation-delay: 40ms; }
+.welcome-note { animation-delay: 80ms; }
+/* Animate the container so hover/press transforms remain independent. */
+.task-starters { animation: content-arrive 320ms 120ms var(--motion-ease) backwards; }
+.conv-row { animation: message-arrive var(--motion-normal) var(--motion-ease); }
+.tab-panel:not([hidden]) { animation: content-arrive 180ms var(--motion-ease); }
+.context-trend-bars > span { transition: height 240ms var(--motion-ease); }
+
+.backdrop { animation: backdrop-arrive 180ms ease backwards; }
+.dialog { animation: dialog-arrive 220ms var(--motion-ease) backwards; }
+.backdrop-left > .dialog { --drawer-from: -24px; animation-name: drawer-arrive; }
+.backdrop-right > .dialog { --drawer-from: 24px; animation-name: drawer-arrive; }
+.backdrop[data-closing="true"] { animation: backdrop-leave 160ms ease both; }
+.backdrop[data-closing="true"] > .dialog { animation: dialog-leave 160ms ease both; }
+.backdrop-left[data-closing="true"] > .dialog,
+.backdrop-right[data-closing="true"] > .dialog { animation-name: drawer-leave; }
+
+@keyframes content-arrive {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes message-arrive {
+  from { opacity: .4; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes orbit-arrive {
+  from { opacity: 0; transform: rotate(-12deg) scale(.9); }
+  to { opacity: 1; transform: rotate(0) scale(1); }
+}
+@keyframes backdrop-arrive { from { opacity: 0; } to { opacity: 1; } }
+@keyframes backdrop-leave { from { opacity: 1; } to { opacity: 0; } }
+@keyframes dialog-arrive {
+  from { opacity: 0; transform: translateY(10px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes dialog-leave {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(.99); }
+}
+@keyframes drawer-arrive {
+  from { opacity: .4; transform: translateX(var(--drawer-from)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes drawer-leave {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(var(--drawer-from)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

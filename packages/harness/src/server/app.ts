@@ -86,6 +86,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
   }
 
   const {
+    workspaces,
     lead: leadRuntime,
     leadUnavailable,
     listThreads,
@@ -181,8 +182,27 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
   // `workspace` is the root being served now; each thread also carries the one
   // it was born in, so the sidebar can group them without guessing.
   app.get(`${API_BASE_PATH}/threads`, async (c) =>
-    c.json({ threads: await listThreads(), durable, workspace: config.workspaceRoots[0] ?? "" }),
+    c.json({ threads: await listThreads(), durable, workspace: workspaces.current }),
   )
+
+  app.post(`${API_BASE_PATH}/workspace`, async (c) => {
+    const body = await c.req.json().catch(() => null)
+    try { return c.json({ workspace: workspaces.select(body?.workspace) }) }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "工作区切换失败" }, 400) }
+  })
+
+  app.get(`${API_BASE_PATH}/runs`, async c => {
+    const active = liveRuns.snapshot()
+    const threads = active.length ? await listThreads() : []
+    const titles = new Map(threads.map(thread => [thread.threadId, thread.title]))
+    return c.json({ tasks: active.map(run => ({ ...run, title: titles.get(run.threadId) || "执行中的任务", workspace: workspaces.workspaceFor(run.threadId) })) })
+  })
+  app.post(`${API_BASE_PATH}/threads/:threadId/stop`, async c => {
+    const threadId = c.req.param("threadId")
+    if (!isIdentifier(threadId)) return c.json({ error: "无效会话 ID" }, 400)
+    const result = await liveRuns.abortThread(threadId)
+    return c.json(result)
+  })
 
   /*
    * Deleting a conversation stops its in-flight turn first and only then sweeps
@@ -273,7 +293,8 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     if (!isIdentifier(c.req.param("threadId")) || !isIdentifier(c.req.param("id"))) return c.json({ error: "无效改动 ID" }, 400)
     if (liveRuns.total() > 0) return c.json({ error: "请先停止当前任务再撤销" }, 409)
     try {
-      await changes.undo(c.req.param("threadId"), c.req.param("id"), { cwd: config.workspaceRoots[0] ?? process.cwd(), policy: defaultPolicy(config.workspaceRoots) })
+      const scope = workspaces.forThread(c.req.param("threadId"))
+      await changes.undo(c.req.param("threadId"), c.req.param("id"), { cwd: scope.cwd, policy: defaultPolicy(scope.workspaceRoots) })
       return c.json({ ok: true })
     } catch (error) { return c.json({ error: error instanceof Error ? error.message : "撤销失败" }, 409) }
   })

@@ -341,7 +341,8 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
         checkpoint.ts,
       )
 
-    this.recordWorkspace(threadId)
+    const conversation = config.configurable?.orrery_conversation
+    this.recordWorkspace(threadId, typeof conversation === "string" ? this.workspaceFor(conversation) ?? this.workspaceRoot : this.workspaceRoot)
 
     return toConfig(threadId, ns, checkpoint.id)
   }
@@ -353,14 +354,19 @@ export class NodeSqliteSaver extends BaseCheckpointSaver {
    * would be exactly the kind of quiet reclassification the sidebar exists to
    * prevent.
    */
-  private recordWorkspace(threadId: string): void {
-    if (!this.workspaceRoot || threadId.length === 0) return
-    if (this.recordedWorkspaces.has(threadId)) return
+  workspaceFor(threadId: string): string | undefined {
+    return (this.db.prepare("select workspace from thread_meta where thread_id = ?").get(threadId) as { workspace: string } | undefined)?.workspace
+  }
+
+  recordWorkspace(threadId: string, workspace = this.workspaceRoot): string | undefined {
+    if (!workspace || threadId.length === 0) return undefined
+    if (this.recordedWorkspaces.has(threadId)) return this.workspaceFor(threadId)
 
     this.db
       .prepare("insert or ignore into thread_meta (thread_id, workspace, recorded_at) values (?, ?, ?)")
-      .run(threadId, this.workspaceRoot, new Date().toISOString())
+      .run(threadId, workspace, new Date().toISOString())
     this.recordedWorkspaces.add(threadId)
+    return this.workspaceFor(threadId)
   }
 
   async getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined> {

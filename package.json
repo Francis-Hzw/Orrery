@@ -19,7 +19,7 @@
     "package:portable": "node scripts/package-portable.mjs",
     "package:portable:no-webview2": "node scripts/package-portable.mjs --without-webview2",
     "test": "pnpm test:scripts && pnpm -r test",
-    "test:scripts": "node --test scripts/process-tree.test.mjs scripts/release.test.mjs scripts/desktop-commands.test.mjs",
+    "test:scripts": "node --test scripts/process-tree.test.mjs scripts/release.test.mjs scripts/desktop-commands.test.mjs scripts/workspaces.test.mjs",
     "test:desktop": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --locked",
     "measure:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/measure-context.mts",
     "evaluate:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/evaluate-context.mts",

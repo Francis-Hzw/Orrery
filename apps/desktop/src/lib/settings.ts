@@ -23,8 +23,22 @@ export async function fetchSearchSettings(boot: BootInfo, signal?: AbortSignal):
  */
 export interface SettingsView {
   workspace: string
+  workspaces: string[]
+  unavailableWorkspaces: string[]
   envKeys: string[]
   configured: boolean
+}
+
+export async function selectWorkspace(boot: BootInfo, workspace: string): Promise<string> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/workspace`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${boot.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ workspace }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const body = await response.json() as { workspace?: string; error?: string }
+  if (!response.ok || !body.workspace) throw new Error(body.error ?? `工作区切换失败：HTTP ${response.status}`)
+  return body.workspace
 }
 
 /** Outside the shell there is no IPC, and a form that cannot work should not appear. */
@@ -34,6 +48,10 @@ export function canConfigure(): boolean {
 
 export async function getSettings(): Promise<SettingsView> {
   return await invoke<SettingsView>("get_settings")
+}
+
+export async function removeWorkspace(path: string): Promise<SettingsView> {
+  return await invoke<SettingsView>("remove_workspace", { path })
 }
 
 /**

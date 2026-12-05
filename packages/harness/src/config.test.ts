@@ -44,6 +44,16 @@ describe("readConfig", () => {
     expect(config.allowedOrigins).toContain("tauri://localhost")
     expect(config.allowedOrigins).toContain("http://tauri.localhost")
   })
+
+  it("preserves commas in the desktop workspace directory", () => {
+    expect(readConfig({ ORRERY_SERVED_BY_TAURI: "1", ORRERY_WORKSPACE: "C:\\Projects\\A,B" }).workspaceRoots)
+      .toEqual(["C:\\Projects\\A,B"])
+  })
+
+  it("retains comma-separated workspace roots for the standalone harness", () => {
+    expect(readConfig({ ORRERY_WORKSPACE: "C:\\A,C:\\B" }).workspaceRoots)
+      .toEqual(["C:\\A", "C:\\B"])
+  })
 })
 
 describe("readOffloadConfig", () => {

@@ -1,8 +1,9 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { X } from "lucide-react"
 import type { ProviderProtocol, ProviderSummary } from "@orrery/shared"
 import { pickFolder } from "../../lib/settings"
 import type { SettingsState } from "../../lib/useSettings"
+import { WorkspacePicker } from "./WorkspacePicker"
 
 /** Which of the two editable sections is open. */
 export type SettingsSection = "workspace" | "model" | "team" | "search" | "runtime" | "data"
@@ -124,6 +125,7 @@ export function SettingsForm({
 
   return section === "workspace" ? (
     <WorkspaceForm
+      settings={settings}
       current={view.workspace}
       busy={settings.busy}
       failure={settings.failure}
@@ -153,12 +155,14 @@ export function SettingsForm({
  * leaked into the store would make "cancelled" mean "applied".
  */
 function WorkspaceForm({
+  settings,
   current,
   busy,
   failure,
   onSave,
   onClose,
 }: {
+  settings: SettingsState
   current: string
   busy: boolean
   failure: string | null
@@ -166,6 +170,7 @@ function WorkspaceForm({
   onClose: () => void
 }) {
   const [path, setPath] = useState(current)
+  useEffect(() => setPath(current), [current])
 
   async function choose() {
     const chosen = await pickFolder(current)
@@ -174,9 +179,18 @@ function WorkspaceForm({
 
   return (
     <>
-      <DialogHead title="新建工作区" onClose={onClose} />
+      <DialogHead title="选择工作区" onClose={onClose} />
 
       <div className="dialog-body">
+        <WorkspacePicker settings={settings} />
+        <p className="note">切换立即生效，并打开新任务。历史会话仍在原工作区执行。</p>
+        <div className="workspace-saved-list" aria-label="已保存的工作区">
+          {settings.view?.workspaces.map(workspace => <div className="workspace-saved-row" key={workspace}>
+            <span title={workspace}>{workspace}{settings.view?.unavailableWorkspaces?.includes(workspace) ? "（失效）" : ""}</span>
+            <button type="button" className="btn" disabled={busy || workspace === current} title={workspace === current ? "请先切换到其他工作区" : "仅从列表移除，保留文件和历史会话"} onClick={() => void settings.removeWorkspace(workspace)}>从列表移除</button>
+          </div>)}
+        </div>
+        <p className="note">移除仅清理列表；文件与历史会话保留。当前工作区需先切换后移除。</p>
         <div className="field">
           <label className="field-label" htmlFor="workspace-path">
             项目文件夹
@@ -192,16 +206,16 @@ function WorkspaceForm({
         </div>
 
         <div className="actions">
-          <button type="button" className="btn btn-ghost" onClick={() => void choose()}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void choose()}>
             选择文件夹
           </button>
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || path.trim() === current}
+            disabled={busy || !path.trim() || (path.trim() === current && !settings.workspaceBlocked && !settings.workspaceUnavailable)}
             onClick={() => void onSave(path.trim())}
           >
-            {busy ? "保存中…" : "保存并重启"}
+            {busy ? "切换中…" : "添加并切换"}
           </button>
           {/* 取消 stays as a labelled button even though × and Escape do the
               same thing: the draft is component state, so leaving is what

@@ -59,6 +59,15 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .workspace-avatar { width: 25px; height: 25px; border: 0; background: transparent; }
 .workspace-caption { font-size: 11px; margin: 0; color: var(--ink-faint); }
 .workspace-switch strong { font-size: 12px; font-weight: 600; }
+.workspace-picker { min-width: 0; display: grid; gap: 4px; }
+.workspace-picker-controls { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.workspace-picker-controls select { min-width: 0; width: 100%; flex: 1; padding: 5px 6px; font-size: 12px; text-overflow: ellipsis; }
+.workspace-picker-controls .icon-button { flex: none; }
+.workspace-picker .warn { margin: 2px 0; overflow-wrap: anywhere; }
+.workspace-saved-list { display: grid; gap: 4px; }
+.workspace-saved-row { display: flex; align-items: center; gap: 8px; padding-block: 4px; border-bottom: 1px solid var(--line); }
+.workspace-saved-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.workspace-saved-row > button { flex: none; }
 .new-task { min-height: 28px; padding: 4px 8px; justify-content: flex-start; gap: 6px; background: var(--panel-inset); border: 1px solid var(--line-strong); color: var(--ink); }
 .new-task kbd { margin-left: auto; font-size: 10px; }
 .navigation-history { scrollbar-gutter: stable; }
@@ -144,7 +153,8 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .dialog { border-radius: 5px; }
 .dialog:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .backdrop { backdrop-filter: none; background: rgb(0 0 0 / .45); }
-.settings-dialog { width: min(820px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 32px)); border-radius: 5px; }
+/* Keep every settings page the same size; only its content scrolls. */
+.settings-dialog { width: min(820px, calc(100vw - 32px)); height: min(760px, calc(100dvh - 32px)); max-height: min(760px, calc(100dvh - 32px)); border-radius: 5px; }
 .settings-dialog-head { padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .settings-dialog-head .section-eyebrow { display: none; }
 .settings-dialog-head h2 { margin: 0; font-size: 14px; }
@@ -152,9 +162,13 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .settings-dialog .panel-tabs { flex-direction: column; align-items: stretch; flex-wrap: nowrap; padding: 7px; border: 0; border-right: 1px solid var(--line); border-radius: 0; gap: 2px; overflow-y: auto; }
 .settings-dialog .panel-tabs > button { justify-content: flex-start; flex: none; gap: 7px; padding: 7px 8px; min-height: 31px; border-radius: 3px; }
 .settings-dialog .panel-tabs > button[aria-selected="true"] { box-shadow: inset 2px 0 var(--accent); }
-.settings-dialog .tab-panel { grid-column: 2; grid-row: 1; padding: 0; overflow-y: auto; }
+.settings-dialog .tab-panel { grid-column: 2; grid-row: 1; min-width: 0; padding: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .settings-dialog .dialog-body { padding: 12px 16px; gap: 10px; }
 .settings-dialog .field-input { padding: 6px 8px; }
+.running-tasks-dialog { width: min(700px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.running-task-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.running-task-row p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.running-task-row .actions { flex-wrap: wrap; justify-content: flex-end; }
 .btn { min-height: 28px; padding: 4px 9px; border-radius: 3px; }
 .inspector-dialog, .navigation-dialog { border-radius: 4px; max-height: 100dvh; }
 .drawer-head { padding: 6px 10px; min-height: 35px; }
@@ -210,7 +224,6 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
   .welcome { padding-block: 10px; }
   .welcome-reference { margin-top: 4px; }
   .welcome-reference button { padding-block: 3px; }
-  .settings-dialog { max-height: calc(100dvh - 16px); }
   .command-dialog { margin-top: 0; max-height: calc(100dvh - 48px); }
 }
 @media (forced-colors: active) {

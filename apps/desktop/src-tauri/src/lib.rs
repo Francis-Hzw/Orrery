@@ -41,7 +41,14 @@ fn get_settings(state: State<'_, AppData>) -> Result<SettingsView, String> {
     settings::read_view(&state.0)
 }
 
-/// Saves what changed and brings the sidecar back with it.
+#[tauri::command]
+fn remove_workspace(state: State<'_, AppData>, supervisor: State<'_, Supervisor>, path: String) -> Result<SettingsView, String> {
+    if supervisor.is_maintaining() { return Err("数据维护中，请稍后修改工作区列表".into()); }
+    settings::remove_workspace(&state.0, &path)
+}
+
+/// Workspace-only changes are applied by the webview over the authenticated API.
+/// Environment changes still require restarting the sidecar.
 ///
 /// `envSet` / `envClear` are exact so a variable nobody mentioned keeps its
 /// value, and the shell never learns what a provider is: it writes names it is
@@ -57,13 +64,15 @@ fn set_settings(
     env_clear: Option<Vec<String>>,
 ) -> Result<SettingsView, String> {
     if supervisor.is_maintaining() { return Err("数据维护中，请稍后修改设置".into()); }
+    let restart = env_set.as_ref().is_some_and(|values| !values.is_empty())
+        || env_clear.as_ref().is_some_and(|values| !values.is_empty());
     let view = settings::write(
         &state.0,
         workspace.as_deref(),
         &env_set.unwrap_or_default(),
         &env_clear.unwrap_or_default(),
     )?;
-    supervisor.restart();
+    if restart { supervisor.restart(); }
     Ok(view)
 }
 
@@ -180,6 +189,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             boot_info,
             get_settings,
+            remove_workspace,
             set_settings,
             restart_harness,
             create_backup,
@@ -288,7 +298,8 @@ fn setup_app(app: &mut tauri::App, data: &Path, smoke: bool) -> Result<(), Strin
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
             while !data.join("smoke-stop").is_file() {
-                if started.elapsed() > std::time::Duration::from_secs(60) {
+                // Allow interactive accessibility checks within isolated smoke data.
+                if started.elapsed() > std::time::Duration::from_secs(300) {
                     handle.exit(2);
                     return;
                 }

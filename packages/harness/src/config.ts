@@ -68,8 +68,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): HarnessConfig 
     .map((origin) => origin.trim())
     .filter(Boolean)
 
-  const roots = (env.ORRERY_WORKSPACE ?? "")
-    .split(",")
+  const workspace = env.ORRERY_WORKSPACE ?? ""
+  // The desktop shell supplies one directory, whose name may contain commas.
+  const roots = (supervised ? [workspace] : workspace.split(","))
     .map((root) => root.trim())
     .filter(Boolean)
 

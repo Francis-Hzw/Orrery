@@ -23,6 +23,17 @@ export interface ThreadSummary {
   workspace?: string
 }
 
+/** All executing conversations, independent of the selected workspace. */
+export interface RunningTask {
+  threadId: string
+  title: string
+  workspace?: string
+  startedAt: string
+  runs: number
+  stopping: boolean
+}
+export interface RunningTasksResponse { tasks: RunningTask[] }
+
 export interface ThreadListResponse {
   threads: ThreadSummary[]
   /**

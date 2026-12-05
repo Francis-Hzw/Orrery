@@ -1,4 +1,5 @@
 import process from "node:process"
+import { Workspaces } from "../workspaces"
 import { join } from "node:path"
 import { MemorySaver, interrupt, type BaseCheckpointSaver } from "@langchain/langgraph"
 import type { Interrupt as AguiInterrupt } from "@ag-ui/core"
@@ -106,6 +107,7 @@ export type LeadUnavailability =
   | "startup-failed"
 
 export interface HarnessServices {
+  workspaces: Workspaces
   dispose?: () => Promise<void>
   lead: LeadRuntime | null
   /**
@@ -255,6 +257,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
 
   // Narrowed once, so `durable`, the listing and the delete cannot disagree about it.
   const saver = checkpointer instanceof NodeSqliteSaver ? checkpointer : undefined
+  const workspaces = new Workspaces(config.workspaceRoots, saver)
   const durable = saver !== undefined
   let distiller: ManagedDistiller | undefined
   let disposed = false
@@ -282,6 +285,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
           const had = saver.hasThread(threadId)
           await distiller?.cancelThread(threadId)
           await saver.deleteThread(threadId)
+          workspaces.forget(threadId)
           const { conclusions } = store.deleteThread(threadId)
 
           return { threadId, removed: had || conclusions > 0, conclusions }
@@ -301,6 +305,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
       return {
         lead: null,
         leadUnavailable: "no-provider-key",
+        workspaces,
         listThreads,
         durable,
         checkpoints,
@@ -320,6 +325,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
       return {
         lead: null,
         leadUnavailable: "unknown-provider",
+        workspaces,
         listThreads,
         durable,
         checkpoints,
@@ -341,6 +347,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
       return {
         lead: null,
         leadUnavailable: "provider-needs-configuration",
+        workspaces,
         listThreads,
         durable,
         checkpoints,
@@ -357,6 +364,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
     return {
       lead: null,
       leadUnavailable: "startup-failed",
+      workspaces,
       listThreads,
       durable,
       checkpoints,
@@ -377,6 +385,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
     return {
       lead: null,
       leadUnavailable: "no-context-store",
+      workspaces,
       listThreads,
       durable,
       checkpoints,
@@ -410,7 +419,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
     // can see, which is the answer the write guard is built on.
     const coverage = new CoverageLedger()
 
-    const contextFor = (scope: CallScope) => ({
+    const contextFor = (scope: CallScope, cwd: string, workspaceRoots: string[]) => ({
       changes: extras.changes,
       requireChangeJournal: true,
       cwd,
@@ -421,14 +430,12 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
       // The directory named here is never created and never written: measured on
       // this machine, `core.hooksPath` pointing at a path with no hooks in it
       // simply runs no hook, and that is the whole job it has to do.
-      policy: { ...defaultPolicy(config.workspaceRoots), hooklessDir: join(dataDir, "no-hooks") },
+      policy: { ...defaultPolicy(workspaceRoots), hooklessDir: join(dataDir, "no-hooks") },
       requestApproval: askHuman,
       ...scopeIdentity(scope),
       ...(scope.signal ? { signal: scope.signal } : {}),
       ...(scope.writer ? { writer: scope.writer } : {}),
     })
-
-    const tools = adaptTools(registry, contextFor)
 
     // A model call per index entry is a real spend, so it is the one part of the
     // context manager an operator can turn off without disabling offload itself.
@@ -488,39 +495,43 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
     })
 
     return {
-      lead: createLeadRuntime({
-        model,
-        tools,
-        checkpointer,
-        context: { store, cwd, coverage, ...(distiller ? { distiller } : {}), ...offload,
-          agentModels: Object.fromEntries([["lead", modelConfig.provider + ":" + modelConfig.model],
-            ...teamLoad.team.experts.filter((expert) => expert.model).map((expert) =>
-              [expert.id, expert.model!.provider + ":" + expert.model!.model])]),
-        },
-        ...(teamEnabled
-          ? {
-              team: {
-                team: teamLoad.team,
-                toolRegistry: registry,
-                // The gate's ledger, the same object the reviewer's tool writes into.
-                findings,
-                // So the re-check resolves a path exactly the way the tools did: the same
-                // roots, the same cwd, and no line counted in a file nobody could write.
-                reviewRoots: { cwd, workspaceRoots: config.workspaceRoots },
-                // The same context factory, so an expert's tool call is guarded,
-                // approval-asked and ledger-published exactly like the lead's.
-                toolsFor: (subset) => adaptTools(subset, contextFor),
-                modelFor: (agentId) => {
-                  const expert = teamLoad.team.experts.find((candidate) => candidate.id === agentId)
-                  if (expert === undefined) throw new Error(`团队里没有 ${agentId}`)
+      lead: workspaces.runtime(({ cwd, workspaceRoots }) => {
+        const scopedContext = (scope: CallScope) => contextFor(scope, cwd, workspaceRoots)
+        return createLeadRuntime({
+          model,
+          tools: adaptTools(registry, scopedContext),
+          checkpointer,
+          context: { store, cwd, coverage, ...(distiller ? { distiller } : {}), ...offload,
+            agentModels: Object.fromEntries([["lead", modelConfig.provider + ":" + modelConfig.model],
+              ...teamLoad.team.experts.filter((expert) => expert.model).map((expert) =>
+                [expert.id, expert.model!.provider + ":" + expert.model!.model])]),
+          },
+          ...(teamEnabled
+            ? {
+                team: {
+                  team: teamLoad.team,
+                  toolRegistry: registry,
+                  // The gate's ledger, the same object the reviewer's tool writes into.
+                  findings,
+                  // So the re-check resolves a path exactly the way the tools did: the same
+                  // roots, the same cwd, and no line counted in a file nobody could write.
+                  reviewRoots: { cwd, workspaceRoots },
+                  // The same context factory, so an expert's tool call is guarded,
+                  // approval-asked and ledger-published exactly like the lead's.
+                  toolsFor: (subset) => adaptTools(subset, scopedContext),
+                  modelFor: (agentId) => {
+                    const expert = teamLoad.team.experts.find((candidate) => candidate.id === agentId)
+                    if (expert === undefined) throw new Error(`团队里没有 ${agentId}`)
 
-                  return expertModel(expert)
+                    return expertModel(expert)
+                  },
                 },
-              },
-            }
-          : {}),
+              }
+            : {}),
+        })
       }),
       leadUnavailable: null,
+      workspaces,
       listThreads,
       durable,
       checkpoints,
@@ -539,6 +550,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
       return {
         lead: null,
         leadUnavailable: "model-cannot-drive-tools",
+        workspaces,
         listThreads,
         durable,
         checkpoints,
@@ -559,6 +571,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
       return {
         lead: null,
         leadUnavailable: "provider-needs-configuration",
+        workspaces,
         listThreads,
         durable,
         checkpoints,
@@ -575,6 +588,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
     return {
       lead: null,
       leadUnavailable: "startup-failed",
+      workspaces,
       listThreads,
       durable,
       checkpoints,

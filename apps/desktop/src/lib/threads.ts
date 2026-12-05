@@ -7,8 +7,22 @@ import type {
   ResumePointResponse,
   ThreadDeleteResponse,
   ThreadListResponse,
+  RunningTasksResponse,
 } from "@orrery/shared"
 import type { BootInfo } from "./boot"
+
+export async function fetchRunningTasks(boot: BootInfo, signal: AbortSignal): Promise<RunningTasksResponse> {
+  return request<RunningTasksResponse>(boot, API_BASE_PATH + "/runs", { signal })
+}
+
+export async function stopRunningTask(boot: BootInfo, threadId: string): Promise<{ aborted: number; unsettled: number }> {
+  const response = await fetch(`${boot.url}${API_BASE_PATH}/threads/${encodeURIComponent(threadId)}/stop`, {
+    method: "POST", headers: { Authorization: `Bearer ${boot.token}` }, signal: AbortSignal.timeout(15_000),
+  })
+  const body = await response.json()
+  if (!response.ok) throw new Error(body.error ?? `停止失败：HTTP ${response.status}`)
+  return body
+}
 
 /**
  * Reads the stored conversations from the harness, not from CopilotKit.

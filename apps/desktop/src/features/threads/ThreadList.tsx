@@ -8,6 +8,7 @@ import { Disclosure } from "../shell/Disclosure"
 import { CommandMenu } from "../shell/CommandMenu"
 import { useWorkspaceCommands } from "../shell/commands"
 import type { BootInfo } from "../../lib/boot"
+import type { SettingsState } from "../../lib/useSettings"
 
 type State =
   | { kind: "loading" }
@@ -41,7 +42,7 @@ type State =
  * belongs next to the thing it is about, and 取消 one click away from the click
  * that opened it.
  */
-export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; runNonce: number; onNavigate?: () => void }) {
+export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavigate }: { boot: BootInfo; runNonce: number; currentWorkspace?: string; settings: SettingsState; onNavigate?: () => void }) {
   const chat = useCopilotChatConfiguration()
   const commands = useWorkspaceCommands()
   const [menu, setMenu] = useState<{ thread: ThreadSummary; x: number; y: number } | null>(null)
@@ -67,6 +68,7 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
 
     fetchThreads(boot, controller.signal).then(
       (list) => {
+        if (controller.signal.aborted) return
         setState({ kind: "ready", threads: list.threads, durable: list.durable })
         setWorkspace(list.workspace ?? "")
       },
@@ -77,7 +79,16 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
     )
 
     return () => controller.abort()
-  }, [boot, reload, runNonce])
+  }, [boot, reload, runNonce, currentWorkspace])
+
+  async function openThread(thread: ThreadSummary) {
+    if (settings.busy) return
+    if (settings.supported && thread.workspace && thread.workspace !== currentWorkspace) {
+      if (!await settings.save({ workspace: thread.workspace })) return
+    }
+    chat?.setActiveThreadId(thread.threadId)
+    onNavigate?.()
+  }
 
   const threads = state.kind === "ready" ? state.threads : []
   const groups = groupByWorkspace(threads, workspace)
@@ -237,7 +248,8 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
                             type="button"
                             className={thread.threadId === chat?.threadId ? "thread-row thread-active" : "thread-row"}
                             aria-current={thread.threadId === chat?.threadId ? "page" : undefined}
-                            onClick={() => { chat?.setActiveThreadId(thread.threadId); onNavigate?.() }}
+                            disabled={settings.busy}
+                            onClick={() => void openThread(thread)}
                             title={thread.threadId}
                             data-thread-id={thread.threadId}
                             onContextMenu={event => { event.preventDefault(); event.stopPropagation(); event.currentTarget.focus(); setMenu({ thread, x: event.clientX, y: event.clientY }) }}
@@ -272,7 +284,7 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
       </div>
     </Disclosure>
     {menu ? <CommandMenu position={{ x: menu.x, y: menu.y }} onClose={closeMenu} onExecute={id => {
-      if (id === "open-thread") { chat?.setActiveThreadId(menu.thread.threadId); onNavigate?.() }
+      if (id === "open-thread") void openThread(menu.thread)
       else if (id === "delete-thread") askDelete(menu.thread.threadId)
       else commands?.execute(id)
     }} commands={[

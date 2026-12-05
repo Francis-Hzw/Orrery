@@ -33,6 +33,12 @@ export class LiveRuns {
   }
 
   total(): number { return [...this.byThread.values()].reduce((sum, runs) => sum + runs.size, 0) }
+  snapshot(): { threadId: string; startedAt: string; runs: number; stopping: boolean }[] {
+    return [...this.byThread].map(([threadId, entries]) => {
+      const runs = [...entries]
+      return { threadId, startedAt: runs[0]!.startedAt, runs: runs.length, stopping: runs.some(run => run.controller.signal.aborted) }
+    })
+  }
   async abortAll(): Promise<number> {
     const stopped = await Promise.all([...this.byThread.keys()].map(thread => this.abortThread(thread)))
     return stopped.reduce((n, row) => n + row.unsettled, 0)
@@ -67,6 +73,7 @@ export class LiveRuns {
 
 /** One registered run. Created by `LiveRuns.begin`, ended by its owner. */
 export class LiveRun {
+  readonly startedAt = new Date().toISOString()
   readonly settled: Promise<void>
   private settle!: () => void
   private ended = false

@@ -9,12 +9,12 @@ import { reviewRenderer } from "../team/ReviewRow"
 import type { BootInfo } from "../../lib/boot"
 
 /** Keep the transport and message renderers independent of workspace layout. */
-export function ChatShell({ boot }: { boot: BootInfo }) {
+export function ChatShell({ boot, onBootChanged }: { boot: BootInfo; onBootChanged: (boot: BootInfo) => void }) {
   return (
     <CopilotKit runtimeUrl={boot.url + COPILOT_BASE_PATH} headers={{ Authorization: "Bearer " + boot.token }}
       agent="lead" renderActivityMessages={[moaBranchRenderer, agentTaskRenderer, reviewRenderer]}
       renderToolCalls={[toolRowRenderer]} showDevConsole={false}>
-      <WorkspaceShell boot={boot} />
+      <WorkspaceShell boot={boot} onBootChanged={onBootChanged} />
     </CopilotKit>
   )
 }

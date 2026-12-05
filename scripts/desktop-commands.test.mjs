@@ -11,6 +11,7 @@ test('task shortcuts and panel toggles follow one command mapping', () => {
  assert.equal(commandForKey(key('N', { shiftKey: true })), 'new')
  assert.equal(commandForKey(key('F', { shiftKey: true })), 'search')
  assert.equal(commandForKey(key('P', { shiftKey: true })), 'commands')
+ assert.equal(commandForKey(key('J', { shiftKey: true })), 'running-tasks')
  assert.equal(commandForKey(key('b')), 'navigation')
  assert.equal(commandForKey(key('B', { shiftKey: true })), 'inspector')
  assert.equal(commandForKey(key(',')), 'settings')

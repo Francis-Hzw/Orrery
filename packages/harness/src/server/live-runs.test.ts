@@ -4,6 +4,22 @@ import { LiveRuns } from "./live-runs"
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5))
 
 describe("LiveRuns", () => {
+  it("lists every active thread and retains stopping runs until actual completion", async () => {
+    const runs = new LiveRuns()
+    const first = runs.begin("A", new AbortController())
+    const second = runs.begin("B", new AbortController())
+    runs.begin("A", new AbortController()).end()
+    expect(runs.snapshot()).toEqual([
+      { threadId: "A", startedAt: first.startedAt, runs: 1, stopping: false },
+      { threadId: "B", startedAt: second.startedAt, runs: 1, stopping: false },
+    ])
+    expect(await runs.abortThread("A", 1)).toEqual({ aborted: 1, unsettled: 1 })
+    expect(runs.snapshot()[0]?.stopping).toBe(true)
+    expect(second.controller.signal.aborted).toBe(false)
+    first.end()
+    expect(runs.snapshot().map(task => task.threadId)).toEqual(["B"])
+    second.end()
+  })
   it("tracks a run until it ends, and drops the thread entirely", () => {
     const runs = new LiveRuns()
     const first = runs.begin("t", new AbortController())

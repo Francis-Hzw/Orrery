@@ -38,5 +38,5 @@ export default function App() {
     </div>
   </div>
 
-  return <ChatShell boot={boot} />
+  return <ChatShell key={boot.url + boot.token} boot={boot} onBootChanged={setBoot} />
 }

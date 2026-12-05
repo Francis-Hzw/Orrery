@@ -13,6 +13,7 @@ export interface WorkspaceCommand {
 }
 
 interface CommandState {
+  workspaceBusy?: boolean
   commands: WorkspaceCommand[]
   execute: (id: string) => void
   setRunState: (running: boolean, stop?: () => void) => void
@@ -29,6 +30,6 @@ export function commandForKey(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "me
   const key = event.key.toLowerCase()
   if (event.altKey && !event.shiftKey) return ({ "1": "dashboard", "2": "changes", "3": "timeline", "4": "team" } as Record<string, string>)[key]
   if (event.altKey) return
-  if (event.shiftKey) return ({ n: "new", f: "search", p: "commands", b: "inspector", ".": "stop", ">": "stop" } as Record<string, string>)[key]
+  if (event.shiftKey) return ({ n: "new", f: "search", p: "commands", b: "inspector", j: "running-tasks", ".": "stop", ">": "stop" } as Record<string, string>)[key]
   return ({ b: "navigation", ",": "settings", l: "compose" } as Record<string, string>)[key]
 }

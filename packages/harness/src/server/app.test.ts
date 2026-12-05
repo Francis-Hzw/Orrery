@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -61,6 +61,31 @@ function runBody(text: string): string {
 }
 
 const app = createApp(config())
+
+describe("workspace API", () => {
+  it("switches the running service without changing health or accepting invalid/unauthenticated requests", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "orrery-workspace-api-")))
+    const a = join(root, "A"), b = join(root, "B")
+    mkdirSync(a); mkdirSync(b)
+    const service = createApp(config({ dataDir: join(root, "data"), workspaceRoots: [a] }))
+    const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }
+    const select = (workspace: unknown, authenticated = true) => service.request("/api/workspace", { method: "POST", headers: authenticated ? headers : { "content-type": "application/json" }, body: JSON.stringify({ workspace }) })
+    const current = async () => (await (await service.request("/api/threads", { headers })).json() as { workspace: string }).workspace
+    try {
+      const health = await (await service.request("/health")).json()
+      expect((await select(b, false)).status).toBe(401)
+      expect(await current()).toBe(a)
+      expect((await select(b)).status).toBe(200)
+      expect(await current()).toBe(b)
+      for (const invalid of [null, "", "relative", join(root, "absent")]) expect((await select(invalid)).status).toBe(400)
+      expect(await current()).toBe(b)
+      await service.request("/api/maintenance", { method: "POST", headers, body: JSON.stringify({ enabled: true }) })
+      expect((await select(a)).status).toBe(409)
+      expect(await current()).toBe(b)
+      expect(await (await service.request("/health")).json()).toEqual(health)
+    } finally { await service.dispose(); rmSync(root, { recursive: true, force: true }) }
+  })
+})
 
 describe("search settings status", () => {
   it("requires authentication", async () => {

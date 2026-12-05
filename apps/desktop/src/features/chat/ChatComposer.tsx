@@ -10,7 +10,9 @@ export function ChatComposer(props: CopilotChatInputProps) {
   const value = props.value ?? ""
   const running = props.isRunning ?? false
   const { draft, consumed } = useComposerDraft()
-  const setRunState = useWorkspaceCommands()?.setRunState
+  const commands = useWorkspaceCommands()
+  const setRunState = commands?.setRunState
+  const workspaceBusy = commands?.workspaceBusy ?? false
   const stop = useRef(props.onStop)
   stop.current = props.onStop
   useEffect(() => { setRunState?.(running, () => stop.current?.()); return () => setRunState?.(false) }, [running, setRunState])
@@ -28,7 +30,7 @@ export function ChatComposer(props: CopilotChatInputProps) {
   }, [value])
   const submit = () => {
     const text = value.trim()
-    if (!running && text.length > 0) props.onSubmitMessage?.(text)
+    if (!running && !workspaceBusy && text.length > 0) props.onSubmitMessage?.(text)
   }
   return (
     <div className="composer-wrap">
@@ -46,7 +48,7 @@ export function ChatComposer(props: CopilotChatInputProps) {
           }} />
         <div className="composer-toolbar"><span className="composer-context">{running ? "正在处理 · Ctrl+Shift+. 停止" : "Enter 发送 · Shift+Enter 换行"}</span>
           {running ? <button type="button" className="chat-stop" aria-label="停止生成" title="停止生成" onClick={() => props.onStop?.()}><Square size={12} fill="currentColor" strokeWidth={0} /></button>
-            : <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={value.trim().length === 0} onClick={submit}><ArrowUp size={19} strokeWidth={2} /></button>}
+            : <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={workspaceBusy || value.trim().length === 0} onClick={submit}><ArrowUp size={19} strokeWidth={2} /></button>}
         </div>
       </div>
       <p className="composer-hint" id="composer-hint"><span>仅在发送后执行任务</span><span>请核对重要结果</span></p>

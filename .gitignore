@@ -26,3 +26,7 @@ Thumbs.db
 
 # Local NVIDIA driver diagnostics created while running the desktop WebView.
 /NVIDIA Corporation/
+
+# Local UI prototypes; keep on disk without publishing.
+/UI.html
+/newchat_and_chat.html

@@ -5,6 +5,7 @@ mod process_tree;
 mod settings;
 mod secrets;
 mod startup;
+mod window_layout;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -236,10 +237,18 @@ fn setup_app(app: &mut tauri::App, data: &Path, smoke: bool) -> Result<(), Strin
     app.manage(AppData(data.to_path_buf()));
     app.manage(Mutex::new(info));
     app.manage(supervisor);
+    let monitor = app.cursor_position().ok()
+        .and_then(|point| app.monitor_from_point(point.x, point.y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (width, height, min_width, min_height) = monitor.as_ref().map(|monitor| {
+        let area = monitor.work_area();
+        window_layout::initial_size(area.size.width as f64 / monitor.scale_factor(), area.size.height as f64 / monitor.scale_factor())
+    }).unwrap_or((1280.0, 800.0, 720.0, 480.0));
     let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Orrery")
-        .inner_size(1280.0, 840.0)
-        .min_inner_size(900.0, 600.0);
+        .inner_size(width, height)
+        .min_inner_size(min_width, min_height)
+        .visible(false);
     #[cfg(windows)]
     {
         // The web header owns dragging and caption buttons on Windows.
@@ -255,9 +264,21 @@ fn setup_app(app: &mut tauri::App, data: &Path, smoke: bool) -> Result<(), Strin
                 }
             });
     }
-    window.build().map_err(|error| {
+    let window = window.build().map_err(|error| {
         format!("无法创建主窗口。请尝试修复 WebView2 Runtime。详细原因：{error}")
     })?;
+    if let Some(monitor) = monitor {
+        let area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        // Absolute desktop coordinates must stay physical on mixed-DPI monitors.
+        window.set_position(tauri::PhysicalPosition::new(
+            area.position.x + ((area.size.width as f64 - width * scale) / 2.0).round() as i32,
+            area.position.y + ((area.size.height as f64 - height * scale) / 2.0).round() as i32,
+        )).map_err(|error| format!("无法放置主窗口：{error}"))?;
+        window.set_size(tauri::LogicalSize::new(width, height))
+            .map_err(|error| format!("无法设置主窗口大小：{error}"))?;
+    }
+    window.show().map_err(|error| format!("无法显示主窗口：{error}"))?;
     if smoke {
         let ready = serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "url": url, "windowCreated": true, "webview2": runtime});
         std::fs::write(data.join("smoke-ready.json"), ready.to_string())

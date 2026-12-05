@@ -20,7 +20,7 @@ export function SettingsDialog({ boot, settings, section, onChange, onClose }: {
         <div><p className="section-eyebrow">Orrery</p><h2>工作台设置</h2></div>
         <button type="button" className="icon-button" aria-label="关闭设置" data-dialog-close onClick={close}><X size={18} /></button>
       </header>
-      <Tabs label="设置分类" value={section} onChange={onChange} options={[
+      <Tabs label="设置分类" orientation="vertical" value={section} onChange={onChange} options={[
         { id: "workspace", label: "工作区", icon: <FolderOpen size={15} /> },
         { id: "model", label: "模型", icon: <Settings2 size={15} /> },
         { id: "search", label: "联网搜索", icon: <Search size={15} /> },

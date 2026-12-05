@@ -18,12 +18,11 @@ import { createPortal } from "react-dom"
  * modal people learn to distrust.
  *
  * Focus goes in when the window appears and returns to the control that opened
- * it when it leaves. `inert` on the root does the rest: Tab cannot walk out of
- * the dialog, so no hand-rolled focus trap is needed - and no trap that drifts
- * out of sync with what the dialog actually contains.
+ * it when it leaves. `inert` excludes the workspace; Tab explicitly wraps
+ * across the currently visible controls so focus cannot escape to WebView chrome.
  */
-export function Dialog({ label, onClose, children, className = "", placement = "center" }: {
-  label: string; onClose: () => void; children: React.ReactNode; className?: string; placement?: "center" | "left" | "right"
+export function Dialog({ label, onClose, children, className = "", placement = "center", initialFocus }: {
+  label: string; onClose: () => void; children: React.ReactNode; className?: string; placement?: "center" | "left" | "right"; initialFocus?: string
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const [ready, setReady] = useState(false)
@@ -43,7 +42,16 @@ export function Dialog({ label, onClose, children, className = "", placement = "
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return
       if (event.key === "Escape") { event.preventDefault(); requestClose() }
+      if (event.key === "Tab") {
+        const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])') ?? [])
+          .filter(item => item.tabIndex >= 0 && item.getClientRects().length > 0 && !item.closest('[hidden], [inert]'))
+        const first = items[0], last = items[items.length - 1]
+        if (!first) { event.preventDefault(); ref.current?.focus(); return }
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { event.preventDefault(); last?.focus() }
+        else if (!event.shiftKey && (document.activeElement === last || document.activeElement === ref.current)) { event.preventDefault(); first.focus() }
+      }
     }
 
     const onPointerDown = (event: PointerEvent): void => {
@@ -74,13 +82,15 @@ export function Dialog({ label, onClose, children, className = "", placement = "
     return () => {
       document.getElementById("root")?.removeAttribute("inert")
 
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
+      if (document.hasFocus() && previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
     }
   }, [])
 
   useEffect(() => {
-    if (ready) ref.current?.focus()
-  }, [ready])
+    // Setting the old subtree inert can temporarily clear WebView focus. DOM
+    // focus initializes the modal without activating or raising its native window.
+    if (ready) (initialFocus ? ref.current?.querySelector<HTMLElement>(initialFocus) ?? ref.current : ref.current)?.focus({ preventScroll: true })
+  }, [ready, initialFocus])
 
   return createPortal(
     <div className={"backdrop backdrop-" + placement} data-backdrop="true" data-closing={closing}

@@ -7,7 +7,7 @@ import { inTauri } from "../../lib/boot"
 export function AppHeader({ children }: { children?: ReactNode }) {
   const desktop = inTauri() && navigator.userAgent.includes("Windows")
   return <header className="app-header" data-desktop={desktop} data-tauri-drag-region={desktop ? "deep" : undefined}>
-    <div className="brand"><Orbit size={24} strokeWidth={1.4} aria-hidden="true" /><span className="app-title">Orrery</span><span className="brand-caption">智能体工作台</span></div>
+    <div className="brand"><Orbit size={18} strokeWidth={1.4} aria-hidden="true" /><span className="app-title">Orrery</span></div>
     {children}
     {desktop ? <WindowControls /> : null}
   </header>

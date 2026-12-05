@@ -4,18 +4,19 @@ import type { ReactNode } from "react"
 export interface TabOption<T extends string> { id: T; label: string; icon?: ReactNode }
 
 /** Automatic activation with roving focus; the selected panel stays mounted. */
-export function Tabs<T extends string>({ label, options, value, onChange, children }: {
+export function Tabs<T extends string>({ label, options, value, onChange, children, orientation = "horizontal" }: {
   label: string
   options: TabOption<T>[]
   value: T
   onChange: (value: T) => void
   children: (id: T) => ReactNode
+  orientation?: "horizontal" | "vertical"
 }) {
   const id = useId()
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   return (
-    <div className="tab-layout">
-      <div className="panel-tabs" role="tablist" aria-label={label}>
+    <div className={"tab-layout tab-layout-" + orientation}>
+      <div className="panel-tabs" role="tablist" aria-label={label} aria-orientation={orientation}>
         {options.map((option, index) => (
           <button key={option.id} ref={(node) => { buttons.current[index] = node }} type="button" role="tab"
             id={id + "-tab-" + option.id} aria-controls={id + "-panel-" + option.id}
@@ -23,8 +24,8 @@ export function Tabs<T extends string>({ label, options, value, onChange, childr
             onClick={() => onChange(option.id)}
             onKeyDown={(event) => {
               let next: number
-              if (event.key === "ArrowRight") next = (index + 1) % options.length
-              else if (event.key === "ArrowLeft") next = (index + options.length - 1) % options.length
+              if (event.key === (orientation === "vertical" ? "ArrowDown" : "ArrowRight")) next = (index + 1) % options.length
+              else if (event.key === (orientation === "vertical" ? "ArrowUp" : "ArrowLeft")) next = (index + options.length - 1) % options.length
               else if (event.key === "Home") next = 0
               else if (event.key === "End") next = options.length - 1
               else return

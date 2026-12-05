@@ -1,10 +1,12 @@
-import { useEffect, useId, useState } from "react"
+import { useCallback, useEffect, useId, useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import { ChevronRight, Search, X } from "lucide-react"
 import type { ThreadSummary } from "@orrery/shared"
 import { deleteThread, fetchThreads } from "../../lib/threads"
 import { when } from "../../lib/format"
 import { Disclosure } from "../shell/Disclosure"
+import { CommandMenu } from "../shell/CommandMenu"
+import { useWorkspaceCommands } from "../shell/commands"
 import type { BootInfo } from "../../lib/boot"
 
 type State =
@@ -41,6 +43,9 @@ type State =
  */
 export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; runNonce: number; onNavigate?: () => void }) {
   const chat = useCopilotChatConfiguration()
+  const commands = useWorkspaceCommands()
+  const [menu, setMenu] = useState<{ thread: ThreadSummary; x: number; y: number } | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
   const [state, setState] = useState<State>({ kind: "loading" })
   const [workspace, setWorkspace] = useState("")
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -126,14 +131,27 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
     }
   }
 
-  return (
+  const askDelete = (threadId: string) => {
+    setConfirming(threadId)
+    window.setTimeout(() => document.querySelector<HTMLButtonElement>('.thread-confirm button')?.focus({ preventScroll: true }), 0)
+  }
+
+  return (<>
     <Disclosure
       title="会话记录"
       count={threads.length > 0 ? threads.length : null}
       onRefresh={() => setReload((value) => value + 1)}
       open
     >
-      <div className="thread-list">
+      <div className="thread-list" onKeyDown={event => {
+        if (!(event.target instanceof HTMLElement) || !event.target.matches(".thread-row, .workspace-row")) return
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return
+        event.preventDefault()
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".workspace-row, .thread-row")).filter(item => item.getClientRects().length > 0)
+        const index = items.indexOf(event.target as HTMLButtonElement)
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : Math.max(0, Math.min(items.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))
+        items[next]?.focus()
+      }}>
         <div className="thread-search"><Search size={14} aria-hidden="true" />
           <input type="search" aria-label="搜索会话" placeholder="搜索会话或工作区" value={query} onChange={(event) => { setQuery(event.target.value); setSearchCollapsed(new Set()) }} />
           {query ? <button type="button" className="search-clear" aria-label="清空会话搜索" onClick={() => { setQuery(""); setSearchCollapsed(new Set()) }}><X size={13} /></button> : null}
@@ -207,7 +225,7 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
                               type="button"
                               className="btn"
                               disabled={pending !== null}
-                              onClick={() => setConfirming(null)}
+                              onClick={() => { setConfirming(null); window.setTimeout(() => Array.from(document.querySelectorAll<HTMLButtonElement>('.thread-row')).find(item => item.dataset.threadId === thread.threadId)?.focus({ preventScroll: true }), 0) }}
                             >
                               取消
                             </button>
@@ -221,6 +239,12 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
                             aria-current={thread.threadId === chat?.threadId ? "page" : undefined}
                             onClick={() => { chat?.setActiveThreadId(thread.threadId); onNavigate?.() }}
                             title={thread.threadId}
+                            data-thread-id={thread.threadId}
+                            onContextMenu={event => { event.preventDefault(); event.stopPropagation(); event.currentTarget.focus(); setMenu({ thread, x: event.clientX, y: event.clientY }) }}
+                            onKeyDown={event => {
+                              if (event.key === "Delete" && pending === null) { event.preventDefault(); event.stopPropagation(); askDelete(thread.threadId) }
+                              if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setMenu({ thread, x: rect.left + 12, y: rect.bottom }) }
+                            }}
                           >
                             <span className="thread-title">{thread.title || "（无标题）"}</span>
                             <span className="thread-meta">
@@ -231,8 +255,8 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
                             type="button"
                             className="thread-kill"
                             aria-label={`删除会话：${thread.title || thread.threadId}`}
-                            title="删除这个会话"
-                            onClick={() => setConfirming(thread.threadId)}
+                            title="删除这个会话 (Delete)"
+                            onClick={() => askDelete(thread.threadId)}
                           >
                             <X size={14} aria-hidden="true" />
                           </button>
@@ -247,7 +271,16 @@ export function ThreadList({ boot, runNonce, onNavigate }: { boot: BootInfo; run
         })}
       </div>
     </Disclosure>
-  )
+    {menu ? <CommandMenu position={{ x: menu.x, y: menu.y }} onClose={closeMenu} onExecute={id => {
+      if (id === "open-thread") { chat?.setActiveThreadId(menu.thread.threadId); onNavigate?.() }
+      else if (id === "delete-thread") askDelete(menu.thread.threadId)
+      else commands?.execute(id)
+    }} commands={[
+      { id: "open-thread", label: "打开会话", group: "会话", shortcut: "Enter", run: () => {} },
+      { id: "delete-thread", label: "删除会话…", group: "会话", shortcut: "Delete", disabled: pending !== null, run: () => {} },
+      ...(commands?.commands.filter(command => ["new", "search"].includes(command.id)) ?? []),
+    ]} /> : null}
+  </>)
 }
 
 /** One workspace's conversations, in the order the harness reported them. */

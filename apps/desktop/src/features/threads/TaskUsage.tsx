@@ -7,9 +7,10 @@ export function TaskUsage({ boot, threadId, runNonce }: { boot: BootInfo; thread
   const [failure, setFailure] = useState("")
   useEffect(() => {
     const controller = new AbortController()
-    const read = () => void api<{ tasks: Task[] }>(boot, "/threads/" + encodeURIComponent(threadId) + "/tasks", undefined, controller.signal).then(data => { if (!controller.signal.aborted) { setTasks(data.tasks); setFailure("") } }, () => { if (!controller.signal.aborted) setFailure("任务额度暂不可用") })
+    const read = () => { if (document.visibilityState === "hidden") return; void api<{ tasks: Task[] }>(boot, "/threads/" + encodeURIComponent(threadId) + "/tasks", undefined, controller.signal).then(data => { if (!controller.signal.aborted) { setTasks(data.tasks); setFailure("") } }, () => { if (!controller.signal.aborted) setFailure("任务额度暂不可用") }) }
     read(); const timer = setInterval(read, 5000)
-    return () => { controller.abort(); clearInterval(timer) }
+    document.addEventListener("visibilitychange", read)
+    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", read) }
   }, [boot, threadId, runNonce])
   const task = tasks[0]
   return <section className="task-usage" aria-label="当前任务额度"><h3>任务额度</h3>

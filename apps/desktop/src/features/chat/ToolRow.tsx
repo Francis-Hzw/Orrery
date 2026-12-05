@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { ToolCallStatus } from "@copilotkit/react-core/v2"
 import type { ReactToolCallRenderer } from "@copilotkit/react-core/v2"
 
@@ -43,6 +44,7 @@ function ToolRow({
   status: ToolCallStatus
   result?: string
 }) {
+  useLocale()
   const marker = status === ToolCallStatus.Complete ? markerOf(result ?? "") : null
   const running = status !== ToolCallStatus.Complete
   const full = argsText(args)
@@ -57,7 +59,7 @@ function ToolRow({
           {clamp(full, 90)}
         </span>
       ) : null}
-      <span className="tool-state">{running ? (status === ToolCallStatus.InProgress ? "接收参数中" : "执行中") : (marker ?? "完成")}</span>
+      <span className="tool-state">{running ? (status === ToolCallStatus.InProgress ? t("接收参数中") : t("执行中")) : (marker ?? t("完成"))}</span>
       {marker ? (
         <span className="tool-reason" title={reason}>
           {clamp(reason, 120)}

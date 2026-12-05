@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useEffect, useState } from "react"
 import { X } from "lucide-react"
 import type { ProviderProtocol, ProviderSummary } from "@orrery/shared"
@@ -6,7 +7,7 @@ import type { SettingsState } from "../../lib/useSettings"
 import { WorkspacePicker } from "./WorkspacePicker"
 
 /** Which of the two editable sections is open. */
-export type SettingsSection = "workspace" | "model" | "team" | "search" | "runtime" | "data"
+export type SettingsSection = "workspace" | "model" | "team" | "search" | "runtime" | "data" | "appearance"
 
 /**
  * What each wire dialect is called in the form, naming the request path it
@@ -40,10 +41,11 @@ const PROTOCOL_LABELS: Record<string, string> = {
 
 /** The rail's read-only half: what is in effect right now. */
 export function SettingsSummaries({ settings }: { settings: SettingsState }) {
+  useLocale()
   if (!settings.supported) {
     return (
       <section className="panel">
-        <p className="note">开发模式：配置来自仓库 .env，只读。</p>
+        <p className="note">{t("开发模式：配置来自仓库 .env，只读。")}</p>
       </section>
     )
   }
@@ -51,7 +53,7 @@ export function SettingsSummaries({ settings }: { settings: SettingsState }) {
   if (settings.loading || !settings.view || !settings.providers) {
     return (
       <section className="panel">
-        <p className="empty">正在读取…</p>
+        <p className="empty">{t("正在读取…")}</p>
       </section>
     )
   }
@@ -63,10 +65,10 @@ export function SettingsSummaries({ settings }: { settings: SettingsState }) {
     <>
       <section className="panel">
         <div className="panel-head">
-          <span className="panel-title">工作区</span>
+          <span className="panel-title">{t("工作区")}</span>
         </div>
         <dl className="kv">
-          <dt>目录</dt>
+          <dt>{t("目录")}</dt>
           <dd className="kv-path" title={view.workspace}>
             {view.workspace}
           </dd>
@@ -75,27 +77,27 @@ export function SettingsSummaries({ settings }: { settings: SettingsState }) {
 
       <section className="panel">
         <div className="panel-head">
-          <span className="panel-title">设置</span>
+          <span className="panel-title">{t("设置")}</span>
         </div>
         <dl className="kv">
-          <dt>供应商</dt>
-          <dd className={active ? undefined : "is-warn"}>{active ? active.label : `${providers.active}（未注册）`}</dd>
-          <dt>模型</dt>
-          <dd>{providers.model === "" ? "未填" : providers.model}</dd>
+          <dt>{t("供应商")}</dt>
+          <dd className={active ? undefined : "is-warn"}>{active ? active.label : t("{0}（未注册）", providers.active)}</dd>
+          <dt>{t("模型")}</dt>
+          <dd>{providers.model === "" ? t("未填") : providers.model}</dd>
           {providers.protocol !== null ? (
             <>
-              <dt>协议</dt>
+              <dt>{t("协议")}</dt>
               <dd className={isKnownProtocol(active, providers.protocol) ? undefined : "is-warn"}>
                 {providers.protocol}
-                {isKnownProtocol(active, providers.protocol) ? "" : "（不认识）"}
+                {isKnownProtocol(active, providers.protocol) ? "" : t("（不认识）")}
               </dd>
             </>
           ) : null}
-          <dt>工具调用</dt>
-          <dd>{providers.toolCallingDeclared ? "已声明" : "未声明"}</dd>
+          <dt>{t("工具调用")}</dt>
+          <dd>{providers.toolCallingDeclared ? t("已声明") : t("未声明")}</dd>
         </dl>
         {active && !view.envKeys.includes(active.keyEnv) ? (
-          <p className="warn">该供应商还没有 key。</p>
+          <p className="warn">{t("该供应商还没有 key。")}</p>
         ) : null}
       </section>
     </>
@@ -110,15 +112,16 @@ export function SettingsForm({
 }: {
   settings: SettingsState
   /** The team editor lives in its own component and needs the boot info. */
-  section: Exclude<SettingsSection, "team" | "search" | "runtime" | "data">
+  section: "workspace" | "model"
   onClose: () => void
 }) {
+  useLocale()
   const { view, providers } = settings
 
   if (view === null || providers === null) {
     return (
       <div className="dialog-body">
-        <p className="empty">正在读取…</p>
+        <p className="empty">{t("正在读取…")}</p>
       </div>
     )
   }
@@ -169,6 +172,7 @@ function WorkspaceForm({
   onSave: (workspace: string) => Promise<void>
   onClose: () => void
 }) {
+  useLocale()
   const [path, setPath] = useState(current)
   useEffect(() => setPath(current), [current])
 
@@ -179,22 +183,19 @@ function WorkspaceForm({
 
   return (
     <>
-      <DialogHead title="选择工作区" onClose={onClose} />
+      <DialogHead title={t("选择工作区")} onClose={onClose} />
 
       <div className="dialog-body">
         <WorkspacePicker settings={settings} />
-        <p className="note">切换立即生效，并打开新任务。历史会话仍在原工作区执行。</p>
-        <div className="workspace-saved-list" aria-label="已保存的工作区">
+        <p className="note">{t("切换立即生效；已有会话仍使用原工作区。")}</p>
+        <div className="workspace-saved-list" aria-label={t("已保存的工作区")}>
           {settings.view?.workspaces.map(workspace => <div className="workspace-saved-row" key={workspace}>
-            <span title={workspace}>{workspace}{settings.view?.unavailableWorkspaces?.includes(workspace) ? "（失效）" : ""}</span>
-            <button type="button" className="btn" disabled={busy || workspace === current} title={workspace === current ? "请先切换到其他工作区" : "仅从列表移除，保留文件和历史会话"} onClick={() => void settings.removeWorkspace(workspace)}>从列表移除</button>
+            <span title={workspace}>{workspace}{settings.view?.unavailableWorkspaces?.includes(workspace) ? t("（失效）") : ""}</span>
+            <button type="button" className="btn" disabled={busy || workspace === current} title={workspace === current ? t("请先切换到其他工作区") : t("仅从列表移除，保留文件和历史会话")} onClick={() => void settings.removeWorkspace(workspace)}>{t("从列表移除")}</button>
           </div>)}
         </div>
-        <p className="note">移除仅清理列表；文件与历史会话保留。当前工作区需先切换后移除。</p>
         <div className="field">
-          <label className="field-label" htmlFor="workspace-path">
-            项目文件夹
-          </label>
+          <label className="field-label" htmlFor="workspace-path">{t("项目文件夹")}</label>
           <input
             id="workspace-path"
             className="field-input"
@@ -206,23 +207,19 @@ function WorkspaceForm({
         </div>
 
         <div className="actions">
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void choose()}>
-            选择文件夹
-          </button>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void choose()}>{t("选择文件夹")}</button>
           <button
             type="button"
             className="btn btn-primary"
             disabled={busy || !path.trim() || (path.trim() === current && !settings.workspaceBlocked && !settings.workspaceUnavailable)}
             onClick={() => void onSave(path.trim())}
           >
-            {busy ? "切换中…" : "添加并切换"}
+            {busy ? t("切换中…") : t("添加并切换")}
           </button>
           {/* 取消 stays as a labelled button even though × and Escape do the
               same thing: the draft is component state, so leaving is what
               discards it, and that should be written on a button. */}
-          <button type="button" className="btn" data-dialog-close onClick={onClose}>
-            取消
-          </button>
+          <button type="button" className="btn" data-dialog-close onClick={onClose}>{t("取消")}</button>
         </div>
 
         {failure ? <p className="warn">{failure}</p> : null}
@@ -254,6 +251,7 @@ function ModelForm({
   onSave: (patch: { envSet?: Record<string, string>; envClear?: string[] }) => Promise<void>
   onClose: () => void
 }) {
+  useLocale()
   const [provider, setProvider] = useState(providers.active)
   const [apiKey, setApiKey] = useState("")
   const [baseUrl, setBaseUrl] = useState("")
@@ -322,13 +320,11 @@ function ModelForm({
 
   return (
     <>
-      <DialogHead title="设置" onClose={onClose} />
+      <DialogHead title={t("设置")} onClose={onClose} />
 
       <div className="dialog-body">
         <div className="field">
-          <label className="field-label" htmlFor="provider">
-            供应商
-          </label>
+          <label className="field-label" htmlFor="provider">{t("供应商")}</label>
           <select
             id="provider"
             className="field-input"
@@ -341,10 +337,10 @@ function ModelForm({
             {providers.providers.map((entry) => (
               <option key={entry.id} value={entry.id}>
                 {entry.label}
-                {entry.defaultModel.length > 0 ? `（默认 ${entry.defaultModel}）` : "（模型 id 需自行填写）"}
+                {entry.defaultModel.length > 0 ? t("（默认 {0}）", entry.defaultModel) : t("（模型 id 需自行填写）")}
               </option>
             ))}
-            {!draft ? <option value={provider}>{`${provider}（未注册）`}</option> : null}
+            {!draft ? <option value={provider}>{t("{0}（未注册）", provider)}</option> : null}
           </select>
         </div>
 
@@ -360,18 +356,15 @@ function ModelForm({
                 type="password"
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
-                placeholder={keyStored ? "留空不修改" : "粘贴 key"}
+                placeholder={keyStored ? t("留空不修改") : t("粘贴 key")}
                 spellCheck={false}
                 autoComplete="off"
               />
-              <span className="field-env">{draft.keyEnv}</span>
             </div>
 
             {draft.protocolEnv && draft.protocols.length > 0 ? (
               <div className="field">
-                <label className="field-label" htmlFor="protocol">
-                  协议
-                </label>
+                <label className="field-label" htmlFor="protocol">{t("协议")}</label>
                 <select
                   id="protocol"
                   className="field-input"
@@ -380,18 +373,15 @@ function ModelForm({
                 >
                   {draft.protocols.map((entry) => (
                     <option key={entry} value={entry}>
-                      {PROTOCOL_LABELS[entry] ?? entry}
+                      {t(PROTOCOL_LABELS[entry] ?? entry)}
                     </option>
                   ))}
                   {declaredUnknown ? (
-                    <option value={providers.protocol as string}>{`${providers.protocol}（不认识）`}</option>
+                    <option value={providers.protocol as string}>{t("{0}（不认识）", providers.protocol ?? "")}</option>
                   ) : null}
                 </select>
-                <span className="field-env">{draft.protocolEnv}</span>
                 {protocolValue === "anthropic" ? (
-                  <p className="note">
-                    Anthropic 协议下接口地址写到服务的 Anthropic 前缀那一层，结尾不要带 <code>/v1</code>：客户端会自己补
-                    <code>/v1/messages</code>，带上了就是实测过的 404。
+                  <p className="note">{t("地址结尾请勿包含 ")}<code>/v1</code>{t(" 或 ")}<code>/v1/messages</code>{t("。")}
                   </p>
                 ) : null}
               </div>
@@ -400,7 +390,7 @@ function ModelForm({
             {draft.baseUrlEnv ? (
               <div className="field">
                 <label className="field-label" htmlFor="base-url">
-                  {draft.endpointRequired ? "接口地址（必填）" : "接口地址（可选）"}
+                  {draft.endpointRequired ? t("接口地址（必填）") : t("接口地址（可选）")}
                 </label>
                 <input
                   id="base-url"
@@ -408,23 +398,22 @@ function ModelForm({
                   type="text"
                   value={baseUrl}
                   onChange={(event) => setBaseUrl(event.target.value)}
-                  placeholder={draft.endpointRequired ? "https://api.example.com/…" : "留空不修改"}
+                  placeholder={draft.endpointRequired ? "https://api.example.com/…" : t("留空不修改")}
                   spellCheck={false}
                 />
-                <span className="field-env">{draft.baseUrlEnv}</span>
-                {draft.endpointRequired && !endpointStored ? (
-                  <p className="warn">这个地址还没有配置过。留空保存的话 harness 不会猜一个默认地址，它会拒绝启动并说明缺哪一项。</p>
+                {draft.endpointRequired && !endpointStored && !baseUrl.trim() ? (
+                  <p className="warn">{t("请填写接口地址。")}</p>
                 ) : null}
               </div>
             ) : null}
           </>
         ) : (
-          <p className="warn">该供应商未注册，无法写 key。</p>
+          <p className="warn">{t("该供应商未注册，无法写 key。")}</p>
         )}
 
         <div className="field">
           <label className="field-label" htmlFor="model-id">
-            {draft?.endpointRequired ? "模型 id（必填）" : "模型 id"}
+            {draft?.endpointRequired ? t("模型 id（必填）") : t("模型 id")}
           </label>
           <input
             id="model-id"
@@ -434,33 +423,28 @@ function ModelForm({
             onChange={(event) => setModel(event.target.value)}
             placeholder={
               draft && draft.defaultModel.length > 0
-                ? `默认 ${draft.defaultModel}`
+                ? t("默认 {0}", draft.defaultModel)
                 : draft?.endpointRequired
-                  ? "这个 endpoint 上的模型 id"
-                  : "模型 id"
+                  ? t("服务提供的模型 id")
+                  : t("模型 id")
             }
             spellCheck={false}
           />
-          <span className="field-env">ORRERY_MODEL</span>
           {draft?.endpointRequired && model.trim().length === 0 ? (
-            <p className="warn">这个供应商没有兜底的默认模型，空着保存 harness 会拒绝启动并说明原因。</p>
+            <p className="warn">{t("请填写模型 id。")}</p>
           ) : null}
         </div>
 
         <label className="check">
           <input type="checkbox" checked={toolCalling} onChange={(event) => setToolCalling(event.target.checked)} />
-          <span>该接口支持工具调用</span>
+          <span>{t("该接口支持工具调用")}</span>
         </label>
-
-        <p className="note">保存会重启 harness。</p>
 
         <div className="actions">
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? "保存并重启…" : "保存并重启"}
+            {busy ? t("保存并重启…") : t("保存并重启")}
           </button>
-          <button type="button" className="btn" data-dialog-close onClick={onClose}>
-            取消
-          </button>
+          <button type="button" className="btn" data-dialog-close onClick={onClose}>{t("取消")}</button>
         </div>
 
         {failure ? <p className="warn">{failure}</p> : null}
@@ -475,10 +459,11 @@ function ModelForm({
  * closed by finding its one small × is a modal the user learns to distrust.
  */
 function DialogHead({ title, onClose }: { title: string; onClose: () => void }) {
+  useLocale()
   return (
     <div className="dialog-head">
       <span className="dialog-title">{title}</span>
-      <button type="button" className="dialog-close" aria-label={`关闭${title}`} data-dialog-close onClick={onClose}>
+      <button type="button" className="dialog-close" aria-label={t("关闭{0}", title)} data-dialog-close onClick={onClose}>
         <X size={14} aria-hidden="true" />
       </button>
     </div>

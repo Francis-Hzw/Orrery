@@ -282,7 +282,6 @@ body {
 .navigation-bottom { padding: 10px 6px 0; border-top: 1px solid var(--line); }
 .navigation-bottom .nav-item { font-size: var(--text-meta); padding: 9px; border: 0; border-radius: var(--radius); color: var(--ink-muted); }
 .navigation-bottom .nav-item > svg:last-child { margin-left: auto; color: var(--ink-faint); }
-.navigation-footnote { color: var(--ink-faint); font-size: var(--text-hint); margin: 10px 10px 2px; }
 .section-eyebrow { display: block; margin: 0; font-size: var(--text-hint); font-weight: 400; color: var(--ink-faint); letter-spacing: .08em; }
 .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: color-mix(in srgb, var(--panel) 78%, var(--bg)); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .rail-right { gap: 12px; padding: 16px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
@@ -334,7 +333,6 @@ body {
 .chat-send:disabled { background: var(--line); color: var(--ink-faint); cursor: default; }
 .chat-stop { background: transparent; border-color: var(--danger); color: var(--danger); }
 .chat-stop:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); }
-.composer-hint { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin: 8px 2px 0; font-size: var(--text-hint); color: var(--ink-faint); }
 .conv-row { display: flex; width: 100%; }
 .conv-row-user { justify-content: flex-end; }
 .conv-row-assistant { justify-content: flex-start; }
@@ -351,7 +349,6 @@ body {
 .welcome-orbit { position: relative; width: 112px; height: 76px; display: grid; place-items: center; margin: 0 0 12px; color: var(--ink-muted); }
 .welcome-orbit > span { position: absolute; inset: 12px 0; border: 1px solid var(--line-strong); border-radius: 50%; transform: rotate(-25deg); }
 .welcome-orbit > i { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-muted); right: 5px; top: 20px; }
-.welcome-eyebrow { margin: 0; font-size: var(--text-hint); color: var(--ink-faint); letter-spacing: .18em; }
 .welcome-title { margin: 0; font-size: var(--text-display); font-weight: 700; letter-spacing: .1em; color: var(--ink); }
 .welcome-note { margin: 0; font-family: var(--script); font-size: var(--text-display-sub); font-weight: 400; line-height: 1.35; color: var(--ink-muted); }
 .task-starters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; max-width: 600px; gap: 10px; margin-top: 24px; }
@@ -845,14 +842,6 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   border-color: var(--accent);
-}
-
-/* The variable a value will be written into. Shown because it is the only way
-   to notice you are configuring the wrong vendor, and it is not a secret. */
-.field-env {
-  font-family: var(--mono);
-  font-size: var(--text-hint);
-  color: var(--ink-faint);
 }
 
 .check {
@@ -1658,7 +1647,6 @@ body {
   .task-starter > span { display: none; }
   .task-starter .starter-arrow { display: none; }
   .composer-wrap { padding: 10px 14px 12px; }
-  .composer-hint > span:last-child { display: none; }
 }
 @media (max-height: 700px) {
   .welcome { gap: 8px; padding-block: 16px; }

@@ -1,3 +1,4 @@
+import { t } from "./i18n"
 import { API_BASE_PATH } from "@orrery/shared"
 import type { BootInfo } from "./boot"
 export async function api<T>(boot: BootInfo, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -7,6 +8,6 @@ export async function api<T>(boot: BootInfo, path: string, body?: unknown, signa
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const result = await response.json()
-  if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : `请求失败：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : t("请求失败：HTTP {0}", response.status))
   return result as T
 }

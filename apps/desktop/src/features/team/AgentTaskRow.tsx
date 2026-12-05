@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import type { ReactActivityMessageRenderer } from "@copilotkit/react-core/v2"
 import { AGENT_TASK_ACTIVITY, agentTaskContentSchema, type AgentTaskContent } from "@orrery/shared"
 import { counted } from "../../lib/format"
@@ -12,14 +13,15 @@ import { counted } from "../../lib/format"
  * about to read, and silence would look exactly like agreement.
  */
 export function AgentTaskRow({ content }: { content: AgentTaskContent }): React.ReactElement {
+  useLocale()
   return (
     <div className={`agent-task agent-task-${content.status}`} role="status">
       <span className="agent-task-dot" aria-hidden="true" />
       <span className="agent-task-name">{content.label}</span>
       <span className="agent-task-state">
-        {content.status === "running" && `工作中 ${counted(content.chars)}`}
+        {content.status === "running" && t("工作中 {0}", counted(content.chars))}
         {content.status === "done" && counted(content.chars)}
-        {content.status === "failed" && `失败：${content.error ?? "未知原因"}`}
+        {content.status === "failed" && t("失败：{0}", content.error ?? t("未知原因"))}
       </span>
     </div>
   )

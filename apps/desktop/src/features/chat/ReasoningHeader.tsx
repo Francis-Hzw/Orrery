@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { ChevronRight } from "lucide-react"
 
 /**
@@ -29,6 +30,7 @@ export function ReasoningHeader({
   isStreaming?: boolean
   hasContent?: boolean
 }) {
+  useLocale()
   return (
     <button
       type="button"
@@ -40,7 +42,7 @@ export function ReasoningHeader({
       onClick={onClick}
     >
       {isStreaming ? <span className="dot dot-running" aria-hidden="true" /> : null}
-      <span className="reasoning-label">{isStreaming ? "思考中" : "思考过程"}</span>
+      <span className="reasoning-label">{isStreaming ? t("思考中") : t("思考过程")}</span>
       <span className="caret" aria-hidden="true">
         <ChevronRight size={12} />
       </span>

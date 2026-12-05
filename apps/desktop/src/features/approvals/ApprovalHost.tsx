@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useAgent, useInterrupt } from "@copilotkit/react-core/v2"
 import { useRef, type ReactNode } from "react"
 import type { ApprovalRequest } from "@orrery/shared"
@@ -13,15 +14,16 @@ import type { ApprovalRequest } from "@orrery/shared"
  * intention rather than a reflex.
  */
 export function ApprovalHost() {
+  useLocale()
   useInterrupt({
     render: ({ interrupt, resolve }) => {
       const request = interrupt?.metadata as unknown as ApprovalRequest | undefined
 
       return (
         <CurrentThreadApproval key={interrupt?.id}>
-          <div className="approval" role="alertdialog" aria-label="需要你的确认">
+          <div className="approval" role="alertdialog" aria-label={t("需要你的确认")}>
             <header className="approval-head">
-              <span className="approval-tool">{request?.toolName ?? interrupt?.reason ?? "工具调用"}</span>
+              <span className="approval-tool">{request?.toolName ?? interrupt?.reason ?? t("工具调用")}</span>
               <span className={`approval-level approval-level-${request?.level ?? "unknown"}`}>
                 {request?.level ?? "unknown"}
               </span>
@@ -33,10 +35,10 @@ export function ApprovalHost() {
               no team config in hand and inventing a display name from `terra` is how a UI
               starts disagreeing with the settings window.
             */}
-            {request?.agent ? <p className="approval-agent">来自专家：{request.agent}</p> : null}
+            {request?.agent ? <p className="approval-agent">{t("来自专家：")}{request.agent}</p> : null}
 
-            <p className="approval-effect">{request?.summary ?? interrupt?.message ?? "（未描述影响）"}</p>
-            <p className="approval-reason">{request?.reason ?? "需要人工确认"}</p>
+            <p className="approval-effect">{request?.summary ?? interrupt?.message ?? t("（未描述影响）")}</p>
+            <p className="approval-reason">{request?.reason ?? t("需要人工确认")}</p>
 
             {request?.preview ? (
               <pre className="approval-diff">
@@ -61,12 +63,8 @@ export function ApprovalHost() {
               <button
                 className="btn"
                 onClick={() => void resolve({ outcome: "deny", note: "denied in the app" }, interrupt?.id)}
-              >
-                拒绝
-              </button>
-              <button className="btn btn-primary" onClick={() => void resolve({ outcome: "allow" }, interrupt?.id)}>
-                允许这一次
-              </button>
+              >{t("拒绝")}</button>
+              <button className="btn btn-primary" onClick={() => void resolve({ outcome: "allow" }, interrupt?.id)}>{t("允许这一次")}</button>
             </footer>
           </div>
         </CurrentThreadApproval>
@@ -79,6 +77,7 @@ export function ApprovalHost() {
 
 /** CopilotKit can retain an interrupt element after switching conversations. */
 function CurrentThreadApproval({ children }: { children: ReactNode }) {
+  useLocale()
   const { agent } = useAgent({ agentId: "lead" })
   const owner = useRef(agent.threadId)
   // Expert tool calls live in the expert's checkpoint, so a lead-message lookup

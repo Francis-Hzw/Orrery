@@ -1,3 +1,4 @@
+import { t } from "./i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ProviderListResponse } from "@orrery/shared"
 import { canConfigure, fetchProviders, getSettings, removeWorkspace, saveSettings, selectWorkspace, type SettingsView } from "./settings"
@@ -114,7 +115,7 @@ export function useSettings(boot: BootInfo, onWorkspaceChanged?: () => void, onB
         select: path => selectWorkspace(nextBoot, path), persist: workspace => saveSettings({ workspace }) })
       const nextProviders = await fetchProviders(nextBoot, AbortSignal.timeout(10_000))
       if (nextBoot.url !== boot.url || nextBoot.token !== boot.token) {
-        if (!onBootChanged) throw new Error("服务地址已变化，请重新打开工作台以连接新服务")
+        if (!onBootChanged) throw new Error(t("服务地址已变化，请重新打开工作台以连接新服务"))
         onBootChanged(nextBoot)
       } else {
         setView(nextView); setProviders(nextProviders); setWorkspaceBlocked(false); workspaceChanged.current?.()

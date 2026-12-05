@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { ArrowUpRight, Bug, Code2, FolderSearch } from "lucide-react"
 import { useWorkspaceCommands } from "../shell/commands"
 import { useComposerDraft } from "./ComposerDraft"
@@ -9,19 +10,18 @@ const starters = [
 ]
 
 export function OrreryWelcome() {
+  useLocale()
   const { choose } = useComposerDraft()
   const commands = useWorkspaceCommands()
   return (
     <div className="welcome">
-      <p className="welcome-eyebrow">任务 / 新建</p>
-      <h1 className="welcome-title">开始一项任务</h1>
-      <p className="welcome-description">描述目标、约束与验收方式。执行状态、文件改动和用量会保留在右侧检查器。</p>
-      <div className="task-starters" aria-label="任务起点">
-        {starters.map(({ title, detail, icon: Icon, prompt }) => <button key={title} type="button" className="task-starter" onClick={() => choose(prompt)}>
-          <Icon size={18} strokeWidth={1.5} aria-hidden="true" /><strong>{title}</strong><span>{detail}</span><ArrowUpRight size={14} className="starter-arrow" aria-hidden="true" />
+      <h1 className="welcome-title">{t("开始一项任务")}</h1>
+      <div className="task-starters" aria-label={t("任务起点")}>
+        {starters.map(({ title, detail, icon: Icon, prompt }) => <button key={title} type="button" className="task-starter" onClick={() => choose(t(prompt))}>
+          <Icon size={18} strokeWidth={1.5} aria-hidden="true" /><strong>{t(title)}</strong><span>{t(detail)}</span><ArrowUpRight size={14} className="starter-arrow" aria-hidden="true" />
         </button>)}
       </div>
-      <div className="welcome-reference"><h2>常用操作</h2><button type="button" onClick={() => commands?.execute("search")}><span>查找历史会话</span><kbd>Ctrl+Shift+F</kbd></button><button type="button" onClick={() => commands?.execute("commands")}><span>浏览全部命令</span><kbd>Ctrl+Shift+P</kbd></button><button type="button" onClick={() => commands?.execute("settings")}><span>模型与工作台设置</span><kbd>Ctrl+,</kbd></button></div>
+      <div className="welcome-reference"><h2>{t("常用操作")}</h2><button type="button" onClick={() => commands?.execute("search")}><span>{t("查找历史会话")}</span><kbd>Ctrl+Shift+F</kbd></button><button type="button" onClick={() => commands?.execute("commands")}><span>{t("浏览全部命令")}</span><kbd>Ctrl+Shift+P</kbd></button><button type="button" onClick={() => commands?.execute("settings")}><span>{t("模型与工作台设置")}</span><kbd>Ctrl+,</kbd></button></div>
     </div>
   )
 }

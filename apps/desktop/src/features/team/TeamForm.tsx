@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useEffect, useState } from "react"
 import {
   AGENT_CAPABILITIES,
@@ -36,6 +37,7 @@ export function TeamForm({
   providers: ProviderSummary[]
   onClose: () => void
 }): React.ReactElement {
+  useLocale()
   const [draft, setDraft] = useState<TeamConfig>(team)
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -74,7 +76,7 @@ export function TeamForm({
         ...current.experts,
         {
           id,
-          label: "新专家",
+          label: t("新专家"),
           persona: "",
           model: null,
           capabilities: ["read_file"],
@@ -93,16 +95,10 @@ export function TeamForm({
           checked={draft.enabled}
           onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
         />
-        <span>开启多专家协作</span>
+        <span>{t("开启多专家协作")}</span>
       </label>
-      <p className="note">
-        关闭时一切照旧：主对话只有一个 agent，没有委派，也不会有人替它核实交付。
-      </p>
-
       <div className="field">
-        <label className="field-label" htmlFor="team-lead-model">
-          主对话模型（留空 = 用「设置」里选的那个）
-        </label>
+        <label className="field-label" htmlFor="team-lead-model">{t("主对话模型")}</label>
         <ModelFields
           value={draft.lead.model}
           providers={providers}
@@ -123,11 +119,7 @@ export function TeamForm({
         />
       ))}
 
-      <button type="button" className="btn btn-ghost" onClick={addExpert}>
-        新建专家
-      </button>
-
-      <p className="note">保存会重启 harness。</p>
+      <button type="button" className="btn btn-ghost" onClick={addExpert}>{t("新建专家")}</button>
 
       {errors.length > 0 ? (
         <ul className="team-errors">
@@ -141,11 +133,9 @@ export function TeamForm({
 
       <div className="actions">
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
-          {busy ? "保存中…" : "保存并重启"}
+          {busy ? t("保存中…") : t("保存并重启")}
         </button>
-        <button type="button" className="btn" data-dialog-close onClick={onClose}>
-          取消
-        </button>
+        <button type="button" className="btn" data-dialog-close onClick={onClose}>{t("取消")}</button>
       </div>
     </div>
   )
@@ -162,6 +152,7 @@ function ExpertRow({
   onPatch: (patch: Partial<ExpertAgent>) => void
   onRemove: () => void
 }): React.ReactElement {
+  useLocale()
   const serial = expert.capabilities.some((capability) => WRITING_CAPABILITIES.includes(capability))
 
   return (
@@ -169,29 +160,27 @@ function ExpertRow({
       <div className="team-expert-head">
         <input
           className="field-input"
-          aria-label="代号"
+          aria-label={t("代号")}
           value={expert.id}
           onChange={(event) => onPatch({ id: event.target.value })}
           spellCheck={false}
         />
         <input
           className="field-input"
-          aria-label="显示名"
+          aria-label={t("显示名")}
           value={expert.label}
           onChange={(event) => onPatch({ label: event.target.value })}
         />
         <label className="check">
           <input type="checkbox" checked={expert.enabled} onChange={(event) => onPatch({ enabled: event.target.checked })} />
-          <span>启用</span>
+          <span>{t("启用")}</span>
         </label>
-        <button type="button" className="btn btn-ghost" onClick={onRemove}>
-          删除
-        </button>
+        <button type="button" className="btn btn-ghost" onClick={onRemove}>{t("删除")}</button>
       </div>
 
       <textarea
         className="field-input team-persona"
-        aria-label="职责提示词"
+        aria-label={t("职责提示词")}
         rows={3}
         value={expert.persona}
         onChange={(event) => onPatch({ persona: event.target.value })}
@@ -213,7 +202,7 @@ function ExpertRow({
                 })
               }
             />
-            <span title={capability === "web_search" ? "联网搜索：仅在搜索服务已启用并配置时可用，每次请求按联网权限审批" : undefined}>{capability}</span>
+            <span title={capability === "web_search" ? t("联网搜索：仅在搜索服务已启用并配置时可用，每次请求按联网权限审批") : undefined}>{capability}</span>
           </label>
         ))}
       </div>
@@ -225,7 +214,7 @@ function ExpertRow({
             checked={expert.triggers.onDemand}
             onChange={(event) => onPatch({ triggers: { ...expert.triggers, onDemand: event.target.checked } })}
           />
-          <span>可被派遣</span>
+          <span>{t("可被派遣")}</span>
         </label>
         <label className="check">
           <input
@@ -233,7 +222,7 @@ function ExpertRow({
             checked={expert.triggers.beforeDelivery}
             onChange={(event) => onPatch({ triggers: { ...expert.triggers, beforeDelivery: event.target.checked } })}
           />
-          <span>交付前审查</span>
+          <span>{t("交付前审查")}</span>
         </label>
       </div>
 
@@ -243,7 +232,7 @@ function ExpertRow({
         task got slower. A hidden consequence of a checkbox is how a feature starts
         looking broken.
       */}
-      <p className="note">{serial ? "会写盘 → 串行执行" : "只读 → 可与其他只读专家并行"}</p>
+      <p className="note">{serial ? t("含写入权限 · 串行执行") : t("只读 · 可并行执行")}</p>
     </section>
   )
 }
@@ -259,11 +248,12 @@ function ModelFields({
   onChange: (value: { provider: string; model: string } | null) => void
   idPrefix: string
 }): React.ReactElement {
+  useLocale()
   return (
     <div className="team-model">
       <select
         className="field-input"
-        aria-label="供应商"
+        aria-label={t("供应商")}
         value={value?.provider ?? ""}
         onChange={(event) => {
           const provider = event.target.value
@@ -274,7 +264,7 @@ function ModelFields({
           onChange({ provider, model: value?.model ?? "" })
         }}
       >
-        <option value="">未指定</option>
+        <option value="">{t("使用默认模型")}</option>
         {providers.map((provider) => (
           <option key={provider.id} value={provider.id}>
             {provider.label}
@@ -284,9 +274,9 @@ function ModelFields({
       <input
         id={`team-model-${idPrefix}`}
         className="field-input"
-        aria-label="模型 id"
+        aria-label={t("模型 id")}
         type="text"
-        placeholder="模型 id"
+        placeholder={t("模型 id")}
         value={value?.model ?? ""}
         onChange={(event) => {
           if (value === null) return
@@ -308,6 +298,7 @@ function ModelFields({
  * with an `error` and is shown as such - never silently replaced by defaults.
  */
 export function TeamSection({ boot, onClose }: { boot: BootInfo; onClose: () => void }): React.ReactElement {
+  useLocale()
   const [loaded, setLoaded] = useState<{ team: TeamConfig; error?: string; providers: ProviderSummary[] } | null>(null)
 
   useEffect(() => {
@@ -326,7 +317,7 @@ export function TeamSection({ boot, onClose }: { boot: BootInfo; onClose: () => 
     }
   }, [boot])
 
-  if (loaded === null) return <p className="empty">正在读取团队配置…</p>
+  if (loaded === null) return <p className="empty">{t("正在读取团队配置…")}</p>
 
   return (
     <>

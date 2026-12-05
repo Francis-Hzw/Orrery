@@ -1,11 +1,14 @@
+import { t, useLocale } from "../../lib/i18n"
 import { CopilotChatAssistantMessage, CopilotChatToolCallsView, CopilotChatUserMessage } from "@copilotkit/react-core/v2"
 import type { CopilotChatAssistantMessageProps, CopilotChatUserMessageProps } from "@copilotkit/react-core/v2"
 
 export const UserBubble = function UserBubble({ message }: CopilotChatUserMessageProps) {
-  return <div className="conv-row conv-row-user" data-message-id={message.id}><div className="conv-bubble conv-bubble-user"><span className="message-author">你</span><div>{messageText(message.content)}</div></div></div>
+  useLocale()
+  return <div className="conv-row conv-row-user" data-message-id={message.id}><div className="conv-bubble conv-bubble-user"><span className="message-author">{t("你")}</span><div>{messageText(message.content)}</div></div></div>
 } as unknown as typeof CopilotChatUserMessage
 
 export const AssistantBubble = function AssistantBubble({ message, messages }: CopilotChatAssistantMessageProps) {
+  useLocale()
   const text = messageText(message.content)
   return <div className="conv-row conv-row-assistant" data-message-id={message.id}><div className="conv-bubble conv-bubble-assistant">
     <span className="message-author">Orrery</span>

@@ -1,3 +1,4 @@
+import { t, getLocale } from "./i18n"
 /** A clock for today, a date for anything older: a raw ISO stamp is unreadable in a list. */
 export function when(iso: string): string {
   if (iso.length === 0) return ""
@@ -6,8 +7,8 @@ export function when(iso: string): string {
   if (Number.isNaN(at.getTime())) return ""
 
   return at.toDateString() === new Date().toDateString()
-    ? at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
-    : at.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" })
+    ? at.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleDateString(getLocale(), { month: "2-digit", day: "2-digit" })
 }
 
 /**
@@ -16,7 +17,7 @@ export function when(iso: string): string {
  * would be two ways for it to start looking different.
  */
 export function counted(chars: number): string {
-  return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`
+  return chars >= 1000 ? t("{0}k 字", (chars / 1000).toFixed(1)) : t("{0} 字", chars)
 }
 
 export function seconds(ms: number | undefined): string {

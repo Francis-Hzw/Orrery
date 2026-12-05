@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useSubagentPanel } from "./activityStore"
 import { counted, seconds } from "../../lib/format"
 import { Disclosure } from "../shell/Disclosure"
@@ -13,12 +14,13 @@ import type { MoaBranchContent } from "@orrery/shared"
  * entitled to see while it happens.
  */
 export function SubagentBoard() {
+  useLocale()
   const panel = useSubagentPanel()
 
   return (
-    <Disclosure title="子代理" count={panel?.seats.length ?? null} open>
+    <Disclosure title={t("子代理")} count={panel?.seats.length ?? null} open>
       {panel === null ? (
-        <p className="empty">暂无记录</p>
+        <p className="empty">{t("暂无记录")}</p>
       ) : (
         panel.seats.map((seat) => <Seat key={seat.branchId} seat={seat} />)
       )}
@@ -27,16 +29,17 @@ export function SubagentBoard() {
 }
 
 function Seat({ seat }: { seat: MoaBranchContent }) {
-  const label = seat.role === "aggregator" ? "汇总" : seat.profileId
+  useLocale()
+  const label = seat.role === "aggregator" ? t("汇总") : seat.profileId
 
   return (
     <div className={seat.status === "failed" ? "seat seat-failed" : "seat"}>
       <span className={`dot dot-${seat.status}`} aria-hidden="true" />
       <span className="seat-name">{label}</span>
       <span className="seat-state">
-        {seat.status === "running" && `输出中 ${counted(seat.chars)}`}
+        {seat.status === "running" && t("输出中 {0}", counted(seat.chars))}
         {seat.status === "done" && `${counted(seat.chars)}${seconds(seat.ms)}`}
-        {seat.status === "failed" && `失败：${seat.error ?? "未知原因"}`}
+        {seat.status === "failed" && t("失败：{0}", seat.error ?? t("未知原因"))}
       </span>
     </div>
   )

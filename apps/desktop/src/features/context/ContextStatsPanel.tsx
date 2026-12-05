@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { TaskUsage } from "../threads/TaskUsage"
 import { useEffect, useState } from "react"
 import type { ContextStatsResponse } from "@orrery/shared"
@@ -7,6 +8,7 @@ import { ContextDashboard } from "./ContextDashboard"
 import type { BootInfo } from "../../lib/boot"
 
 export function ContextStatsPanel({ boot, threadId, runNonce }: { boot: BootInfo; threadId: string; runNonce: number }) {
+  useLocale()
   const [report, setReport] = useState<ContextStatsResponse | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -29,10 +31,10 @@ export function ContextStatsPanel({ boot, threadId, runNonce }: { boot: BootInfo
     return () => clearTimeout(timer)
   }, [current])
   return (
-    <><TaskUsage boot={boot} threadId={threadId} runNonce={runNonce} /><Disclosure title="用量概览" onRefresh={() => setReload((value) => value + 1)} open>
-      {loading && current === null ? <p className="empty" role="status">正在读取统计…</p> : null}
-      {failure ? <p className="warn" role="alert">{failure}{current ? "（保留上次数据）" : ""}</p> : null}
-      {current ? <div aria-busy={loading}><ContextDashboard report={current} />{loading ? <p className="note" role="status">正在刷新…</p> : null}</div> : null}
+    <><TaskUsage boot={boot} threadId={threadId} runNonce={runNonce} /><Disclosure title={t("用量概览")} onRefresh={() => setReload((value) => value + 1)} open>
+      {loading && current === null ? <p className="empty" role="status">{t("正在读取统计…")}</p> : null}
+      {failure ? <p className="warn" role="alert">{failure}{current ? t("（保留上次数据）") : ""}</p> : null}
+      {current ? <div aria-busy={loading}><ContextDashboard report={current} />{loading ? <p className="note" role="status">{t("正在刷新…")}</p> : null}</div> : null}
     </Disclosure></>
   )
 }

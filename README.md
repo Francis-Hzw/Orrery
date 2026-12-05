@@ -15,12 +15,14 @@ pnpm dev
 
 ## 文档入口
 
+- [完整文档与工作区目录索引](docs/README.md)：按工作流查找文档，区分源码、发布包、缓存和本地数据。
 - [开发与交接手册](docs/开发与交接.md)：环境、常用命令、代码入口、验证顺序和已知边界。
 - [项目详细说明](docs/项目详细说明.md)：架构、数据流、权限、Agent、上下文与设计依据。
 - [关键流程自动回归](docs/自动回归测试.md)：CI、测试覆盖与离线验证范围。
 - [桌面进程清理](docs/桌面进程清理.md)：Windows Job Object、sidecar 生命周期及原生测试。
 - [文件检索工具](docs/文件检索工具.md)：`list_directory`、`glob`、`search_text` 的行为和限制。
 - [界面参考](docs/UI界面参考.md)：前端文件地图、组件契约与 UI 验收。
+- [工作区切换](docs/工作区切换.md)：即时切换、运行任务、目录失效和恢复。
 - [上下文策略测量](docs/context-policy-measurements.json)：可复跑脚本生成的离线测量明细；指标是估算值，不是 provider usage。
 
 ## 常用检查

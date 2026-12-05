@@ -1,3 +1,4 @@
+import { t, useLocale } from "./lib/i18n"
 import { useEffect, useState } from "react"
 import { ChatShell } from "./features/chat/ChatShell"
 import { resolveBoot } from "./lib/boot"
@@ -28,15 +29,21 @@ export default function App() {
 
   // Naming the failure beats a blank window: a dead sidecar and a dead React
   // tree look identical otherwise.
-  if (!boot) return <div className="app-shell dark">
+  if (!boot) return <BootStatus failure={failure} onRetry={() => setAttempt(value => value + 1)} />
+
+  return <ChatShell key={boot.url + boot.token} boot={boot} onBootChanged={setBoot} />
+}
+
+/** Language changes must not recreate the transport provider or its active run. */
+function BootStatus({ failure, onRetry }: { failure: string | null; onRetry: () => void }) {
+  useLocale()
+  return <div className="app-shell dark">
     <AppHeader />
     <div className="boot-status" role={failure ? "alert" : "status"}>
     <Orbit size={36} strokeWidth={1.2} aria-hidden="true" />
-    <h1>{failure ? "暂时无法打开工作台" : "正在打开工作台"}</h1>
-    <p>{failure || "正在连接本地服务…"}</p>
-    {failure ? <button type="button" className="btn btn-ghost" onClick={() => setAttempt((value) => value + 1)}><RefreshCw size={14} aria-hidden="true" />重新连接</button> : null}
+    <h1>{failure ? t("暂时无法打开工作台") : t("正在打开工作台")}</h1>
+    <p>{failure || t("正在连接本地服务…")}</p>
+    {failure ? <button type="button" className="btn btn-ghost" onClick={onRetry}><RefreshCw size={14} aria-hidden="true" />{t("重新连接")}</button> : null}
     </div>
   </div>
-
-  return <ChatShell key={boot.url + boot.token} boot={boot} onBootChanged={setBoot} />
 }

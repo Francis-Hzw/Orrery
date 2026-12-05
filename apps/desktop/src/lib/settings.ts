@@ -1,3 +1,4 @@
+import { t } from "./i18n"
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { API_BASE_PATH, type ProviderListResponse, type ProviderSummary, type TeamConfig } from "@orrery/shared"
@@ -9,7 +10,7 @@ export async function fetchSearchSettings(boot: BootInfo, signal?: AbortSignal):
   const response = await fetch(`${boot.url}${API_BASE_PATH}/search-config`, {
     headers: { Authorization: `Bearer ${boot.token}` }, ...(signal ? { signal } : {}),
   })
-  if (!response.ok) throw new Error(`搜索配置读取失败：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(t("搜索配置读取失败：HTTP {0}", response.status))
   return await response.json() as SearchSettingsStatus
 }
 
@@ -37,7 +38,7 @@ export async function selectWorkspace(boot: BootInfo, workspace: string): Promis
     signal: AbortSignal.timeout(10_000),
   })
   const body = await response.json() as { workspace?: string; error?: string }
-  if (!response.ok || !body.workspace) throw new Error(body.error ?? `工作区切换失败：HTTP ${response.status}`)
+  if (!response.ok || !body.workspace) throw new Error(body.error ?? t("工作区切换失败：HTTP {0}", response.status))
   return body.workspace
 }
 
@@ -67,7 +68,7 @@ export async function fetchProviders(boot: BootInfo, signal?: AbortSignal): Prom
     ...(signal ? { signal } : {}),
   })
 
-  if (!response.ok) throw new Error(`模型供应商列表读取失败：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(t("模型供应商列表读取失败：HTTP {0}", response.status))
   return (await response.json()) as ProviderListResponse
 }
 
@@ -109,7 +110,7 @@ export async function fetchTeam(boot: BootInfo, signal?: AbortSignal): Promise<T
     ...(signal ? { signal } : {}),
   })
 
-  if (!response.ok) throw new Error(`团队配置读取失败：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(t("团队配置读取失败：HTTP {0}", response.status))
   return (await response.json()) as TeamLoadResponse
 }
 
@@ -145,7 +146,7 @@ export async function pickFolder(startPath?: string): Promise<string | null> {
   const chosen = await open({
     directory: true,
     multiple: false,
-    title: "选择代理要操作的项目文件夹",
+    title: t("选择代理要操作的项目文件夹"),
     ...(startPath ? { defaultPath: startPath } : {}),
   })
 

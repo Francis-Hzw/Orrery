@@ -1,3 +1,4 @@
+import { t } from "./i18n"
 import type { SettingsView } from "./settings"
 
 export class WorkspaceRecoveryError extends Error {}
@@ -21,7 +22,7 @@ export async function applyWorkspaceChange(
   } catch (reason) {
     // A lost response can still have applied the selection. Always restore it.
     const restored = await Promise.allSettled([io.select(previous.workspace), ...(writing ? [io.persist(previous.workspace)] : [])])
-    if (restored.some(result => result.status === "rejected")) throw new WorkspaceRecoveryError("工作区状态尚未确认。请重新连接并核对工作区，或选择一个有效目录后继续。")
+    if (restored.some(result => result.status === "rejected")) throw new WorkspaceRecoveryError(t("工作区状态尚未确认。请重新连接并核对工作区，或选择一个有效目录后继续。"))
     throw reason
   }
 }

@@ -1,3 +1,4 @@
+import { t } from "./i18n"
 import { API_BASE_PATH } from "@orrery/shared"
 import type {
   CheckpointListResponse,
@@ -20,7 +21,7 @@ export async function stopRunningTask(boot: BootInfo, threadId: string): Promise
     method: "POST", headers: { Authorization: `Bearer ${boot.token}` }, signal: AbortSignal.timeout(15_000),
   })
   const body = await response.json()
-  if (!response.ok) throw new Error(body.error ?? `停止失败：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(body.error ?? t("停止失败：HTTP {0}", response.status))
   return body
 }
 
@@ -42,10 +43,10 @@ export async function fetchThreads(boot: BootInfo, signal?: AbortSignal): Promis
     // The token is minted per sidecar process when Tauri supervises it, so 401
     // here almost always means the harness restarted and this webview is holding
     // a dead token - which is not something the user can infer from "未授权".
-    throw new Error("harness 拒绝了请求（401）：它可能已经重启，刷新窗口会重新拿到新的 token")
+    throw new Error(t("harness 拒绝了请求（401）：它可能已经重启，刷新窗口会重新拿到新的 token"))
   }
 
-  if (!response.ok) throw new Error(`线程列表读取失败：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(t("线程列表读取失败：HTTP {0}", response.status))
 
   return (await response.json()) as ThreadListResponse
 }
@@ -67,8 +68,8 @@ export async function deleteThread(boot: BootInfo, threadId: string): Promise<Th
 
   const body = (await response.json().catch(() => undefined)) as (ThreadDeleteResponse & { error?: string }) | undefined
 
-  if (!response.ok) throw new Error(body?.error ?? `删除失败：HTTP ${response.status}`)
-  if (body === undefined) throw new Error(`删除请求没有返回内容：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(body?.error ?? t("删除失败：HTTP {0}", response.status))
+  if (body === undefined) throw new Error(t("删除请求没有返回内容：HTTP {0}", response.status))
 
   return body
 }
@@ -92,8 +93,8 @@ export async function fetchContextStats(
 
   const body = (await response.json().catch(() => undefined)) as (ContextStatsResponse & { error?: string }) | undefined
 
-  if (!response.ok) throw new Error(body?.error ?? `上下文统计读取失败：HTTP ${response.status}`)
-  if (body === undefined) throw new Error(`上下文统计没有返回内容：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(body?.error ?? t("上下文统计读取失败：HTTP {0}", response.status))
+  if (body === undefined) throw new Error(t("上下文统计没有返回内容：HTTP {0}", response.status))
 
   return body
 }
@@ -140,7 +141,7 @@ export async function setResumePoint(
 
   const body = (await response.json().catch(() => undefined)) as (ResumePointResponse & { error?: string }) | undefined
 
-  if (body === undefined) throw new Error(`回溯请求没有返回内容：HTTP ${response.status}`)
+  if (body === undefined) throw new Error(t("回溯请求没有返回内容：HTTP {0}", response.status))
   if (!response.ok && body.accepted !== false) throw new Error(body.error ?? `HTTP ${response.status}`)
 
   return body
@@ -169,6 +170,6 @@ async function request<T>(boot: BootInfo, path: string, init: { signal?: AbortSi
     ...(init.signal ? { signal: init.signal } : {}),
   })
 
-  if (!response.ok) throw new Error(`读取失败：HTTP ${response.status}`)
+  if (!response.ok) throw new Error(t("读取失败：HTTP {0}", response.status))
   return (await response.json()) as T
 }

@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useEffect, useState } from "react"
 import type { CheckpointState, CheckpointSummary } from "@orrery/shared"
 import { fetchCheckpointState, fetchCheckpoints, fetchResumePoint, setResumePoint } from "../../lib/threads"
@@ -25,6 +26,7 @@ export function CheckpointTimeline({
   /** A run writes checkpoints, and this is the only way to hear about it. */
   runNonce: number
 }) {
+  useLocale()
   const [steps, setSteps] = useState<CheckpointSummary[] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [armed, setArmed] = useState<string | null>(null)
@@ -97,7 +99,7 @@ export function CheckpointTimeline({
       return
     }
 
-    setRefusal(result.reason ?? "无法从这里继续")
+    setRefusal(result.reason ?? t("无法从这里继续"))
   }
 
   const clear = async (): Promise<void> => {
@@ -109,25 +111,21 @@ export function CheckpointTimeline({
 
   return (
     <Disclosure
-      title="时间线"
+      title={t("时间线")}
       count={steps?.length ?? null}
       onRefresh={() => setReload((value) => value + 1)}
     >
       {failure !== null ? <p className="warn">{failure}</p> : null}
-      {steps === null && failure === null ? <p className="empty">读取中…</p> : null}
+      {steps === null && failure === null ? <p className="empty">{t("读取中…")}</p> : null}
 
         {armed !== null ? (
-          <p className="note">
-            下一条消息从 <strong>#{stepOf(steps, armed)}</strong> 继续
-            <button type="button" className="btn btn-ghost" onClick={() => void clear()}>
-              取消
-            </button>
+          <p className="note">{t("下一条消息从 ")}<strong>#{stepOf(steps, armed)}</strong>{t(" 继续")}<button type="button" className="btn btn-ghost" onClick={() => void clear()}>{t("取消")}</button>
           </p>
         ) : null}
 
         {refusal !== null ? <p className="warn">{refusal}</p> : null}
 
-        {steps !== null && steps.length === 0 ? <p className="empty">暂无检查点</p> : null}
+        {steps !== null && steps.length === 0 ? <p className="empty">{t("暂无检查点")}</p> : null}
 
         {steps !== null && steps.length > 0 ? (
           <ol className="steps">
@@ -144,27 +142,27 @@ export function CheckpointTimeline({
                   <span className="step-meta">
                     {when(step.ts)}
                     {step.ts.length > 0 ? " · " : ""}
-                    {step.writes > 0 ? `${step.writes} 项写入` : ""}
-                    {!onPath.has(step.checkpointId) ? " · 其他分支" : ""}
-                    {step.checkpointId === armed ? " · ← 从这里继续" : ""}
+                    {step.writes > 0 ? t("{0} 项写入", step.writes) : ""}
+                    {!onPath.has(step.checkpointId) ? t(" · 其他分支") : ""}
+                    {step.checkpointId === armed ? t(" · ← 从这里继续") : ""}
                   </span>
                 </button>
 
                 {openId === step.checkpointId ? (
                   <div className="step-detail">
                     {state === null ? (
-                      <p className="empty">读取中…</p>
+                      <p className="empty">{t("读取中…")}</p>
                     ) : (
                       <>
                         <p className="note">
-                          {state.messageCount} 条消息 · {when(state.ts)}
+                          {state.messageCount}{t(" 条消息 · ")}{when(state.ts)}
                         </p>
                         <ul className="step-messages">
                           {state.messages.map((message, index) => (
                             <li className="step-msg" key={`${step.checkpointId}-${index}`}>
                               <span className="step-msg-kind">{message.kind}</span>
                               <span className="step-msg-text">
-                                {message.text || "（空）"}
+                                {message.text || t("（空）")}
                                 {message.toolCalls.length > 0 ? ` → ${message.toolCalls.join(", ")}` : ""}
                               </span>
                             </li>
@@ -172,9 +170,7 @@ export function CheckpointTimeline({
                         </ul>
                         {step.checkpointId !== armed ? (
                           <div className="actions">
-                            <button type="button" className="btn btn-primary" onClick={() => void arm(step.checkpointId)}>
-                              从这里继续
-                            </button>
+                            <button type="button" className="btn btn-primary" onClick={() => void arm(step.checkpointId)}>{t("从这里继续")}</button>
                           </div>
                         ) : null}
                       </>

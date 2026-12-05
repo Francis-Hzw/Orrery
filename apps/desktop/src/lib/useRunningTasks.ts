@@ -1,3 +1,4 @@
+import { t } from "./i18n"
 import { useEffect, useRef, useState } from "react"
 import type { RunningTask } from "@orrery/shared"
 import type { BootInfo } from "./boot"
@@ -34,7 +35,7 @@ export function useRunningTasks(boot: BootInfo) {
     stopping.current.add(threadId); setPending([...stopping.current]); setStopFailure(null)
     try {
       const result = await stopRunningTask(boot, threadId)
-      if (result.unsettled) setStopFailure("已请求停止，任务尚未确认退出；请等待后刷新。")
+      if (result.unsettled) setStopFailure(t("已请求停止，任务尚未确认退出；请等待后刷新。"))
     } catch (reason) { setStopFailure(reason instanceof Error ? reason.message : String(reason)) }
     finally { stopping.current.delete(threadId); setPending([...stopping.current]); refresh() }
   }

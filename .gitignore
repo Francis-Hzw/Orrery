@@ -23,3 +23,6 @@ apps/desktop/src-tauri/harness/
 
 .DS_Store
 Thumbs.db
+
+# Local NVIDIA driver diagnostics created while running the desktop WebView.
+/NVIDIA Corporation/

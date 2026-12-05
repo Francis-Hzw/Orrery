@@ -34,7 +34,7 @@
 }
 
 .welcome-orbit { animation: orbit-arrive 700ms var(--motion-ease) backwards; }
-.welcome-eyebrow, .welcome-title, .welcome-note { animation: content-arrive 300ms var(--motion-ease) backwards; }
+.welcome-title, .welcome-note { animation: content-arrive 300ms var(--motion-ease) backwards; }
 .welcome-title { animation-delay: 40ms; }
 .welcome-note { animation-delay: 80ms; }
 /* Animate the container so hover/press transforms remain independent. */

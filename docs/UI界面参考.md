@@ -213,7 +213,7 @@ dev 下 effect 双跑。任何"把转录里的数据镜像到别处"的组件必
 - 浏览器可打开只读设置提示、切换分类；真正工作区/模型/协作表单需要 Tauri IPC。
 - 抽屉复用 Dialog，选择会话或新任务后关闭导航抽屉。
 
-旧 scripts/probe-dialog.mjs / probe-window-s6c.mjs 依赖旧导航和弹窗选择器，使用前需更新；不要直接运行会改真实 AppData 的旧探针。原生验收使用 orrery-desktop.exe --smoke-test <全新绝对测试目录>，60 秒自动退出，或写入该目录的 smoke-stop 提前停止。
+旧 scripts/probe-dialog.mjs / probe-window-s6c.mjs 依赖旧导航和弹窗选择器，使用前需更新；不要直接运行会改真实 AppData 的旧探针。原生验收使用 orrery-desktop.exe --smoke-test <全新绝对测试目录>，300 秒自动退出，或写入该目录的 smoke-stop 提前停止。
 
 ### 5.10 「自定义 endpoint」在表单里长什么样
 
@@ -339,7 +339,7 @@ pnpm dev                      # harness:127.0.0.1:4000 + vite:127.0.0.1:1420
 
 ## 10. 别做的事
 
-- **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。那是设计模板，不是产物，也不进版本库。
+- **不要动 `UI.html` / `newchat_and_chat.html`**（仓库根）。它们是已跟踪的历史设计模板，不是应用构建产物。
 - 不引入 UI 组件库 / 路由 / 状态管理库，沿用 React 组件、activity store 与 app.css。
 - **字体/图片这类第三方资产：随包分发，不要引用系统安装的东西。** 任何被复制进发布物的资产都必须带上它的许可——字体放 `src/assets/fonts/`，许可文本放 **`public/licenses/`**（否则不进 dist）。
 - 不在 `app.css` 之外写样式，不加新 token；要新颜色先问"它表达状态还是装饰"。

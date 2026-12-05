@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import type { ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
 
@@ -26,6 +27,7 @@ export function Disclosure({
   open?: boolean
   children: ReactNode
 }) {
+  useLocale()
   return (
     <details className="disclosure" {...(open === undefined ? {} : { open })}>
       <summary>
@@ -45,9 +47,7 @@ export function Disclosure({
               event.stopPropagation()
               onRefresh()
             }}
-          >
-            刷新
-          </button>
+          >{t("刷新")}</button>
         ) : null}
       </summary>
 

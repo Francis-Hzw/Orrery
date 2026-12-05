@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useEffect, useRef } from "react"
 import { ArrowUp, Square } from "lucide-react"
 import type { CopilotChatInputProps } from "@copilotkit/react-core/v2"
@@ -5,6 +6,7 @@ import { useComposerDraft } from "./ComposerDraft"
 import { useWorkspaceCommands } from "../shell/commands"
 
 export function ChatComposer(props: CopilotChatInputProps) {
+  useLocale()
   const ref = useRef<HTMLTextAreaElement | null>(null)
   const composing = useRef(false)
   const value = props.value ?? ""
@@ -35,8 +37,8 @@ export function ChatComposer(props: CopilotChatInputProps) {
   return (
     <div className="composer-wrap">
       <div className="chat-composer">
-        <textarea ref={ref} className="chat-input" rows={2} value={value} placeholder="描述你的任务，或提出一个问题…"
-          aria-label="发送消息" aria-describedby="composer-hint" spellCheck={false}
+        <textarea ref={ref} className="chat-input" rows={2} value={value} placeholder={t("描述你的任务，或提出一个问题…")}
+          aria-label={t("发送消息")} aria-describedby="composer-shortcuts" spellCheck={false}
           onChange={(event) => props.onChange?.(event.target.value)}
           onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
           onKeyDown={(event) => {
@@ -46,12 +48,11 @@ export function ChatComposer(props: CopilotChatInputProps) {
               submit()
             }
           }} />
-        <div className="composer-toolbar"><span className="composer-context">{running ? "正在处理 · Ctrl+Shift+. 停止" : "Enter 发送 · Shift+Enter 换行"}</span>
-          {running ? <button type="button" className="chat-stop" aria-label="停止生成" title="停止生成" onClick={() => props.onStop?.()}><Square size={12} fill="currentColor" strokeWidth={0} /></button>
-            : <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={workspaceBusy || value.trim().length === 0} onClick={submit}><ArrowUp size={19} strokeWidth={2} /></button>}
+        <div className="composer-toolbar"><span className="composer-context" id="composer-shortcuts">{running ? t("正在处理 · Ctrl+Shift+. 停止") : t("Enter 发送 · Shift+Enter 换行")}</span>
+          {running ? <button type="button" className="chat-stop" aria-label={t("停止生成")} title={t("停止生成")} onClick={() => props.onStop?.()}><Square size={12} fill="currentColor" strokeWidth={0} /></button>
+            : <button type="button" className="chat-send" aria-label={t("发送")} title={t("发送")} disabled={workspaceBusy || value.trim().length === 0} onClick={submit}><ArrowUp size={19} strokeWidth={2} /></button>}
         </div>
       </div>
-      <p className="composer-hint" id="composer-hint"><span>仅在发送后执行任务</span><span>请核对重要结果</span></p>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useCallback, useEffect, useId, useState } from "react"
 import { useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
 import { ChevronRight, Search, X } from "lucide-react"
@@ -43,6 +44,7 @@ type State =
  * that opened it.
  */
 export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavigate }: { boot: BootInfo; runNonce: number; currentWorkspace?: string; settings: SettingsState; onNavigate?: () => void }) {
+  useLocale()
   const chat = useCopilotChatConfiguration()
   const commands = useWorkspaceCommands()
   const [menu, setMenu] = useState<{ thread: ThreadSummary; x: number; y: number } | null>(null)
@@ -128,8 +130,8 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
       if (result.runsAborted > 0) {
         setNotice(
           result.runsUnsettled > 0
-            ? `已请求停止 ${result.runsAborted} 个 run，未确认退出，会话可能回到列表。`
-            : `已停止 ${result.runsAborted} 个 run。`,
+            ? t("已请求停止 {0} 个 run，未确认退出，会话可能回到列表。", result.runsAborted)
+            : t("已停止 {0} 个 run。", result.runsAborted),
         )
       }
 
@@ -149,7 +151,7 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
 
   return (<>
     <Disclosure
-      title="会话记录"
+      title={t("会话记录")}
       count={threads.length > 0 ? threads.length : null}
       onRefresh={() => setReload((value) => value + 1)}
       open
@@ -164,25 +166,25 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
         items[next]?.focus()
       }}>
         <div className="thread-search"><Search size={14} aria-hidden="true" />
-          <input type="search" aria-label="搜索会话" placeholder="搜索会话或工作区" value={query} onChange={(event) => { setQuery(event.target.value); setSearchCollapsed(new Set()) }} />
-          {query ? <button type="button" className="search-clear" aria-label="清空会话搜索" onClick={() => { setQuery(""); setSearchCollapsed(new Set()) }}><X size={13} /></button> : null}
+          <input type="search" aria-label={t("搜索会话")} placeholder={t("搜索会话或工作区")} value={query} onChange={(event) => { setQuery(event.target.value); setSearchCollapsed(new Set()) }} />
+          {query ? <button type="button" className="search-clear" aria-label={t("清空会话搜索")} onClick={() => { setQuery(""); setSearchCollapsed(new Set()) }}><X size={13} /></button> : null}
         </div>
-        {state.kind === "loading" ? <p className="empty">读取中…</p> : null}
+        {state.kind === "loading" ? <p className="empty">{t("读取中…")}</p> : null}
 
         {state.kind === "error" ? <p className="warn">{state.message}</p> : null}
 
         {state.kind === "ready" && !state.durable ? (
-          <p className="warn">检查点数据库打不开，历史不可读。</p>
+          <p className="warn">{t("历史记录暂不可用")}</p>
         ) : null}
 
         {state.kind === "ready" && state.threads.length === 0 && state.durable ? (
-          <p className="empty history-empty">暂无会话，从新任务开始。</p>
+          <p className="empty history-empty">{t("暂无会话")}</p>
         ) : null}
 
-        {failure ? <p className="warn">删除失败：{failure}</p> : null}
+        {failure ? <p className="warn">{t("删除失败：")}{failure}</p> : null}
         {notice ? <p className="note">{notice}</p> : null}
 
-        {state.kind === "ready" && threads.length > 0 && visibleGroups.length === 0 ? <p className="empty history-empty" role="status">没有匹配的会话</p> : null}
+        {state.kind === "ready" && threads.length > 0 && visibleGroups.length === 0 ? <p className="empty history-empty" role="status">{t("没有匹配的会话")}</p> : null}
         {visibleGroups.map((group) => {
           const open = search.length > 0 ? !searchCollapsed.has(group.key) : group.key === openKey
           const groupId = listId + "-" + encodeURIComponent(group.key)
@@ -212,7 +214,7 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
                 </span>
                 <span className="workspace-name">{group.label}</span>
                 <span className="workspace-count">{group.threads.length}</span>
-                {group.current ? <span className="workspace-here">当前</span> : null}
+                {group.current ? <span className="workspace-here">{t("当前")}</span> : null}
               </button>
 
               {open ? (
@@ -221,8 +223,8 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
                     <div className="thread" key={thread.threadId}>
                       {confirming === thread.threadId ? (
                         <div className="thread-confirm">
-                          <span className="thread-confirm-text">删除这个会话？</span>
-                          <span className="note">会清掉检查点与缓存正文，不可恢复。</span>
+                          <span className="thread-confirm-text">{t("删除这个会话？")}</span>
+                          <span className="note">{t("会清掉检查点与缓存正文，不可恢复。")}</span>
                           <div className="thread-confirm-actions">
                             <button
                               type="button"
@@ -230,16 +232,14 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
                               disabled={pending !== null}
                               onClick={() => void remove(thread.threadId)}
                             >
-                              {pending === thread.threadId ? "删除中…" : "确认删除"}
+                              {pending === thread.threadId ? t("删除中…") : t("确认删除")}
                             </button>
                             <button
                               type="button"
                               className="btn"
                               disabled={pending !== null}
                               onClick={() => { setConfirming(null); window.setTimeout(() => Array.from(document.querySelectorAll<HTMLButtonElement>('.thread-row')).find(item => item.dataset.threadId === thread.threadId)?.focus({ preventScroll: true }), 0) }}
-                            >
-                              取消
-                            </button>
+                            >{t("取消")}</button>
                           </div>
                         </div>
                       ) : (
@@ -258,16 +258,15 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
                               if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setMenu({ thread, x: rect.left + 12, y: rect.bottom }) }
                             }}
                           >
-                            <span className="thread-title">{thread.title || "（无标题）"}</span>
+                            <span className="thread-title">{thread.title || t("（无标题）")}</span>
                             <span className="thread-meta">
-                              {when(thread.updatedAt)} · {thread.messages} 条
-                            </span>
+                              {when(thread.updatedAt)} · {thread.messages}{t(" 条")}</span>
                           </button>
                           <button
                             type="button"
                             className="thread-kill"
-                            aria-label={`删除会话：${thread.title || thread.threadId}`}
-                            title="删除这个会话 (Delete)"
+                            aria-label={t("删除会话：{0}", thread.title || thread.threadId)}
+                            title={t("删除这个会话 (Delete)")}
                             onClick={() => askDelete(thread.threadId)}
                           >
                             <X size={14} aria-hidden="true" />
@@ -288,8 +287,8 @@ export function ThreadList({ boot, runNonce, currentWorkspace, settings, onNavig
       else if (id === "delete-thread") askDelete(menu.thread.threadId)
       else commands?.execute(id)
     }} commands={[
-      { id: "open-thread", label: "打开会话", group: "会话", shortcut: "Enter", run: () => {} },
-      { id: "delete-thread", label: "删除会话…", group: "会话", shortcut: "Delete", disabled: pending !== null, run: () => {} },
+      { id: "open-thread", label: t("打开会话"), group: t("会话"), shortcut: "Enter", run: () => {} },
+      { id: "delete-thread", label: t("删除会话…"), group: t("会话"), shortcut: "Delete", disabled: pending !== null, run: () => {} },
       ...(commands?.commands.filter(command => ["new", "search"].includes(command.id)) ?? []),
     ]} /> : null}
   </>)
@@ -324,7 +323,7 @@ function groupByWorkspace(threads: ThreadSummary[], current: string): ThreadGrou
     if (group === undefined) {
       group = {
         key,
-        label: ws === null ? "未分类" : tailOf(ws),
+        label: ws === null ? t("未分类") : tailOf(ws),
         fullPath: ws ?? "",
         current: ws !== null && ws === current,
         threads: [],

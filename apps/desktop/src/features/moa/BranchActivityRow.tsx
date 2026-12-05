@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../lib/i18n"
 import { useEffect } from "react"
 import type { ReactActivityMessageRenderer } from "@copilotkit/react-core/v2"
 import { MOA_BRANCH_ACTIVITY, moaBranchContentSchema, type MoaBranchContent } from "@orrery/shared"
@@ -17,7 +18,8 @@ import { recordBranch } from "./activityStore"
  * surfaces call the same formatters, so they cannot drift.
  */
 export function BranchActivityRow({ content }: { content: MoaBranchContent }): React.ReactElement {
-  const label = content.role === "aggregator" ? "汇总" : content.profileId
+  useLocale()
+  const label = content.role === "aggregator" ? t("汇总") : content.profileId
 
   useEffect(() => {
     recordBranch(content)
@@ -28,9 +30,9 @@ export function BranchActivityRow({ content }: { content: MoaBranchContent }): R
       <span className="moa-branch-dot" aria-hidden="true" />
       <span className="moa-branch-name">{label}</span>
       <span className="moa-branch-state">
-        {content.status === "running" && `输出中 ${counted(content.chars)}`}
+        {content.status === "running" && t("输出中 {0}", counted(content.chars))}
         {content.status === "done" && `${counted(content.chars)}${seconds(content.ms)}`}
-        {content.status === "failed" && `失败：${content.error ?? "未知原因"}`}
+        {content.status === "failed" && t("失败：{0}", content.error ?? t("未知原因"))}
       </span>
     </div>
   )

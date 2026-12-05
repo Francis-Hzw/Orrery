@@ -75,7 +75,6 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .navigation-history .disclosure-body { padding: 0 6px 6px; }
 .navigation-bottom { padding: 4px 6px; }
 .navigation-bottom .nav-item { padding: 5px 7px; min-height: 28px; }
-.navigation-footnote { margin: 4px 7px 2px; font-size: 11px; }
 .thread-search { padding: 4px 6px; margin: 2px 0 6px; min-height: 28px; }
 .thread-search input { font-size: 12px; }
 .workspace-row { min-height: 27px; padding: 3px 5px; }
@@ -112,13 +111,10 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .chat-input { min-height: 42px; font-size: 13px; line-height: 1.55; }
 .chat-send, .chat-stop { width: 27px; height: 27px; border-radius: 3px; }
 .composer-context { font-size: 11px; }
-.composer-hint { margin: 3px 1px 0; font-size: 11px; }
 .welcome-content { align-items: stretch; }
 .welcome-content > .welcome { margin: 0; }
 .welcome { align-items: stretch; gap: 8px; text-align: left; padding: 22px 20px 12px; max-width: 850px; }
-.welcome-eyebrow { font-size: 12px; letter-spacing: 0; }
 .welcome-title { font: 600 20px/1.4 var(--sans); letter-spacing: 0; }
-.welcome-description { margin: 0 0 7px; max-width: 65ch; color: var(--ink-muted); line-height: 1.65; }
 .task-starters { grid-template-columns: 1fr; gap: 0; margin-top: 0; max-width: none; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
 .task-starter { display: grid; grid-template-columns: 18px 86px minmax(0,1fr) 14px; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 0; background: var(--panel); min-height: 39px; }
 .task-starter + .task-starter { border-top: 1px solid var(--line); }
@@ -164,6 +160,9 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .settings-dialog .panel-tabs > button[aria-selected="true"] { box-shadow: inset 2px 0 var(--accent); }
 .settings-dialog .tab-panel { grid-column: 2; grid-row: 1; min-width: 0; padding: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .settings-dialog .dialog-body { padding: 12px 16px; gap: 10px; }
+.help-details { color: var(--ink-muted); font-size: var(--text-meta); }
+.help-details > summary { width: fit-content; cursor: pointer; }
+.help-details[open] > summary { margin-bottom: 6px; }
 .settings-dialog .field-input { padding: 6px 8px; }
 .running-tasks-dialog { width: min(700px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
 .running-task-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -189,7 +188,7 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .command-footer { border-top: 1px solid var(--line); font-size: 11px; color: var(--ink-faint); padding: 6px 12px; flex: none; }
 .dark [data-copilotkit] { --background: #10151f; --foreground: #e4eaf3; --card: #161e2b; --card-foreground: #e4eaf3; --muted: #1d2839; --muted-foreground: #b5c2d8; --border: #303d52; --input: #465b78; --primary: #b2a6ff; --ring: #d1c8ff; }
 /* State stays visible; decorative entrance animations do not repeat during work. */
-.desktop-workbench :is(.conv-row, .welcome-eyebrow, .welcome-title, .task-starters, .tab-panel) { animation: none; }
+.desktop-workbench :is(.conv-row, .welcome-title, .task-starters, .tab-panel) { animation: none; }
 .desktop-workbench :is(.dot-running, .moa-branch-dot, .agent-task-dot) { animation: none; }
 .desktop-workbench .task-starter:hover, .desktop-workbench .task-starter:active { transform: none; }
 @media (max-width: 1279px) and (min-width: 1080px) {

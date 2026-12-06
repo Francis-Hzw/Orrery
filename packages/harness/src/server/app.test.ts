@@ -11,11 +11,8 @@ import packageInfo from "../../package.json" with { type: "json" }
 import type { HarnessConfig } from "../config"
 
 /**
- * The sweep below cannot clean up after itself: the app it creates still holds
- * both databases open, and Windows refuses to delete a file with an open handle.
- * Rather than pretend, the leftovers are handed to the next run - and only the
- * ones older than an hour, so a second `pnpm test` running in parallel never
- * deletes a fixture the first is still using.
+ * Sweep fixtures left by interrupted earlier runs. Only directories older than
+ * an hour qualify, so concurrent test runs never delete each other's fixtures.
  */
 function sweepStaleFixtures(): void {
   const cutoff = Date.now() - 60 * 60 * 1000
@@ -589,37 +586,38 @@ describe("deleting a conversation", () => {
     store.close()
 
     const target = createApp(config({ dataDir: dir }))
-    const response = await target.request(`/api/threads/${thread}`, { method: "DELETE", headers: auth })
-
-    expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toMatchObject({
-      threadId: thread,
-      removed: true,
-      conclusions: 1,
-      // Nothing was in flight: the abort path has its own tests, and reaching
-      // it from here would need a provider key in the harness's own process.
-      runsAborted: 0,
-      runsUnsettled: 0,
-    })
-
-    // Verified through new connections rather than the ones that did the
-    // deleting: a sweep only visible to the current handle is still on disk
-    // when the sidecar restarts, which is the only restart that matters here.
-    const reopenedSaver = NodeSqliteSaver.fromFilePath(join(dir, "checkpoints.sqlite"))
-    expect(reopenedSaver.listThreadIds()).not.toContain(thread)
-    reopenedSaver.close()
-
-    const reopenedStore = ContextStore.fromFilePath(join(dir, "context.sqlite"))
-    expect(reopenedStore.count(thread)).toBe(0)
-    expect(reopenedStore.stats(thread)).toMatchObject({ offloaded: 0, stored: 0 })
-    reopenedStore.close()
-
     try {
+      const response = await target.request(`/api/threads/${thread}`, { method: "DELETE", headers: auth })
+
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toMatchObject({
+        threadId: thread,
+        removed: true,
+        conclusions: 1,
+        // Nothing was in flight: the abort path has its own tests, and reaching
+        // it from here would need a provider key in the harness's own process.
+        runsAborted: 0,
+        runsUnsettled: 0,
+      })
+
+      // New connections prove deletion survives reopening the sidecar.
+      const reopenedSaver = NodeSqliteSaver.fromFilePath(join(dir, "checkpoints.sqlite"))
+      try {
+        expect(reopenedSaver.listThreadIds()).not.toContain(thread)
+      } finally {
+        reopenedSaver.close()
+      }
+
+      const reopenedStore = ContextStore.fromFilePath(join(dir, "context.sqlite"))
+      try {
+        expect(reopenedStore.count(thread)).toBe(0)
+        expect(reopenedStore.stats(thread)).toMatchObject({ offloaded: 0, stored: 0 })
+      } finally {
+        reopenedStore.close()
+      }
+    } finally {
+      await target.dispose()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-    } catch {
-      // `target` never closes its handles, so Windows can keep the directory
-      // alive. Temp garbage is a cheaper outcome than a flaky suite, and the
-      // next run sweeps it once it is old enough to be certainly abandoned.
     }
   })
 

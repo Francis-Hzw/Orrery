@@ -97,11 +97,11 @@ pnpm dev
 
 ```powershell
 pnpm build
-pnpm stage
+pnpm run stage
 pnpm --filter @orrery/desktop tauri dev
 ```
 
-`pnpm stage` 将 Harness bundle 和构建所用的 Node runtime 暂存为桌面资源。Tauri 管理独立的本地服务进程、动态端口与连接令牌。修改 Harness 后需重新构建和暂存，单独刷新前端不会更新已经启动的后台程序。
+`pnpm run stage` 将 Harness bundle 和构建所用的 Node runtime 暂存为桌面资源。Tauri 管理独立的本地服务进程、动态端口与连接令牌。修改 Harness 后需重新构建和暂存，单独刷新前端不会更新已经启动的后台程序。
 
 ## 项目结构
 
@@ -138,7 +138,7 @@ flowchart LR
 | 仅运行发布、进程清理、命令、工作区与语言脚本回归 | `pnpm test:scripts` |
 | 仅运行中英文回归 | `node --test scripts/i18n.test.mjs` |
 | 构建所有工作区包 | `pnpm build` |
-| 桌面原生进程测试 | `pnpm stage` 后执行 `pnpm test:desktop`，需先完成构建 |
+| 桌面原生进程测试 | `pnpm run stage` 后执行 `pnpm test:desktop`，需先完成构建 |
 | 上下文离线回放 / 效果与性能评估 | `pnpm measure:context` / `pnpm evaluate:context` |
 | 差异空白检查 | `git diff --check` |
 

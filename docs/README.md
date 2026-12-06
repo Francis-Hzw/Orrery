@@ -36,7 +36,7 @@
 | `UI.html`、`newchat_and_chat.html` | 已跟踪的历史设计参考，保留原位置，不作为运行入口 |
 | `.env`、`.orrery/` | 本机凭据和运行数据，已忽略；整理时保留，不读取内容 |
 | `node_modules/`、`dist/`、`*.tsbuildinfo` | 已安装依赖及可再生 JS 构建产物 |
-| `apps/desktop/src-tauri/harness/` | `pnpm stage` 生成的 sidecar 暂存资源 |
+| `apps/desktop/src-tauri/harness/` | `pnpm run stage` 生成的 sidecar 暂存资源 |
 | `apps/desktop/src-tauri/target/` | Rust 编译缓存、打包工具缓存及隔离测试产物，已忽略 |
 
 `scripts/probe-*` 是显式探针，不是批量运行入口；部分探针会连接真实服务或使用本机配置。常规验证使用根 `package.json` 的 `test`、`test:scripts` 和 `test:desktop`，执行探针前先检查其作用范围。

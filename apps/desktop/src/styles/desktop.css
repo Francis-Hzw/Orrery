@@ -230,3 +230,22 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
   .status-indicator .dot { background: CanvasText; }
   .command-menu, .rail-restore, .workbench-toolbar { border: 1px solid CanvasText; }
 }
+.extensions-settings section { border-top: 1px solid var(--line); padding-block: 12px; }
+.extensions-settings h3 { margin: 6px 0; }
+.extensions-settings h3 .note { display: inline; margin-left: 6px; }
+.extension-info > .note { display: block; }
+.extension-info > strong + .note { display: inline; margin-left: 6px; }
+.extension-list { list-style: none; margin: 8px 0; padding: 0; }
+.extension-row { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.extension-info { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.extension-info p { margin: 4px 0; }
+.extension-info details ul { padding-left: 18px; }
+.extension-path { font-family: var(--font-mono, monospace); font-size: 11px; }
+.extension-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: end; max-width: 210px; }
+.extension-add { display: flex; gap: 6px; align-items: center; }
+.extension-add input { min-width: 0; flex: 1; }
+.extension-form fieldset { margin: 10px 0; padding: 12px; border: 1px solid var(--line); }
+.extension-form .field { display: grid; gap: 6px; margin-block: 10px; }
+.extension-form textarea { resize: vertical; min-height: 64px; }
+.extension-confirm { padding: 10px; border: 1px solid var(--line); }
+.extensions-settings .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

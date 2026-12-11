@@ -40,6 +40,8 @@ export const DENY_BASENAME_PATTERNS = [
   "id_rsa",
   "id_ed25519",
   "credentials.json",
+  "extensions.json",
+  "extensions.json.*.tmp",
   "service-account.json",
   "*.tfstate",
   "cookies",

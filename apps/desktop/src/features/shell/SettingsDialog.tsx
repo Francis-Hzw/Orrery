@@ -3,6 +3,7 @@ import { RuntimeSettings } from "../settings/RuntimeSettings"
 import { DataSettings } from "../settings/DataSettings"
 import { FolderOpen, Languages, Search, Settings2, Users, X } from "lucide-react"
 import { AppearanceSettings } from '../settings/AppearanceSettings'
+import { ExtensionsSettings } from '../settings/ExtensionsSettings'
 import { SearchSettings } from "../settings/SearchSettings"
 import { SettingsForm, SettingsSummaries, type SettingsSection } from "../settings/SettingsSections"
 import { TeamSection } from "../team/TeamForm"
@@ -27,12 +28,13 @@ export function SettingsDialog({ boot, settings, section, onChange, onClose }: {
         { id: "workspace", label: t("工作区"), icon: <FolderOpen size={15} /> },
         { id: "model", label: t("模型"), icon: <Settings2 size={15} /> },
         { id: "search", label: t("联网搜索"), icon: <Search size={15} /> },
+        { id: "extensions", label: t("扩展") },
         { id: "runtime", label: t("运行") },
         { id: "data", label: t("数据") },
         { id: "team", label: t("协作"), icon: <Users size={15} /> },
         { id: "appearance", label: t("外观"), icon: <Languages size={15} /> },
       ]}>
-        {(id) => id === 'appearance' ? <AppearanceSettings /> : !settings.supported ? (
+        {(id) => id === 'extensions' ? <ExtensionsSettings boot={boot} workspace={settings.view?.workspace} /> : id === 'appearance' ? <AppearanceSettings /> : !settings.supported ? (
           <div className="dialog-body"><SettingsSummaries settings={settings} /></div>
         ) : settings.failure && (!settings.view || !settings.providers) ? (
           <div className="dialog-body"><p className="warn" role="alert">{settings.failure}</p><button className="btn" type="button" onClick={settings.reload}>{t("重新读取配置")}</button></div>

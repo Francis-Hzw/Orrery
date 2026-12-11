@@ -197,6 +197,7 @@ pnpm package:verify
 | 上下文预算、检索、摘要与用量口径 | [上下文管理](docs/上下文管理.md) |
 | 上下文离线测量 | [策略测量](docs/context-policy-measurements.json)、[效果与性能评估](docs/context-evaluation.json) |
 | 搜索服务 API 配置 | [联网搜索](docs/联网搜索.md) |
+| Skill 与 MCP 的安装列表、配置和调用 | [扩展与 MCP](docs/扩展与MCP.md) |
 | 文件读取与检索边界 | [文件检索工具](docs/文件检索工具.md) |
 | 审批、撤销、凭据、备份与任务额度 | [任务安全与数据管理](docs/任务安全与数据管理.md) |
 | 自动回归与后台进程退出 | [自动回归测试](docs/自动回归测试.md)、[桌面进程清理](docs/桌面进程清理.md) |

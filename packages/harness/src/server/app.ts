@@ -1,5 +1,7 @@
 import { TaskBudgets, taskLimits } from "../tasks/budget"
 import { diagnose } from "../network"
+import { Extensions } from '../extensions/manager'
+import { extensionRoutes } from '../extensions/routes'
 import { createHash, timingSafeEqual } from "node:crypto"
 import { join } from "node:path"
 import { ChangeJournal } from "../tasks/changes"
@@ -74,6 +76,7 @@ function unavailableRuntime(reason: LeadUnavailability): LeadRuntime {
 }
 
 export function createApp(config: HarnessConfig): Hono & { dispose: () => Promise<void> } {
+  const extensions = new Extensions(resolveDataDir(config))
   let changes: ChangeJournal | undefined
   try { changes = new ChangeJournal(join(resolveDataDir(config), "changes.sqlite")) } catch { /* Keep diagnostics reachable when storage is unavailable. */ }
   let budgets: TaskBudgets | undefined
@@ -98,16 +101,20 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     durable,
     checkpoints,
     dispose,
-  } = tryCreateHarness(config, { changes })
+  } = tryCreateHarness(config, { changes, extensions })
   const resumePoints = new ResumePoints()
   const liveRuns = new LiveRuns()
   let maintenance = false
+  let extensionMaintenance = false
   // Registered even when the harness could not build an agent. The webview binds
   // to `lead` by name, and CopilotKit throws during mount when that name is
   // missing - which a fresh install hit as a blank window, because the panel for
   // entering the missing key lives inside the page that could not render.
   agents.lead = new LeadAgent(
-    leadRuntime ? (budgets ? budgets.wrap(leadRuntime) : unavailableRuntime("startup-failed")) : unavailableRuntime(leadUnavailable ?? "startup-failed"),
+    async function* (request) {
+      if (maintenance || extensionMaintenance) throw new Error('Settings maintenance in progress; retry after it completes')
+      yield* (leadRuntime ? (budgets ? budgets.wrap(leadRuntime) : unavailableRuntime("startup-failed")) : unavailableRuntime(leadUnavailable ?? "startup-failed"))(request)
+    },
     resumePoints,
     liveRuns,
   )
@@ -138,7 +145,9 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
   let disposing: Promise<void> | undefined
   const app = Object.assign(new Hono(), { dispose: () => disposing ??= (async () => {
     maintenance = true
-    if (await liveRuns.abortAll() > 0) return
+    const unsettled = await liveRuns.abortAll()
+    await extensions.dispose()
+    if (unsettled > 0) return
     await dispose?.(); changes?.close(); budgets?.close()
   })() })
 
@@ -154,7 +163,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
   )
 
   app.use(`${COPILOT_BASE_PATH}/*`, bearerGuard(config.token))
-  app.use(COPILOT_BASE_PATH + "/*", async (c, next) => maintenance ? c.json({ error: "数据维护中，请稍后再试" }, 409) : next())
+  app.use(COPILOT_BASE_PATH + "/*", async (c, next) => maintenance || extensionMaintenance ? c.json({ error: "设置维护中，请稍后再试" }, 409) : next())
 
   /*
    * The sidebar's own endpoint, kept outside the CopilotKit mount on purpose:
@@ -174,7 +183,8 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     cors({ origin: allowed, credentials: false, allowHeaders: ["Authorization", "Content-Type"] }),
   )
   app.use(`${API_BASE_PATH}/*`, bearerGuard(config.token))
-  app.use(API_BASE_PATH + "/*", async (c, next) => maintenance && c.req.method !== "GET" && !c.req.path.endsWith("/maintenance") ? c.json({ error: "数据维护中" }, 409) : next())
+  app.use(API_BASE_PATH + "/*", async (c, next) => (maintenance || extensionMaintenance) && c.req.method !== "GET" && !c.req.path.endsWith("/maintenance") ? c.json({ error: "数据维护中" }, 409) : next())
+  app.route(API_BASE_PATH + '/extensions', extensionRoutes(extensions, workspaces, () => maintenance || testing || liveRuns.total() > 0, active => { extensionMaintenance = active }))
 
   // `durable` is in the body, not inferred from an empty list: "you have no
   // conversations yet" and "the history could not be read" look identical in an
@@ -261,7 +271,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
   app.post(API_BASE_PATH + "/maintenance", async c => {
     const body = await c.req.json().catch(() => null)
     if (typeof body?.enabled !== "boolean") return c.json({ error: "维护参数无效" }, 400)
-    if (body.enabled && (liveRuns.total() > 0 || testing)) return c.json({ error: "请先停止任务并等待连接测试结束" }, 409)
+    if (body.enabled && (liveRuns.total() > 0 || testing || extensionMaintenance)) return c.json({ error: "请先停止任务并等待连接测试结束" }, 409)
     maintenance = body.enabled
     return c.json({ ok: true })
   })
@@ -269,7 +279,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
   app.post(API_BASE_PATH + "/diagnostics/:target", async c => {
     const target = c.req.param("target")
     if (target !== "model" && target !== "search") return c.json({ error: "未知诊断目标" }, 400)
-    if (testing || liveRuns.total() > 0) return c.json({ error: "请等待当前任务或测试结束" }, 409)
+    if (testing || extensionMaintenance || liveRuns.total() > 0) return c.json({ error: "请等待当前任务或测试结束" }, 409)
     testing = true
     try { return c.json(await diagnose(target)) } finally { testing = false }
   })

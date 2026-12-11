@@ -35,6 +35,8 @@ import { createMoaPanel } from "../moa/panel"
 import { adaptTools, defaultToolRegistry, FindingsLedger, type CallScope } from "../tools"
 import { loadTeam, teamFilePath } from "../team/config"
 import { readSearchConfig } from "../search/config"
+import type { Extensions } from '../extensions/manager'
+import { extensionTools } from '../extensions/tools'
 import type { ChangeJournal } from "../tasks/changes"
 import { expertModel } from "../team/models"
 import { writesToDisk } from "@orrery/shared"
@@ -229,7 +231,7 @@ export function scopeIdentity(scope: CallScope): { threadId?: string; conversati
   }
 }
 
-export function tryCreateHarness(config: HarnessConfig, extras: { changes?: ChangeJournal } = {}): HarnessServices {
+export function tryCreateHarness(config: HarnessConfig, extras: { changes?: ChangeJournal; extensions?: Extensions } = {}): HarnessServices {
   const dataDir = resolveDataDir(config)
   const cwd = config.workspaceRoots[0] ?? process.cwd()
 
@@ -413,6 +415,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
     const findings = new FindingsLedger()
     const search = readSearchConfig().config
     const registry = defaultToolRegistry({ store, ...(panel ? { panel } : {}), findings, ...(search ? { search } : {}) })
+    if (extras.extensions) for (const tool of extensionTools(extras.extensions)) registry.add(tool)
 
     // One ledger, shared by the view that fills it and the tool that reads it.
     // Two objects would guarantee the two halves disagree about what the model

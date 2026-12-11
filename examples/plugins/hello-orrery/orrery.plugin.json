@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../docs/plugin.schema.json",
+  "apiVersion": 1,
+  "id": "example.hello-orrery",
+  "name": "Hello Orrery",
+  "version": "1.0.0",
+  "description": "主题、面板、任务草稿、Skill 和 MCP 工具的完整示例。",
+  "author": "Orrery contributors",
+  "permissions": ["ui.theme", "ui.panel", "chat.compose", "agent.skills", "mcp.stdio"],
+  "contributes": {
+    "themes": [{
+      "id": "forest", "name": "Forest Night",
+      "tokens": {
+        "background": "#101a18", "surface": "#152421", "inset": "#1c302b",
+        "border": "#39554c", "borderStrong": "#678d7d",
+        "text": "#edf5ef", "muted": "#c5dbd0", "faint": "#b1c7bb",
+        "accent": "#a3e8bb", "focus": "#c9f7d9", "danger": "#ffb9ae", "success": "#a0e9bc", "radius": "4px"
+      }
+    }],
+    "panels": [{"id": "notes", "title": "Hello Orrery · Notes", "entry": "panel.html"}],
+    "commands": [
+      {"id": "open-notes", "title": "Hello Orrery · Open notes", "action": {"type": "open-panel", "panel": "notes"}},
+      {"id": "forest", "title": "Hello Orrery · Forest theme", "action": {"type": "select-theme", "theme": "forest"}},
+      {"id": "review", "title": "Hello Orrery · Review task", "action": {"type": "compose", "text": "请审查当前工作区的改动，先列出问题与验证建议。"}}
+    ],
+    "skills": ["skills/review-helper"],
+    "mcpServers": [{"id": "echo", "name": "Hello Orrery · Echo", "transport": "stdio", "runtime": "node", "entry": "server.mjs"}]
+  }
+}

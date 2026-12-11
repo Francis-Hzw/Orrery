@@ -7,6 +7,8 @@ import { moaBranchRenderer } from "../moa/BranchActivityRow"
 import { agentTaskRenderer } from "../team/AgentTaskRow"
 import { reviewRenderer } from "../team/ReviewRow"
 import type { BootInfo } from "../../lib/boot"
+import { PluginProvider } from '../plugins/PluginProvider'
+import { ComposerDraftProvider } from './ComposerDraft'
 
 /** Keep the transport and message renderers independent of workspace layout. */
 export function ChatShell({ boot, onBootChanged }: { boot: BootInfo; onBootChanged: (boot: BootInfo) => void }) {
@@ -14,7 +16,7 @@ export function ChatShell({ boot, onBootChanged }: { boot: BootInfo; onBootChang
     <CopilotKit runtimeUrl={boot.url + COPILOT_BASE_PATH} headers={{ Authorization: "Bearer " + boot.token }}
       agent="lead" renderActivityMessages={[moaBranchRenderer, agentTaskRenderer, reviewRenderer]}
       renderToolCalls={[toolRowRenderer]} showDevConsole={false}>
-      <WorkspaceShell boot={boot} onBootChanged={onBootChanged} />
+      <ComposerDraftProvider><PluginProvider boot={boot}><WorkspaceShell boot={boot} onBootChanged={onBootChanged} /></PluginProvider></ComposerDraftProvider>
     </CopilotKit>
   )
 }

@@ -31,6 +31,8 @@ export interface PermissionPolicy {
    * the conversation.
    */
   denyPathPrefixes?: string[]
+  /** App-owned executable extensions remain readable but cannot be edited by tools. */
+  denyWritePathPrefixes?: string[]
   /**
    * Basename globs for secrets that live inside the workspace, where prefixes
    * cannot help. Read is auto, so this is what keeps `.env` out of the model
@@ -118,6 +120,7 @@ export function assess(
       (policy.denyPathPrefixes ?? []).some(
         (prefix) => checkContainment(containment.resolved, [prefix]).inside,
       ) || matchesDeniedBasename(containment.resolved, policy.denyPathBasenames ?? [])
+      || (spec.floor !== 'read' && (policy.denyWritePathPrefixes ?? []).some(prefix => checkContainment(containment.resolved, [prefix]).inside))
     if (denied) {
       blocked = true
       reasons.push(`${key} matches a denied path rule`)

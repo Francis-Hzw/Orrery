@@ -1,0 +1,14 @@
+<html lang="en">
+<head><title>Notes</title><style>
+  :root { color-scheme: dark; font: 14px "Segoe UI", sans-serif; color: #edf5ef; background: #152421; }
+  body { margin: 20px; } textarea { display: block; box-sizing: border-box; width: 100%; min-height: 180px; margin: 12px 0; padding: 10px; font: inherit; color: inherit; background: #101a18; border: 1px solid #678d7d; }
+  button { font: inherit; padding: 7px 12px; border: 1px solid #678d7d; color: #edf5ef; background: #1c302b; cursor: pointer; }
+  :focus-visible { outline: 2px solid #c9f7d9; outline-offset: 2px; }
+</style></head>
+<body><h2 id="heading">Task notes</h2><label for="notes" id="label">Draft</label><textarea id="notes"></textarea><button id="compose">Prepare task</button><button id="close">Close</button>
+<script>
+  const zh = Orrery.locale === 'zh-CN';
+  if (zh) { document.documentElement.lang = 'zh-CN'; document.getElementById('heading').textContent = '任务笔记'; document.getElementById('label').textContent = '草稿'; document.getElementById('compose').textContent = '填写任务'; document.getElementById('close').textContent = '关闭'; }
+  document.getElementById('compose').onclick = () => Orrery.compose(document.getElementById('notes').value);
+  document.getElementById('close').onclick = () => Orrery.close();
+</script></body></html>

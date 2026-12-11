@@ -6,6 +6,20 @@ export function extensionRoutes(extensions: Extensions, workspaces: Workspaces, 
   const routes = new Hono()
   let mutating = false
   routes.get('/', c => c.json(extensions.list(workspaces.current)))
+  routes.get('/plugins/catalog', c => c.json(extensions.catalog()))
+  routes.get('/plugins/:pluginId/panels/:id', c => {
+    try { return c.json(extensions.panel(c.req.param('pluginId'), c.req.param('id'))) }
+    catch { return c.json({ error: 'Plugin panel unavailable' }, 404) }
+  })
+  routes.post('/plugins/preview', async c => {
+    const text = await c.req.text()
+    if (text.length > 8192) return c.json({ error: 'Request too large' }, 413)
+    try {
+      const input = JSON.parse(text)
+      if (typeof input?.path !== 'string') throw new Error()
+      return c.json(extensions.previewPlugin(input.path))
+    } catch { return c.json({ error: 'Invalid plugin package; check manifest, paths, permissions and theme contrast' }, 400) }
+  })
   routes.post('/', async c => {
     const text = await c.req.text()
     if (text.length > 128_000) return c.json({ error: 'Request too large' }, 413)

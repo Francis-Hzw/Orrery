@@ -29,7 +29,7 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .skip-link:focus { top: 4px; }
 .app-shell { background: var(--bg); }
 .app-shell::before { display: none; }
-.app-header { min-height: 34px; height: 34px; padding: 0 12px; gap: 14px; background: #121a26; }
+.app-header { min-height: 34px; height: 34px; padding: 0 12px; gap: 14px; background: var(--panel); }
 .app-header[data-desktop="true"] { gap: 12px; }
 .brand { gap: 7px; }
 .app-title { font-size: 12px; font-weight: 600; letter-spacing: 0; }
@@ -186,7 +186,7 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .command-item kbd { margin-left: auto; }
 .command-check + kbd { margin-left: 4px; }
 .command-footer { border-top: 1px solid var(--line); font-size: 11px; color: var(--ink-faint); padding: 6px 12px; flex: none; }
-.dark [data-copilotkit] { --background: #10151f; --foreground: #e4eaf3; --card: #161e2b; --card-foreground: #e4eaf3; --muted: #1d2839; --muted-foreground: #b5c2d8; --border: #303d52; --input: #465b78; --primary: #b2a6ff; --ring: #d1c8ff; }
+.dark [data-copilotkit] { --background: var(--bg); --foreground: var(--ink); --card: var(--panel); --card-foreground: var(--ink); --muted: var(--panel-inset); --muted-foreground: var(--ink-muted); --border: var(--line); --input: var(--line-strong); --primary: var(--accent); --ring: var(--focus-ring); }
 /* State stays visible; decorative entrance animations do not repeat during work. */
 .desktop-workbench :is(.conv-row, .welcome-title, .task-starters, .tab-panel) { animation: none; }
 .desktop-workbench :is(.dot-running, .moa-branch-dot, .agent-task-dot) { animation: none; }
@@ -248,4 +248,13 @@ kbd { font: 11px var(--mono); color: var(--ink-faint); white-space: nowrap; }
 .extension-form .field { display: grid; gap: 6px; margin-block: 10px; }
 .extension-form textarea { resize: vertical; min-height: 64px; }
 .extension-confirm { padding: 10px; border: 1px solid var(--line); }
+.extension-confirm code { overflow-wrap: anywhere; }
+.plugin-manifest-preview { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.plugin-operation-error { position: fixed; z-index: 180; inset: auto 12px 32px auto; max-width: min(420px, calc(100dvw - 24px)); padding: 10px; border: 1px solid var(--danger); background: var(--panel); color: var(--ink); }
+.extensions-settings > .field { display: grid; gap: 6px; margin-block: 12px; }
+.plugin-panel-dialog { display: flex; flex-direction: column; width: min(880px, calc(100dvw - 32px)); height: min(680px, calc(100dvh - 48px)); min-width: 0; padding: 0; overflow: hidden; }
+.plugin-panel-dialog > header { flex: none; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.plugin-panel-dialog > iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--panel); }
+.plugin-compose-preview { flex: none; max-height: 42%; overflow: auto; padding: 10px 12px; border-top: 1px solid var(--line); }
+.plugin-compose-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow: auto; }
 .extensions-settings .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

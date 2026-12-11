@@ -23,12 +23,14 @@ export class PermissionViolation extends Error {}
 export function guardPath(
   target: string,
   ctx: { policy: PermissionPolicy; cwd: string },
+  writing = false,
 ): { resolved: string; inside: boolean } {
   const containment = checkContainment(target, ctx.policy.workspaceRoots, ctx.cwd)
   const denied =
     (ctx.policy.denyPathPrefixes ?? []).some(
       (prefix) => checkContainment(containment.resolved, [prefix], ctx.cwd).inside,
     ) || matchesDeniedBasename(containment.resolved, ctx.policy.denyPathBasenames ?? [])
+    || (writing && (ctx.policy.denyWritePathPrefixes ?? []).some(prefix => checkContainment(containment.resolved, [prefix], ctx.cwd).inside))
 
   if (denied) throw new PermissionViolation(`refused by policy: ${containment.resolved}`)
 
@@ -117,7 +119,7 @@ export const writeFileTool: ToolDefinition = {
   risk: { name: "write_file", floor: "workspace-write", pathArgs: ["path"] },
 
   async preview(args, ctx) {
-    const { resolved } = guardPath(String(args.path), ctx)
+    const { resolved } = guardPath(String(args.path), ctx, true)
     const before = await readExisting(resolved)
     const content = String(args.content)
 
@@ -132,7 +134,7 @@ export const writeFileTool: ToolDefinition = {
   async execute(args, ctx) {
     const target = String(args.path)
     if (ctx.requireChangeJournal && !ctx.changes) throw new Error("改动记录存储不可用，未执行文件写入。")
-    const { resolved } = guardPath(target, ctx)
+    const { resolved } = guardPath(target, ctx, true)
 
     const before = await readExisting(resolved)
     const content = String(args.content)
@@ -263,7 +265,7 @@ export const editFileTool: ToolDefinition = {
   risk: { name: "edit_file", floor: "workspace-write", pathArgs: ["path"] },
 
   async preview(args, ctx) {
-    const { resolved } = guardPath(String(args.path), ctx)
+    const { resolved } = guardPath(String(args.path), ctx, true)
     const before = await readExisting(resolved)
 
     if (before === null) return `新建 ${resolved}（当前不存在），写入 ${String(args.new_string).length} 字符`
@@ -282,7 +284,7 @@ export const editFileTool: ToolDefinition = {
 
   async execute(args, ctx) {
     if (ctx.requireChangeJournal && !ctx.changes) throw new Error("改动记录存储不可用，未执行文件编辑。");
-    const { resolved } = guardPath(String(args.path), ctx)
+    const { resolved } = guardPath(String(args.path), ctx, true)
     const before = await readTextForEdit(resolved)
     const edited = applyEdit(before, args, resolved)
 

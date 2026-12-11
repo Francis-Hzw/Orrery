@@ -304,7 +304,7 @@ export function createApp(config: HarnessConfig): Hono & { dispose: () => Promis
     if (liveRuns.total() > 0) return c.json({ error: "请先停止当前任务再撤销" }, 409)
     try {
       const scope = workspaces.forThread(c.req.param("threadId"))
-      await changes.undo(c.req.param("threadId"), c.req.param("id"), { cwd: scope.cwd, policy: defaultPolicy(scope.workspaceRoots) })
+      await changes.undo(c.req.param("threadId"), c.req.param("id"), { cwd: scope.cwd, policy: { ...defaultPolicy(scope.workspaceRoots), denyWritePathPrefixes: [join(resolveDataDir(config), 'plugins')] } })
       return c.json({ ok: true })
     } catch (error) { return c.json({ error: error instanceof Error ? error.message : "撤销失败" }, 409) }
   })

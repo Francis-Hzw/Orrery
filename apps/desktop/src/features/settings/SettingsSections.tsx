@@ -7,7 +7,7 @@ import type { SettingsState } from "../../lib/useSettings"
 import { WorkspacePicker } from "./WorkspacePicker"
 
 /** Which of the two editable sections is open. */
-export type SettingsSection = "workspace" | "model" | "team" | "search" | "runtime" | "data" | "appearance" | "extensions"
+export type SettingsSection = "workspace" | "model" | "team" | "search" | "runtime" | "data" | "appearance" | "extensions" | "plugins"
 
 /**
  * What each wire dialect is called in the form, naming the request path it

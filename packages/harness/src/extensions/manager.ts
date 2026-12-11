@@ -1,6 +1,7 @@
 import { isAbsolute, join } from 'node:path'
 import { realpathSync } from 'node:fs'
 import type { ExtensionList, McpToolInfo } from '@orrery/shared'
+import { Plugins } from './plugins'
 import { loadExtensions, saveExtensions, type ExtensionConfig, mcpConfigSchema } from './config'
 import { discoverSkills, readSkill, skillId } from './skills'
 import { connectMcp, type McpConnection, type McpConnector } from './mcp'
@@ -17,8 +18,10 @@ export class Extensions {
   private revision = 0
   private disposed = false
   private updating = false
+  private readonly plugins: Plugins
 
   constructor(dataDir: string, private readonly connector: McpConnector = connectMcp) {
+    this.plugins = new Plugins(join(dataDir, 'plugins'))
     this.file = join(dataDir, 'extensions.json')
     const loaded = loadExtensions(this.file)
     this.config = loaded.config
@@ -26,10 +29,21 @@ export class Extensions {
   }
 
   list(cwd: string): ExtensionList {
-    return { configAvailable: this.available, skills: discoverSkills(this.config.skillPaths, [cwd], this.config.disabledSkills),
-      mcpServers: this.config.mcpServers.map(server => ({ id: server.id, name: server.name, transport: server.transport,
+    const skills = discoverSkills(this.config.skillPaths, [cwd], this.config.disabledSkills)
+    for (const installed of this.plugins.skills(this.config.plugins)) {
+      const skill = discoverSkills([installed.path], [], this.config.disabledSkills)[0]
+      if (skill && !skills.some(value => value.id === skill.id)) skills.push({ ...skill, source: 'plugin', pluginId: installed.pluginId })
+    }
+    return { configAvailable: this.available, skills, plugins: this.plugins.list(this.config.plugins), selectedTheme: this.catalog().selectedTheme,
+      mcpServers: this.servers().map(server => ({ id: server.id, name: server.name, transport: server.transport,
+        ...('pluginId' in server ? { pluginId: server.pluginId as string } : {}),
         enabled: server.enabled, status: this.failed.has(server.id) ? 'error' : this.counts.has(server.id) ? 'connected' : 'idle', toolCount: this.counts.get(server.id) ?? 0 })) }
   }
+
+  private servers() { return [...this.config.mcpServers, ...this.plugins.servers(this.config.plugins)] }
+  previewPlugin(path: string) { return this.plugins.preview(path) }
+  catalog() { return this.plugins.catalog(this.config.plugins, this.config.selectedTheme) }
+  panel(pluginId: string, id: string) { return this.plugins.panel(this.config.plugins, pluginId, id) }
 
   skill(id: string, cwd: string) {
     const skill = this.list(cwd).skills.find(skill => skill.id === id && skill.enabled && skill.available)
@@ -47,7 +61,26 @@ export class Extensions {
       if (!action || typeof action !== 'object') throw new Error('Invalid extension action')
       const input = action as Record<string, unknown>
       const next = structuredClone(this.config)
-      if (input.type === 'add-skill') {
+      if (input.type === 'install-plugin') {
+        if (typeof input.path !== 'string' || typeof input.digest !== 'string') throw new Error('Invalid plugin package')
+        const preview = this.plugins.preview(input.path)
+        if (next.plugins.length >= 64 && !next.plugins.some(value => value.id === preview.manifest.id)) throw new Error('Plugin limit reached')
+        const record = this.plugins.install(input.path, input.digest)
+        next.plugins = [...next.plugins.filter(value => value.id !== record.id), record]
+        if (next.selectedTheme?.startsWith(record.id + '/')) next.selectedTheme = null
+      } else if (input.type === 'toggle-plugin' || input.type === 'remove-plugin') {
+        const record = next.plugins.find(value => value.id === input.id)
+        if (!record) throw new Error('Plugin not installed')
+        if (input.type === 'remove-plugin') next.plugins = next.plugins.filter(value => value.id !== input.id)
+        else {
+          if (typeof input.enabled !== 'boolean' || (input.enabled && !this.plugins.load(record))) throw new Error('Plugin package unavailable')
+          record.enabled = input.enabled
+        }
+        if (next.selectedTheme?.startsWith(record.id + '/')) next.selectedTheme = null
+      } else if (input.type === 'select-theme') {
+        if (input.theme !== null && (typeof input.theme !== 'string' || !this.catalog().themes.some(theme => theme.key === input.theme))) throw new Error('Theme unavailable')
+        next.selectedTheme = input.theme as string | null
+      } else if (input.type === 'add-skill') {
         if (typeof input.path !== 'string' || !isAbsolute(input.path)) throw new Error('Skill directory must be an absolute path')
         const path = realpathSync(input.path)
         readSkill(path)
@@ -59,11 +92,12 @@ export class Extensions {
         next.skillPaths = next.skillPaths.filter(path => skillId(path) !== input.id)
         next.disabledSkills = next.disabledSkills.filter(id => id !== input.id)
       } else if (input.type === 'toggle-skill') {
-        if (typeof input.enabled !== 'boolean' || !this.list(cwd).skills.some(skill => skill.id === input.id)) throw new Error('Invalid skill selection')
+        if (typeof input.enabled !== 'boolean' || !this.list(cwd).skills.some(skill => skill.id === input.id && skill.source !== 'plugin')) throw new Error('Invalid skill selection')
         next.disabledSkills = next.disabledSkills.filter(id => id !== input.id)
         if (!input.enabled) next.disabledSkills.push(input.id as string)
       } else if (input.type === 'save-mcp') {
         const server = mcpConfigSchema.parse(input.server)
+        if (server.id.startsWith('plugin_')) throw new Error('Reserved MCP id')
         const index = next.mcpServers.findIndex(item => item.id === server.id)
         if (index < 0) next.mcpServers.push(server)
         else next.mcpServers[index] = server
@@ -84,9 +118,14 @@ export class Extensions {
 
   private async session(id: string, cwd: string, signal?: AbortSignal): Promise<Session> {
     if (this.disposed || this.updating || !this.available) throw new Error('Extensions unavailable')
-    const server = this.config.mcpServers.find(server => server.id === id && server.enabled)
-    if (!server) throw new Error('MCP server is disabled or not installed')
     const key = JSON.stringify([id, cwd])
+    const server = this.servers().find(server => server.id === id && server.enabled)
+    if (!server) {
+      const pending = this.sessions.get(key)
+      this.sessions.delete(key); this.counts.delete(id)
+      if (pending) await pending.then(session => session.connection.close()).catch(() => {})
+      throw new Error('MCP server is disabled or not installed')
+    }
     const revision = this.revision
     if (!this.sessions.has(key)) {
       if (this.sessions.size >= 16) throw new Error('MCP session limit reached; reconnect after changing configuration')

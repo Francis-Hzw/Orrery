@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, statSync, rmSync } 
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { pluginIdSchema } from '@orrery/shared'
 
 const refMap = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/).max(128), z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(128)).refine(value => Object.keys(value).length <= 32)
 export const mcpConfigSchema = z.object({
@@ -32,10 +33,13 @@ export const extensionConfigSchema = z.object({
   skillPaths: z.array(z.string().min(1).max(4096)).max(128),
   disabledSkills: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(256),
   mcpServers: z.array(mcpConfigSchema).max(32),
+  plugins: z.array(z.object({ id: pluginIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), enabled: z.boolean() }).strict()).max(64).default([]),
+  selectedTheme: z.string().max(160).nullable().default(null),
 }).strict().refine(config => new Set(config.mcpServers.map(server => server.id)).size === config.mcpServers.length, 'Duplicate MCP id')
+  .refine(config => new Set(config.plugins.map(plugin => plugin.id)).size === config.plugins.length, 'Duplicate plugin id')
 
 export type ExtensionConfig = z.infer<typeof extensionConfigSchema>
-export const emptyConfig = (): ExtensionConfig => ({ version: 1, skillPaths: [], disabledSkills: [], mcpServers: [] })
+export const emptyConfig = (): ExtensionConfig => ({ version: 1, skillPaths: [], disabledSkills: [], mcpServers: [], plugins: [], selectedTheme: null })
 
 export function loadExtensions(path: string): { config: ExtensionConfig; available: boolean } {
   try {
@@ -49,7 +53,7 @@ export function loadExtensions(path: string): { config: ExtensionConfig; availab
   }
 }
 
-export function saveExtensions(path: string, value: ExtensionConfig): ExtensionConfig {
+export function saveExtensions(path: string, value: z.input<typeof extensionConfigSchema>): ExtensionConfig {
   const config = extensionConfigSchema.parse(value)
   const serialized = JSON.stringify(config, null, 2) + String.fromCharCode(10)
   if (Buffer.byteLength(serialized, 'utf8') > 512_000) throw new Error('Configuration too large')

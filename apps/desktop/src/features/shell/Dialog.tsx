@@ -45,7 +45,7 @@ export function Dialog({ label, onClose, children, className = "", placement = "
       if (event.defaultPrevented) return
       if (event.key === "Escape") { event.preventDefault(); requestClose() }
       if (event.key === "Tab") {
-        const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])') ?? [])
+        const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], iframe, summary, [tabindex]:not([tabindex="-1"])') ?? [])
           .filter(item => item.tabIndex >= 0 && item.getClientRects().length > 0 && !item.closest('[hidden], [inert]'))
         const first = items[0], last = items[items.length - 1]
         if (!first) { event.preventDefault(); ref.current?.focus(); return }

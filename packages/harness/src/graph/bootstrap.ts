@@ -433,7 +433,7 @@ export function tryCreateHarness(config: HarnessConfig, extras: { changes?: Chan
       // The directory named here is never created and never written: measured on
       // this machine, `core.hooksPath` pointing at a path with no hooks in it
       // simply runs no hook, and that is the whole job it has to do.
-      policy: { ...defaultPolicy(workspaceRoots), hooklessDir: join(dataDir, "no-hooks") },
+      policy: { ...defaultPolicy(workspaceRoots), denyWritePathPrefixes: [join(dataDir, 'plugins')], hooklessDir: join(dataDir, "no-hooks") },
       requestApproval: askHuman,
       ...scopeIdentity(scope),
       ...(scope.signal ? { signal: scope.signal } : {}),

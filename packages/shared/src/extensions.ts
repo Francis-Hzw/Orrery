@@ -3,7 +3,8 @@ export interface InstalledSkill {
   name: string
   description: string
   path: string
-  source: 'installed' | 'workspace'
+  source: 'installed' | 'workspace' | 'plugin'
+  pluginId?: string
   enabled: boolean
   available: boolean
 }
@@ -28,12 +29,15 @@ export interface InstalledMcpServer {
   transport: 'stdio' | 'http'
   status: 'idle' | 'connected' | 'error'
   toolCount: number
+  pluginId?: string
 }
 
 export interface ExtensionList {
   skills: InstalledSkill[]
   mcpServers: InstalledMcpServer[]
   configAvailable: boolean
+  plugins: import('./plugins').InstalledPlugin[]
+  selectedTheme: string | null
 }
 
 export interface McpToolInfo {

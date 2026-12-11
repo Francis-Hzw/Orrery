@@ -4,6 +4,7 @@ import { api } from '../../lib/api'
 import { inTauri, type BootInfo } from '../../lib/boot'
 import { pickFolder } from '../../lib/settings'
 import { t, useLocale } from '../../lib/i18n'
+import { PLUGINS_CHANGED } from '../../lib/plugins'
 
 export function ExtensionsSettings({ boot, workspace }: { boot: BootInfo; workspace?: string }) {
   useLocale()
@@ -33,6 +34,13 @@ export function ExtensionsSettings({ boot, workspace }: { boot: BootInfo; worksp
       if (!controller.signal.aborted) { request.current = null; setBusy(false) }
     })
     return () => { mounted.current = false; request.current?.abort(); request.current = null }
+  }, [boot.url, boot.token, workspace])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const changed = () => { void refresh(controller.signal).catch(() => {}) }
+    window.addEventListener(PLUGINS_CHANGED, changed)
+    return () => { controller.abort(); window.removeEventListener(PLUGINS_CHANGED, changed) }
   }, [boot.url, boot.token, workspace])
 
   async function run(action?: unknown, testId?: string): Promise<boolean> {
@@ -74,13 +82,13 @@ export function ExtensionsSettings({ boot, workspace }: { boot: BootInfo; worksp
       {list?.skills.length === 0 ? <p className="empty">{t('尚未添加 Skill')}</p> : null}
       <ul className="extension-list">
         {list?.skills.map(skill => <li key={skill.id} className="extension-row">
-          <div className="extension-info"><strong>{skill.name}</strong> <span className="note">{skill.source === 'workspace' ? t('工作区') : t('已添加')}</span>
+          <div className="extension-info"><strong>{skill.name}</strong> <span className="note">{skill.pluginId ? t('插件：{0}', skill.pluginId) : skill.source === 'workspace' ? t('工作区') : t('已添加')}</span>
             {skill.description ? <p>{skill.description}</p> : null}
             <p className="note extension-path">{skill.path}</p>
             {!skill.available ? <p className="warn">{t('SKILL.md 缺失或格式无效')}</p> : null}
           </div>
           <div className="extension-actions">
-            <label className="check"><input type="checkbox" checked={skill.enabled} disabled={disabled} onChange={event => void run({ type: 'toggle-skill', id: skill.id, enabled: event.target.checked })} /><span>{t('启用')}<span className="sr-only"> {skill.name}</span></span></label>
+            <label className="check"><input type="checkbox" checked={skill.enabled} disabled={disabled || Boolean(skill.pluginId)} onChange={event => void run({ type: 'toggle-skill', id: skill.id, enabled: event.target.checked })} /><span>{t('启用')}<span className="sr-only"> {skill.name}</span></span></label>
             {skill.source === 'installed' ? <button className="btn" type="button" disabled={disabled} onClick={() => setRemove({ type: 'remove-skill', id: skill.id, name: skill.name })}>{t('移除')}<span className="sr-only"> {skill.name}</span></button> : null}
           </div>
         </li>)}
@@ -100,12 +108,13 @@ export function ExtensionsSettings({ boot, workspace }: { boot: BootInfo; worksp
       <ul className="extension-list">
         {list?.mcpServers.map(server => <li className="extension-row" key={server.id}>
           <div className="extension-info"><strong>{server.name}</strong><p className="note">{server.transport === 'stdio' ? 'stdio' : 'Streamable HTTP'} · {server.status === 'connected' ? t('已连接 · {0} 个工具', server.toolCount) : server.status === 'error' ? t('连接失败') : t('未连接')}</p>
+            {server.pluginId ? <p className="note">{t('插件：{0}', server.pluginId)}</p> : null}
             {tested?.id === server.id ? <details open><summary>{t('可用工具（{0}）', tested.tools.length)}</summary><ul>{tested.tools.map(tool => <li key={tool.name}><code>{tool.name}</code>{tool.description ? <p>{tool.description}</p> : null}</li>)}</ul></details> : null}
           </div>
           <div className="extension-actions">
-            <label className="check"><input type="checkbox" checked={server.enabled} disabled={disabled} onChange={event => void run({ type: 'toggle-mcp', id: server.id, enabled: event.target.checked })} /><span>{t('启用')}<span className="sr-only"> {server.name}</span></span></label>
+            <label className="check"><input type="checkbox" checked={server.enabled} disabled={disabled || Boolean(server.pluginId)} onChange={event => void run({ type: 'toggle-mcp', id: server.id, enabled: event.target.checked })} /><span>{t('启用')}<span className="sr-only"> {server.name}</span></span></label>
             <button type="button" className="btn" disabled={disabled || !server.enabled} onClick={() => void run(undefined, server.id)}>{t('测试连接')}<span className="sr-only"> {server.name}</span></button>
-            <button type="button" className="btn" disabled={disabled} onClick={() => setRemove({ type: 'remove-mcp', id: server.id, name: server.name })}>{t('移除')}<span className="sr-only"> {server.name}</span></button>
+            {!server.pluginId ? <button type="button" className="btn" disabled={disabled} onClick={() => setRemove({ type: 'remove-mcp', id: server.id, name: server.name })}>{t('移除')}<span className="sr-only"> {server.name}</span></button> : null}
           </div>
         </li>)}
       </ul>

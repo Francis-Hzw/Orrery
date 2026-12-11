@@ -4,7 +4,6 @@ import type { CopilotChatViewProps } from "@copilotkit/react-core/v2"
 import { ReasoningHeader } from "./ReasoningHeader"
 import { OrreryWelcome } from "./Welcome"
 import { ChatComposer } from "./ChatComposer"
-import { ComposerDraftProvider } from "./ComposerDraft"
 import { AssistantBubble, messageText, UserBubble } from "./MessageBubbles"
 
 /** Layout belongs here; CopilotKit continues to own streaming and replay. */
@@ -13,7 +12,6 @@ export function OrreryChatView(props: CopilotChatViewProps) {
   const first = props.messages?.find((message) => message.role === "user" && messageText(message.content).trim().length > 0)
   const title = first ? messageText(first.content).replace(/\s+/g, " ").trim().slice(0, 60) : t("新任务")
   return (
-    <ComposerDraftProvider>
       <div className="chat-area">
         <header className="chat-head">
           <div className="chat-heading"><span className="section-eyebrow">{t("任务对话")}</span><span className="chat-title" title={title}>{title}</span></div>
@@ -30,6 +28,5 @@ export function OrreryChatView(props: CopilotChatViewProps) {
         }}
           messageView={{ userMessage: UserBubble, assistantMessage: AssistantBubble, reasoningMessage: { header: ReasoningHeader }, className: "conv-view" }} />
       </div>
-    </ComposerDraftProvider>
   )
 }

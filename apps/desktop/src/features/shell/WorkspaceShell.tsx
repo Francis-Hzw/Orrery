@@ -2,7 +2,12 @@ import { t, useLocale } from "../../lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react"
 import { CopilotChat, useCopilotChatConfiguration } from "@copilotkit/react-core/v2"
-import { ChartNoAxesCombined, Clock3, FileDiff, FolderOpen, Keyboard, Maximize2, Minimize2, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen, Plus, Search, Settings2, Square, Users, X } from "lucide-react"
+import { ChartNoAxesCombined, Clock3, FileDiff, FolderOpen, Keyboard, Maximize2, Minimize2, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen, Plus, Search, Settings2, Square, Users, X, Puzzle } from "lucide-react"
+import { usePlugins } from '../plugins/PluginProvider'
+import { PluginPanel } from '../plugins/PluginPanel'
+import { useComposerDraft } from '../chat/ComposerDraft'
+import { api } from '../../lib/api'
+import { pluginsChanged } from '../../lib/plugins'
 import { AppHeader } from "./AppHeader"
 import { ApprovalHost } from "../approvals/ApprovalHost"
 import { OrreryChatView } from "../chat/Conversation"
@@ -48,6 +53,20 @@ export function WorkspaceShell({ boot, onBootChanged }: { boot: BootInfo; onBoot
   const closeInspector = useCallback(() => setInspectorDrawer(false), [])
   const openSettings = useCallback((value: SettingsSection) => { setNavigationDrawer(false); setInspectorDrawer(false); setSection(value) }, [])
   const workspace = settings.view?.workspace
+  const { catalog } = usePlugins()
+  const { choose } = useComposerDraft()
+  const [pluginPanel, setPluginPanel] = useState<{ pluginId: string; id: string } | null>(null)
+  const [pluginFailure, setPluginFailure] = useState(false)
+  const closePluginPanel = useCallback(() => setPluginPanel(null), [])
+  useEffect(() => {
+    if (pluginPanel && !catalog.panels.some(panel => panel.pluginId === pluginPanel.pluginId && panel.id === pluginPanel.id)) setPluginPanel(null)
+  }, [catalog, pluginPanel])
+  const prepareDraft = (text: string) => { choose(text); setPluginPanel(null); setMenu(null) }
+  const selectPluginTheme = async (theme: string) => {
+    setPluginFailure(false)
+    try { await api(boot, '/extensions', { type: 'select-theme', theme }); pluginsChanged() }
+    catch { setPluginFailure(true) }
+  }
   const workspaceName = workspace?.split(/[\\/]/).filter(Boolean).pop() || t("本地工作区")
   const model = settings.loading ? t("读取模型…") : settings.providers?.model || (settings.supported ? t("尚未配置模型") : t("开发模式"))
   const showNavigation = !focused && navigation && !mobile
@@ -108,6 +127,14 @@ export function WorkspaceShell({ boot, onBootChanged }: { boot: BootInfo; onBoot
     { id: "settings", label: t("工作台设置"), group: t("工作台"), shortcut: "Ctrl+,", icon: <Settings2 size={15} />, run: () => openSettings("model") },
     { id: "workspace", label: t("选择工作区"), group: t("工作台"), icon: <FolderOpen size={15} />, run: () => openSettings("workspace") },
     { id: "commands", label: t("所有命令"), group: t("工作台"), shortcut: "Ctrl+Shift+P", icon: <Keyboard size={15} />, run: () => setMenu("palette") },
+    { id: 'plugins', label: t('插件管理'), group: t('工作台'), icon: <Puzzle size={15} />, run: () => openSettings('plugins') },
+    ...catalog.panels.map(panel => ({ id: 'plugin-panel/' + panel.pluginId + '/' + panel.id, label: panel.title, group: t('插件'), icon: <Puzzle size={15} />, run: () => setPluginPanel({ pluginId: panel.pluginId, id: panel.id }) })),
+    ...catalog.commands.map(command => ({ id: 'plugin-command/' + command.pluginId + '/' + command.id, label: command.title, group: t('插件'), icon: <Puzzle size={15} />, run: () => {
+      const action = command.action
+      if (action.type === 'open-panel') setPluginPanel({ pluginId: command.pluginId, id: action.panel })
+      else if (action.type === 'compose') prepareDraft(action.text)
+      else void selectPluginTheme(command.pluginId + '/' + action.theme)
+    } })),
   ]
   const execute = (id: string) => { const command = commands.find(item => item.id === id); if (command && !command.disabled) command.run() }
   const commandRef = useRef(execute)
@@ -153,6 +180,7 @@ export function WorkspaceShell({ boot, onBootChanged }: { boot: BootInfo; onBoot
         <button type="button" className="toolbar-button toolbar-stop" disabled={!running} title={t("停止当前任务 (Ctrl+Shift+.)")} onClick={() => execute("stop")}><Square size={12} aria-hidden="true" /><span>{t("停止")}</span></button>
         <button type="button" className="toolbar-button" title={tasks.failure ? t("任务状态读取失败，打开后重试") : t("查看所有工作区的运行任务")} aria-label={t("所有工作区的运行任务{0}", tasks.failure ? t("，状态未知") : t("，{0} 个", tasks.tasks.length))} onClick={() => execute("running-tasks")}><Clock3 size={14} aria-hidden="true" /><span>{t("任务")}</span><b>{tasks.failure ? "?" : tasks.tasks.length || ""}</b></button>
         <div className="toolbar-spacer" />
+        <button type="button" className="toolbar-button" title={t('插件管理')} onClick={() => execute('plugins')}><Puzzle size={15} /><span>{t('插件')}</span></button>
         <button type="button" className="model-indicator" onClick={() => execute("settings")} title={t("模型设置：") + model}><span className="dot" aria-hidden="true" /><span>{model}</span></button>
         <button type="button" className="toolbar-button" title={t("所有命令 (Ctrl+Shift+P)")} onClick={() => execute("commands")}><Keyboard size={15} aria-hidden="true" /><span>{t("命令")}</span></button>
         <button type="button" className="toolbar-button toolbar-icon" title={t("工作台设置 (Ctrl+,)")} aria-label={t("工作台设置")} onClick={() => execute("settings")}><Settings2 size={15} /></button>
@@ -179,6 +207,8 @@ export function WorkspaceShell({ boot, onBootChanged }: { boot: BootInfo; onBoot
         chat?.setActiveThreadId(task.threadId); closeTasks()
       }} /> : null}
       {section !== null ? <SettingsDialog boot={boot} settings={settings} section={section} onChange={setSection} onClose={closeSettings} /> : null}
+      {pluginFailure ? <div className="plugin-operation-error" role="alert">{t('主题切换失败，请先停止任务并重试。')}<button className="btn" type="button" onClick={() => setPluginFailure(false)}>{t('关闭')}</button></div> : null}
+      {pluginPanel ? <PluginPanel key={pluginPanel.pluginId + '/' + pluginPanel.id} boot={boot} pluginId={pluginPanel.pluginId} panelId={pluginPanel.id} onClose={closePluginPanel} onCompose={prepareDraft} /> : null}
       {menu !== null ? <CommandMenu commands={commands} position={menu === "palette" ? undefined : menu} onClose={closeMenu} onExecute={execute} /> : null}
     </div>
   </WorkspaceCommands.Provider>

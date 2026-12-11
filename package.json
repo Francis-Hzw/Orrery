@@ -19,10 +19,13 @@
     "package:portable": "node scripts/package-portable.mjs",
     "package:portable:no-webview2": "node scripts/package-portable.mjs --without-webview2",
     "test": "pnpm test:scripts && pnpm -r test",
-    "test:scripts": "node --test scripts/process-tree.test.mjs scripts/release.test.mjs scripts/desktop-commands.test.mjs scripts/workspaces.test.mjs scripts/i18n.test.mjs",
+    "test:scripts": "node --test scripts/process-tree.test.mjs scripts/release.test.mjs scripts/desktop-commands.test.mjs scripts/workspaces.test.mjs scripts/i18n.test.mjs scripts/plugin-ui.test.mjs",
     "test:desktop": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --locked",
     "measure:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/measure-context.mts",
     "evaluate:context": "pnpm --filter @orrery/harness exec tsx ../../scripts/evaluate-context.mts",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "plugin:create": "node --import ./packages/harness/node_modules/tsx/dist/loader.mjs scripts/plugin.mts create",
+    "plugin:validate": "node --import ./packages/harness/node_modules/tsx/dist/loader.mjs scripts/plugin.mts validate",
+    "plugin:schema": "node --import ./packages/harness/node_modules/tsx/dist/loader.mjs scripts/plugin.mts schema"
   }
 }

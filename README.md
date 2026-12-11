@@ -18,6 +18,7 @@ Orrery 是面向编码任务的 Windows 桌面智能体工作台。它将项目�
 | 联网工具 | 可选 Tavily、Brave Search 或 Serper 搜索，使用自行配置的 API Key；支持受控的静态网页正文读取。 |
 | 专家协作 | 可配置专家分工、工具能力和复核；多模型讨论能力取决于供应商及相应配置。 |
 | 桌面操作 | 可收起双侧栏、专注模式、命令面板、右键菜单与快捷键；支持中文、英文和跟随系统。 |
+| 插件扩展 | 本地目录安装、自制主题、独立 HTML 面板、命令、Skill 与 MCP；安装前预览权限，启停即时生效。 |
 | 任务与数据管理 | 跨工作区查看和停止任务，配置调用与 token 预留限额，备份与恢复本地应用数据。 |
 
 ## 安装与首次使用
@@ -186,6 +187,8 @@ pnpm package:verify
 | 切换界面语言 | “工作台设置 → 外观 → 语言”，支持跟随系统、简体中文和 English，无需重启。 |
 
 ## 文档索引
+
+自制扩展见[插件标准 v1](docs/插件标准.md)、[JSON Schema](docs/plugin.schema.json) 和[完整示例](examples/plugins/hello-orrery)。在源码根目录用 `pnpm plugin:create <新目录> <publisher.name>` 创建，`pnpm plugin:validate <目录>` 校验，再到“工作台设置 → 插件”安装并启用。
 
 | 主题 | 文档 |
 | --- | --- |

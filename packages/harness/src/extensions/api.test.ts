@@ -10,8 +10,8 @@ it('keeps extension endpoints behind the desktop bearer guard and origin allowli
   const app = createApp({ host: '127.0.0.1', port: 0, token, tokenEphemeral: false, allowedOrigins: ['http://localhost:1420'],
     dataDir: join(root, 'data'), workspaceRoots: [root], supervised: false })
   try {
-    for (const path of ['/api/extensions', '/api/extensions/mcp/unknown/test']) {
-      expect((await app.request(path, { method: path.endsWith('/test') ? 'POST' : 'GET' })).status).toBe(401)
+    for (const path of ['/api/extensions', '/api/extensions/mcp/unknown/test', '/api/extensions/plugins/catalog', '/api/extensions/plugins/preview', '/api/extensions/plugins/example.test/panels/notes']) {
+      expect((await app.request(path, { method: path.endsWith('/test') || path.endsWith('/preview') ? 'POST' : 'GET' })).status).toBe(401)
     }
     const response = await app.request('/api/extensions', { headers: { authorization: 'Bearer ' + token, origin: 'http://localhost:1420' } })
     expect(response.status).toBe(200)

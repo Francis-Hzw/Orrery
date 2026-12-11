@@ -15,6 +15,7 @@
 | 上下文离线评估数据 | [策略测量](context-policy-measurements.json)、[效果与性能评估](context-evaluation.json) |
 | 搜索服务 API 配置 | [联网搜索](联网搜索.md) |
 | Skill 与 MCP 扩展管理 | [扩展与 MCP](扩展与MCP.md) |
+| 自制插件、主题、面板和功能扩展 | [插件标准 v1](插件标准.md)、[JSON Schema](plugin.schema.json)、[完整示例](../examples/plugins/hello-orrery) |
 | 文件工具与检索限制 | [文件检索工具](文件检索工具.md) |
 | 审批、安全撤销、凭据与备份恢复 | [任务安全与数据管理](任务安全与数据管理.md) |
 | 自动回归与 CI | [自动回归测试](自动回归测试.md) |

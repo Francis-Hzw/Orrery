@@ -45,7 +45,7 @@ export class ChangeJournal {
   async undo(thread: string, id: string, ctx: ToolContext) {
     const row = this.db.prepare("SELECT * FROM changes WHERE id=? AND thread=?").get(id, thread) as unknown as Change | undefined
     if (!row || !["pending", "applied"].includes(row.state)) throw new Error("找不到可撤销的改动。")
-    const checked = guardPath(row.path, ctx)
+    const checked = guardPath(row.path, ctx, true)
     if (!checked.inside || checked.resolved !== row.path) throw new Error("该文件不在当前工作区，或路径已变化，不能自动撤销。")
     const target = checked.resolved
     return this.lock(target, async () => {

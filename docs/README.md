@@ -47,9 +47,9 @@
 
 统一放在 `apps/desktop/src-tauri/target/release/bundle/`，不再复制到仓库根目录：
 
-- `msi/Orrery_0.1.0_x64_en-US.msi`
-- `nsis/Orrery_0.1.0_x64-setup.exe`
-- `Orrery_0.1.0_windows_x64_portable_no-webview2.zip`
+- `msi/Orrery_0.1.1_x64_en-US.msi`
+- `nsis/Orrery_0.1.1_x64-setup.exe`
+- `Orrery_0.1.1_windows_x64_portable_no-webview2.zip`
 - `release-manifest.json`：产物大小、SHA256 与构建时源码状态。
 - `smoke-results.json`：实际包启动验收结果及对应 SHA256。
 

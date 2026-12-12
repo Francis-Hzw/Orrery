@@ -1,7 +1,7 @@
 {
   "name": "orrery",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Desktop agent harness: Tauri + React + CopilotKit frontend, LangGraph.js runtime sidecar.",
   "packageManager": "pnpm@12.14.0",
   "engines": {

@@ -2,7 +2,7 @@
 
 Orrery 是面向编码任务的 Windows 桌面智能体工作台。它将项目工作区、模型对话、工具执行、权限审批和上下文管理集中在一个紧凑界面中，支持多个工作区即时切换，以及简体中文和英文界面。
 
-当前版本：**0.1.0**。桌面发布目标为 **Windows x64**，提供 MSI、NSIS 和便携 ZIP，均不包含 WebView2 Runtime。
+当前版本：**0.1.1**。桌面发布目标为 **Windows x64**，提供 MSI、NSIS 和便携 ZIP，均不包含 WebView2 Runtime。
 
 [安装与首次使用](#安装与首次使用) · [源码开发](#源码开发) · [构建与打包](#构建与打包) · [文档索引](#文档索引)
 
@@ -31,9 +31,9 @@ Orrery 是面向编码任务的 Windows 桌面智能体工作台。它将项目�
 
 | 文件 | 使用方式 |
 | --- | --- |
-| `msi/Orrery_0.1.0_x64_en-US.msi` | Windows Installer 安装包。 |
-| `nsis/Orrery_0.1.0_x64-setup.exe` | NSIS 安装程序。 |
-| `Orrery_0.1.0_windows_x64_portable_no-webview2.zip` | 完整解压后运行 `orrery-desktop.exe`。 |
+| `msi/Orrery_0.1.1_x64_en-US.msi` | Windows Installer 安装包。 |
+| `nsis/Orrery_0.1.1_x64-setup.exe` | NSIS 安装程序。 |
+| `Orrery_0.1.1_windows_x64_portable_no-webview2.zip` | 完整解压后运行 `orrery-desktop.exe`。 |
 
 便携版必须保留主程序旁完整的 `harness/` 目录，不能只复制 EXE。发布文件的大小和 SHA256 以同目录的 `release-manifest.json` 为准，实际包启动验收结果见 `smoke-results.json`。
 

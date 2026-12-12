@@ -38,7 +38,7 @@ async function closeTransport(transport: Transport): Promise<void> {
 
 export const connectMcp: McpConnector = async (server, cwd, signal) => {
   signal?.throwIfAborted()
-  const client = new Client({ name: 'orrery', version: '0.1.0' })
+  const client = new Client({ name: 'orrery', version: '0.1.1' })
   const transport = server.transport === 'stdio'
     ? new StdioClientTransport({ command: server.command!, args: server.args ?? [], cwd,
         env: { ...getDefaultEnvironment(), ...references(server.envRefs) }, stderr: 'ignore', maxBufferSize: 2 * 1024 * 1024 })

@@ -1,6 +1,6 @@
 # Windows 发布与验收
 
-更新日期：2026-12-06，版本 0.1.0，目标 Windows x64。
+更新日期：2026-12-12，版本 0.1.1，目标 Windows x64。
 
 ## 构建
 
@@ -20,9 +20,9 @@ Corepack 无法联网但依赖已经安装时，也可直接运行 `node scripts
 
 | 文件 | 用途 |
 | --- | --- |
-| `msi/Orrery_0.1.0_x64_en-US.msi` | MSI 安装包 |
-| `nsis/Orrery_0.1.0_x64-setup.exe` | NSIS 安装包 |
-| `Orrery_0.1.0_windows_x64_portable_no-webview2.zip` | 完整解压后启动的便携包 |
+| `msi/Orrery_0.1.1_x64_en-US.msi` | MSI 安装包 |
+| `nsis/Orrery_0.1.1_x64-setup.exe` | NSIS 安装包 |
+| `Orrery_0.1.1_windows_x64_portable_no-webview2.zip` | 完整解压后启动的便携包 |
 | `release-manifest.json` | 版本、构建时间、源码提交、工作树状态、大小和 SHA256 |
 | `smoke-results.json` | 单独运行启动验收后生成，绑定实际包的 SHA256 |
 
